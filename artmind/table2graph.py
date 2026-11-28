@@ -288,6 +288,7 @@ class FieldSpec:
     value_map: dict | None = None
     default: object = None          # a literal, or a nested FieldSpec
     required: bool = False
+    internal: bool = False          # usable in templates, never written to the observation
 
     def columns(self) -> set[str]:
         out = {self.column} if self.column else set()
@@ -326,6 +327,8 @@ class EntitySpec:
     versions: str = "latest"
     when: list[Condition] = field(default_factory=list)
     lookup: LookupSpec | None = None
+    aliases: FieldSpec | None = None    # other names of the entity (one cell split by `aliases_sep`, or a list)
+    aliases_sep: str = "|"
 
 
 @dataclass
@@ -381,7 +384,7 @@ def _parse_field(raw, where: str) -> FieldSpec:
     sources = [k for k in ("column", "value", "template") if k in raw]
     if len(sources) != 1:
         raise MappingError(f"{where}: exactly one of column / value / template is required")
-    unknown = set(raw) - {"column", "value", "template", "transform", "map", "default", "required"}
+    unknown = set(raw) - {"column", "value", "template", "transform", "map", "default", "required", "internal"}
     if unknown:
         raise MappingError(f"{where}: unknown key(s) {sorted(unknown)}")
     default = raw.get("default")
@@ -402,7 +405,37 @@ def _parse_field(raw, where: str) -> FieldSpec:
         value_map={str(k): v for k, v in value_map.items()} if value_map else None,
         default=default,
         required=bool(raw.get("required", False)),
+        internal=bool(raw.get("internal", False)),
     )
+
+
+def _parse_aliases(raw, where: str) -> tuple[FieldSpec | None, str]:
+    """An entity's `aliases:` -- a column name, or a field spec plus an optional `sep`."""
+    if raw is None:
+        return None, "|"
+    sep = "|"
+    if isinstance(raw, dict) and "sep" in raw:
+        sep = raw["sep"]
+        if not isinstance(sep, str) or not sep:
+            raise MappingError(f"{where}.sep: must be a non-empty string")
+        raw = {k: v for k, v in raw.items() if k != "sep"}
+    return _parse_field(raw, where), sep
+
+
+def _split_aliases(value, sep: str, name: str) -> list[str]:
+    """The alias strings of one built entity: split, stripped, without the name itself or repeats."""
+    if value is None:
+        return []
+    items = value if isinstance(value, (list, tuple)) else str(value).split(sep)
+    seen = {" ".join(name.casefold().split())}
+    out: list[str] = []
+    for item in items:
+        text = " ".join(str(item).split())
+        key = text.casefold()
+        if text and key not in seen:
+            seen.add(key)
+            out.append(text)
+    return out
 
 
 def _parse_conditions(raw, where: str) -> list[Condition]:
@@ -489,6 +522,7 @@ def parse_mapping(data: dict, path: Path | None = None) -> TableMapping:
         versions = str(raw.get("versions", "latest"))
         if versions not in VERSION_POLICIES:
             raise MappingError(f"{ew}.versions: one of {', '.join(VERSION_POLICIES)}")
+        aliases_spec, aliases_sep = _parse_aliases(raw.get("aliases"), f"{ew}.aliases")
         entities[str(alias)] = EntitySpec(
             alias=str(alias),
             entity_class=str(raw["class"]),
@@ -499,6 +533,8 @@ def parse_mapping(data: dict, path: Path | None = None) -> TableMapping:
             versions=versions,
             when=_parse_conditions(raw.get("when"), f"{ew}.when"),
             lookup=lookup,
+            aliases=aliases_spec,
+            aliases_sep=aliases_sep,
         )
 
     relationships = []
@@ -690,7 +726,7 @@ def validate_mapping(mapping: TableMapping, schema: dict, columns: list[str]) ->
             pw = f"{where}.properties.{prop}"
             if prop.startswith(RESERVED_PREFIX) or prop in _STRUCTURAL_KEYS:
                 errors.append(f"{pw}: {prop!r} is reserved (artmind writes it itself)")
-            elif declared and prop not in declared_props:
+            elif declared and prop not in declared_props and not fspec.internal:
                 warnings.append(f"{pw}: property {prop!r} is not declared on {spec.entity_class} in the schema")
             _check_columns(fspec.columns(), pw)
             if fspec.template:
@@ -707,6 +743,14 @@ def validate_mapping(mapping: TableMapping, schema: dict, columns: list[str]) ->
             for var in template_vars(template or ""):
                 if var not in context_ok and not _is_alias_ref(var, visible):
                     errors.append(f"{where}.{label}: template references {{{var}}}, which is neither a property of {alias} nor an earlier entity")
+
+        if spec.aliases is not None:
+            aw = f"{where}.aliases"
+            _check_columns(spec.aliases.columns(), aw)
+            if spec.aliases.template:
+                for var in template_vars(spec.aliases.template):
+                    if var not in context_ok and not _is_alias_ref(var, visible):
+                        errors.append(f"{aw}: template references {{{var}}}, which is neither a property of {alias} nor an earlier entity")
 
         if spec.lookup:
             lk, lw = spec.lookup, f"{where}.lookup"
@@ -728,6 +772,8 @@ def validate_mapping(mapping: TableMapping, schema: dict, columns: list[str]) ->
             continue
         refs = [spec.name or "", spec.type or "", spec.description or ""]
         refs += [f.template for f in spec.properties.values() if f.template]
+        if spec.aliases is not None and spec.aliases.template:
+            refs.append(spec.aliases.template)
         for template in refs:
             for var in template_vars(template):
                 alias = var.split(".", 1)[0]
@@ -784,6 +830,8 @@ class _Built:
     type: str | None
     description: str | None
     row: _Row
+    aliases: list = field(default_factory=list)
+    internal: frozenset = frozenset()   # property names that feed templates but are not written
 
     @cached_property
     def identity(self) -> str:
@@ -876,6 +924,11 @@ class _Evaluator:
             type=render_template(spec.type, text_ctx)[0] if spec.type else None,
             description=render_template(spec.description, text_ctx)[0] if spec.description else None,
             row=row,
+            internal=frozenset(p for p, f in spec.properties.items() if f.internal),
+            aliases=(
+                _split_aliases(self.field(spec.aliases, row, text_ctx), spec.aliases_sep, name)
+                if spec.aliases is not None else []
+            ),
         ), None
 
 
@@ -1138,13 +1191,15 @@ def build_staged(
             entity["type"] = built.type
         if built.description:
             entity["description"] = built.description
+        if built.aliases:
+            entity["aliases"] = built.aliases
         row_end = built.row.valid_to if built.alias in subjects else None
         if row_end and fact.valid_from and row_end <= fact.valid_from:
             row_end = None
         observation = build_observation(
             entity,
             canonical_name=built.name,
-            domain_props=built.props,
+            domain_props={p: v for p, v in built.props.items() if p not in built.internal},
             doc_id=doc_id,
             doc_version=int(table.get("version") or 1),
             chunk_id=built.row.chunk_id,

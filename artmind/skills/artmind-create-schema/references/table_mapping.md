@@ -97,6 +97,7 @@ exactly one source:
 | `map` | `{from: to}` applied after transforms; exact match, then case-insensitive; unmatched values pass through |
 | `default` | used when the value is empty (a null token, or a transform yielded nothing): a literal, or a nested field spec |
 | `required` | `true` — an empty value skips the whole entity for that row (counted in the report) |
+| `internal` | `true` — a property only for templates (`name`, `type`, `description`, `aliases`, later properties): never written to the observation, not checked against the schema |
 
 Transforms: `strip`, `lower`, `upper`, `title` (only re-cases words that are
 ALL CAPS or all lower, so `McDonald` survives), `string`, `number`, `integer`,
@@ -105,6 +106,27 @@ ALL CAPS or all lower, so `McDonald` survives), `string`, `number`, `integer`,
 
 Conditions (`when`, `prefer`): `{column: C, equals: V}`, `{column: C, in: [...]}`,
 `{column: C, not_in: [...]}`, `{column: C, present: true|false}`.
+
+## Aliases
+
+An entity may list its other names. They become the observation's `aliases`, which the
+graph unions onto the entity; the name vocabulary and the exact-alias name lookup read them,
+so a later extraction of "Dad" lands on the entity named "Profulla C Das".
+
+```yaml
+entities:
+  person:
+    class: PERSON
+    name: "{name}"
+    aliases: {column: Aliases, sep: "|"}     # one cell, split on `sep` (default "|")
+    # or:  aliases: Aliases                  # a column name (default sep)
+    # or:  aliases: {value: [Dad, Daddy]}    # a literal list
+    # or:  aliases: {template: "{name} Jr"}  # a template over earlier properties
+```
+
+The name itself, repeats (case-insensitive) and empty or null-token pieces are dropped. A cell
+that yields no alias writes no `aliases` key. `aliases` is an entity key, not a property: do not
+list it under `properties`.
 
 ## Rules that matter
 

@@ -899,3 +899,85 @@ def test_validate_mapping_warns_on_an_occasion_class_target():
     _errors, warnings = t2g.validate_mapping(mapping, schema, ["x"])
     hits = [w for w in warnings if "occasion class" in w]
     assert len(hits) == 1 and hits[0].startswith("entities.visit") and "unless the identity template includes the date" in hits[0]
+
+
+# ── aliases: an entity's other names ─────────────────────────────────────────
+
+ALIAS_COLUMNS = ["Name", "Also called"]
+ALIAS_SCHEMA = {
+    "name": "perf",
+    "entity_types": {"PERSON": {"kind": "recurrent", "properties": {}}},
+}
+
+
+def _alias_mapping(aliases):
+    return t2g.parse_mapping({
+        "table": "ref_*", "domain": "perf", "null_values": ["--"],
+        "entities": {"person": {"class": "PERSON", "name": "{full}",
+                                "properties": {"full": {"column": "Name", "required": True}},
+                                "aliases": aliases}},
+    })
+
+
+def _alias_build(rows, aliases):
+    table = {**TABLE, "table_name": "ref_1"}
+    return t2g.build_staged(table, rows, ALIAS_COLUMNS, _alias_mapping(aliases), ALIAS_SCHEMA)[0]
+
+
+def test_aliases_split_a_cell_and_land_on_the_observation():
+    staged = _alias_build([{"Name": "Romit Das", "Also called": "Romu| Romi |Romit"}],
+                          {"column": "Also called"})
+    assert _obs(staged, "Romit Das")["aliases"] == ["Romu", "Romi", "Romit"]
+
+
+def test_aliases_honour_sep_drop_the_name_and_duplicates():
+    staged = _alias_build(
+        [{"Name": "Romit Das", "Also called": "romit das; Romu ;romu;;Romu"}],
+        {"column": "Also called", "sep": ";"})
+    assert _obs(staged, "Romit Das")["aliases"] == ["Romu"]
+
+
+def test_aliases_accept_a_literal_list_and_a_template():
+    staged = _alias_build([{"Name": "Romit Das", "Also called": ""}], {"value": ["Romu", "Romi"]})
+    assert _obs(staged, "Romit Das")["aliases"] == ["Romu", "Romi"]
+    staged = _alias_build([{"Name": "Romit Das", "Also called": ""}], {"template": "{full} Jr"})
+    assert _obs(staged, "Romit Das")["aliases"] == ["Romit Das Jr"]
+
+
+def test_an_empty_aliases_cell_writes_no_aliases_key():
+    staged = _alias_build([{"Name": "Romit Das", "Also called": "--"}], {"column": "Also called"})
+    assert "aliases" not in _obs(staged, "Romit Das")
+
+
+def test_validate_mapping_checks_the_aliases_column_and_template():
+    m = _alias_mapping({"column": "Nope"})
+    errors, _ = t2g.validate_mapping(m, ALIAS_SCHEMA, ALIAS_COLUMNS)
+    assert any("aliases" in e and "Nope" in e for e in errors)
+    m = _alias_mapping({"template": "{missing}"})
+    errors, _ = t2g.validate_mapping(m, ALIAS_SCHEMA, ALIAS_COLUMNS)
+    assert any("aliases" in e and "missing" in e for e in errors)
+
+
+def test_aliases_reject_a_bad_sep_and_unknown_keys():
+    with pytest.raises(t2g.MappingError, match="aliases"):
+        _alias_mapping({"column": "Also called", "sep": ""})
+    with pytest.raises(t2g.MappingError, match="aliases"):
+        _alias_mapping({"column": "Also called", "bogus": 1})
+
+
+def test_an_internal_property_feeds_templates_but_is_not_written_or_warned_about():
+    m = t2g.parse_mapping({
+        "table": "ref_*", "domain": "perf",
+        "entities": {"person": {
+            "class": "PERSON", "name": "{full}", "description": "{about?}",
+            "properties": {"full": {"column": "Name", "required": True, "internal": True},
+                           "about": {"column": "Also called", "internal": True}}}},
+    })
+    errors, warnings = t2g.validate_mapping(m, ALIAS_SCHEMA, ALIAS_COLUMNS)
+    assert errors == [] and warnings == []
+    table = {**TABLE, "table_name": "ref_1"}
+    staged = t2g.build_staged(table, [{"Name": "Romit Das", "Also called": "the younger one"}],
+                              ALIAS_COLUMNS, m, ALIAS_SCHEMA)[0]
+    o = _obs(staged, "Romit Das")
+    assert o["description"] == "the younger one"
+    assert "about" not in o and "full" not in o
