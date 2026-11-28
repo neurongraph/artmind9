@@ -399,5 +399,5 @@ def test_a_meta_without_the_occasion_rule_fails_the_file_once(ingest_env, monkey
 
     assert ing.extract_kg(result, "general", max_workers=1) is None
     assert "identity_naming_rules.occasion" in result["kg_error"]
-    assert "artmind migrate status" in result["kg_error"]
+    assert "temporal_v1 sunset" in result["kg_error"]
     assert calls == []

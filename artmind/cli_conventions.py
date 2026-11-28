@@ -82,7 +82,6 @@ WRITE_COMMANDS: dict[str, int] = {
         "topic build", "topic refresh", "topic delete",
         "vault sync", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
         "mart enrich", "mart review set", "mart review accept", "mart review reject", "mart calendar set", "mart build",
-        "migrate temporal",
     )},
     **{p: 2 for p in (
         "db grain", "db mappings set", "db mappings confirm", "db mappings clear",

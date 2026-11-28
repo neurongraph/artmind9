@@ -160,11 +160,15 @@ def read_graph_version(stamp_fresh: bool = False) -> int | None:
     return version
 
 
+#: What to say when data is behind: the one-off migration to model 1 was removed (sunset).
+_NO_MIGRATION = ("This artmind no longer carries the migration to that model; migrate it with an "
+                 "artmind release from before the temporal_v1 sunset.")
+
+
 def _file_problem(command: str) -> str | None:
     state, version = _file_state()
     if state == "malformed":
-        return (f"{command}: data_model.yaml is unreadable. Restore it from git, "
-                "or run: artmind migrate status")
+        return (f"{command}: data_model.yaml is unreadable. Restore it from git.")
     if state == "absent":
         version = CURRENT if is_fresh() else 0
     if version > CURRENT:
@@ -172,7 +176,7 @@ def _file_problem(command: str) -> str | None:
                 f"(model {CURRENT}). Upgrade artmind.")
     if version < CURRENT:
         return (f"{command}: this vault's data is at model {version}, the code needs {CURRENT}. "
-                "Run: artmind migrate status")
+                f"{_NO_MIGRATION}")
     return None
 
 
@@ -183,7 +187,7 @@ def _graph_problem(command: str, version: int | None) -> str | None:
         return (f"{command}: this graph's data is at model {version}, newer than this artmind "
                 f"(model {CURRENT}). Upgrade artmind.")
     return (f"{command}: this graph's data is at model {version}, the code needs {CURRENT}. "
-            "Run: artmind migrate status")
+            f"{_NO_MIGRATION}")
 
 
 def _dry_run() -> bool:
@@ -226,7 +230,7 @@ def warn_if_behind() -> None:
         print(f"artmind: {text}", file=sys.stderr)
 
 
-#: Commands exempt from the gate: the migration pack is how a vault gets current.
+#: Commands exempt from the gate: a migration pack is how a vault gets current (none ships now).
 EXEMPT_PREFIX = "migrate"
 
 

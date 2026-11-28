@@ -78,9 +78,9 @@ def test_empty_kg_and_curation_folders_are_still_fresh(model):
     assert dm.recorded() == dm.CURRENT
 
 
-def test_require_current_names_the_command_and_migrate_status(model):
+def test_require_current_names_the_command_and_the_sunset(model):
     _db(model)
-    with pytest.raises(dm.DataModelBehind, match=r"ingest sync: .*model 0.*artmind migrate status"):
+    with pytest.raises(dm.DataModelBehind, match=r"ingest sync: .*model 0.*temporal_v1 sunset"):
         dm.require_current("ingest sync")
 
 
@@ -95,7 +95,7 @@ def test_warn_is_once_per_process(model, capsys):
     _db(model)
     dm.warn_if_behind()
     dm.warn_if_behind()
-    assert capsys.readouterr().err.count("artmind migrate status") == 1
+    assert capsys.readouterr().err.count("temporal_v1 sunset") == 1
 
 
 def test_a_malformed_file_has_its_own_message(model):
@@ -117,7 +117,7 @@ def test_a_read_carries_the_warning_into_the_json_envelope(model):
     _db(model)
     with click.Context(click.Command("x")) as ctx:
         dm.warn_if_behind()
-        assert "artmind migrate status" in ctx.find_root().meta[dm.WARNING_META]
+        assert "temporal_v1 sunset" in ctx.find_root().meta[dm.WARNING_META]
 
 
 # ── the graph's marker ───────────────────────────────────────────────────────
@@ -171,7 +171,7 @@ def test_file_current_graph_behind_is_refused(model, monkeypatch):
     sess = _FakeSession(populated=True)
     _use_graph(monkeypatch, sess)
     dm.stamp(dm.CURRENT)
-    with pytest.raises(dm.DataModelBehind, match=r"this graph's data is at model 0.*artmind migrate status"):
+    with pytest.raises(dm.DataModelBehind, match=r"this graph's data is at model 0.*temporal_v1 sunset"):
         dm.require_current("ingest sync")
     assert not any("MERGE" in q for q, _ in sess.sent)
 
@@ -327,7 +327,7 @@ def test_the_worker_fails_a_job_on_a_vault_that_is_behind(model, monkeypatch):
     monkeypatch.setattr(worker, "_get_queued_files", lambda j: pytest.fail("the job must not start"))
     worker._process_job("job-1", "general", {})
     assert seen["status"] == "failed"
-    assert "artmind migrate status" in seen["error_message"]
+    assert "temporal_v1 sunset" in seen["error_message"]
 
 
 @pytest.mark.parametrize("method,path", [
@@ -344,7 +344,7 @@ def test_a_curate_write_route_answers_409_with_the_message(model, method, path):
     curate_routes.register_curate_routes(app)
     resp = TestClient(app).post(path, json={"dry_run": True})
     assert resp.status_code == 409
-    assert "artmind migrate status" in resp.json()["detail"]
+    assert "temporal_v1 sunset" in resp.json()["detail"]
 
 
 def test_the_other_web_write_routes_are_gated():
@@ -373,7 +373,7 @@ def test_db_mappings_accept_proposed_is_gated(model):
     result = CliRunner().invoke(cli, ["db", "mappings", "some_table", "--acceptProposed"])
     assert result.exit_code == 1
     assert "db mappings --acceptProposed" in result.output
-    assert "artmind migrate status" in result.output
+    assert "temporal_v1 sunset" in result.output
 
 
 def test_a_group_callback_does_not_warn_when_a_subcommand_runs(model, capsys):
@@ -383,7 +383,7 @@ def test_a_group_callback_does_not_warn_when_a_subcommand_runs(model, capsys):
 
     _db(model)
     CliRunner().invoke(cli, ["db", "mappings", "some_table", "clear", "--column", "c", "--dryRun"])
-    assert capsys.readouterr().err.count("artmind migrate status") <= 1
+    assert capsys.readouterr().err.count("temporal_v1 sunset") <= 1
 
 
 def test_graph_probe_session_has_notifications_off(monkeypatch):

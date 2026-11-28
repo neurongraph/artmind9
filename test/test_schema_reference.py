@@ -162,9 +162,9 @@ def test_a_meta_without_the_occasion_rule_renders_the_message_not_prompts(monkey
     monkeypatch.setattr(prompt_builder, "load_meta", lambda: {"kind_naming_rules": {}})
     data = build_schema_dict(schema)
     assert data["assembled_prompts"] == {}
-    assert "artmind migrate status" in data["prompt_error"]
+    assert "temporal_v1 sunset" in data["prompt_error"]
     html = render_fragment([data])
-    assert "artmind migrate status" in html and "Assembled prompts (as sent" not in html
+    assert "temporal_v1 sunset" in html and "Assembled prompts (as sent" not in html
 
 
 def test_a_closed_types_list_is_shown_as_the_class_types(tmp_path):

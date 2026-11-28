@@ -285,7 +285,7 @@ def test_a_meta_without_the_occasion_rule_names_the_migration():
     import pytest
     from artmind.prompt_builder import MetaIncomplete, _render_class_block
 
-    with pytest.raises(MetaIncomplete, match="migrate status"):
+    with pytest.raises(MetaIncomplete, match="temporal_v1 sunset"):
         _render_class_block("ACTIVITY", {"kind": "occurrent", "identity": "occasion"}, {"kind_naming_rules": {}})
 
 

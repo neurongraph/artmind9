@@ -234,7 +234,7 @@ def test_shape_brief_rows_carry_the_brief_keys(path: str, monkeypatch) -> None:
 # ── the data-model gate (spec 2026-11-15 §8.1) ──────────────────────────────
 
 
-@pytest.mark.parametrize("path", sorted((set(cc.WRITE_COMMANDS) | set(cc.GATED_EXTRA)) - {"migrate temporal"}))
+@pytest.mark.parametrize("path", sorted((set(cc.WRITE_COMMANDS) | set(cc.GATED_EXTRA))))
 def test_every_write_command_is_refused_on_a_vault_behind(path: str, tmp_path, monkeypatch) -> None:
     """Calling a write command's callback on data at model 0 raises the gate's error
     before the command does anything (no arguments needed: the gate runs first).
@@ -245,7 +245,7 @@ def test_every_write_command_is_refused_on_a_vault_behind(path: str, tmp_path, m
     model_file.write_text("version: 0\n")
     monkeypatch.setattr(dm, "MODEL_FILE", model_file)
     callback = _command(path).callback
-    with pytest.raises(dm.DataModelBehind, match=rf"{path}: .*model 0.*artmind migrate status"):
+    with pytest.raises(dm.DataModelBehind, match=rf"{path}: .*model 0.*temporal_v1 sunset"):
         callback()
 
 

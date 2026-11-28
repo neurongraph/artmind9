@@ -82,7 +82,7 @@ def _render_class_block(cls: str, decl: dict, meta: dict | None = None) -> str:
         if not kind_rule:
             raise MetaIncomplete(
                 "meta.yaml has no identity_naming_rules.occasion; this vault's files predate "
-                "the temporal model. Run: artmind migrate status"
+                "the temporal model. Migrate it with an artmind release from before the temporal_v1 sunset."
             )
     else:
         kind_rule = ((meta or {}).get("kind_naming_rules") or {}).get(decl.get("kind"))
