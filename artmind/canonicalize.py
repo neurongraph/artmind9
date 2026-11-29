@@ -99,8 +99,8 @@ def retrieve_vocabulary(
             WHERE node.entity_class IN $classes
               AND (node._domain = $domain OR node._domain STARTS WITH ($domain + '.'))
             WITH node, vector.similarity.cosine(node.embedding, $vector) AS score
-            RETURN node.name AS name, node.entity_class AS entity_class,
-                   coalesce(node.aliases, []) AS aliases, score
+            RETURN node.name AS name, node.entity_class AS entity_class, node.type AS type,
+                   node.description AS description, coalesce(node.aliases, []) AS aliases, score
             ORDER BY score DESC
             LIMIT $limit
             """,
@@ -115,7 +115,8 @@ def retrieve_vocabulary(
         return []
 
     vocabulary = [
-        {"name": r["name"], "entity_class": r["entity_class"], "aliases": list(r.get("aliases") or [])}
+        {"name": r["name"], "entity_class": r["entity_class"], "type": r.get("type"),
+         "description": r.get("description"), "aliases": list(r.get("aliases") or [])}
         for r in rows if r.get("name")
     ]
     logger.info(
@@ -142,9 +143,13 @@ def render_vocabulary(vocabulary: list[dict]) -> str:
     if not vocabulary:
         return ""
     by_class: dict[str, dict[str, list[str]]] = {}
+    details: dict[tuple[str, str], str] = {}
     for item in vocabulary:
         names = by_class.setdefault(item["entity_class"], {})
         names.setdefault(item["name"], [])
+        detail = detail_text(item.get("type"), item.get("description"))
+        if detail:
+            details.setdefault((item["entity_class"], item["name"]), detail)
         for alias in vocabulary_aliases(item["name"], item.get("aliases")):
             if alias not in names[item["name"]]:
                 names[item["name"]].append(alias)
@@ -153,6 +158,9 @@ def render_vocabulary(vocabulary: list[dict]) -> str:
         lines.append(f"  {cls}:")
         for name in sorted(names):
             lines.append(f"    - {name}")
+            # The type and a short description go on their own line too, never the name's.
+            if (cls, name) in details:
+                lines.append(f"        {details[(cls, name)]}")
             # Aliases on their own line, never on the name's line: a model copies
             # the name line, and anything on it can be read as part of the name.
             if names[name]:
@@ -193,9 +201,22 @@ def collect_names(entities: list[dict]) -> dict[str, list[str]]:
     return by_class
 
 
+def extracted_types(entities: list[dict]) -> dict[tuple[str, str], str]:
+    """`{(entity_class, name): detail}`: the type and description (`detail_text`) the first
+    chunk that gave the name a non-empty one used."""
+    out: dict[tuple[str, str], str] = {}
+    for entity in entities:
+        name = (entity.get("name") or "").strip()
+        cls = entity.get("entity_class") or ""
+        detail = detail_text(entity.get("type"), entity.get("description"))
+        if name and cls and detail:
+            out.setdefault((cls, name), detail)
+    return out
+
+
 def build_canonicalization_prompt(
     names_by_class: dict[str, list[str]], vocabulary: list[dict], schema: dict, meta: dict | None = None,
-    candidates: dict | None = None,
+    candidates: dict | None = None, name_types: dict | None = None,
 ) -> str:
     from artmind.prompt_builder import load_meta
 
@@ -211,7 +232,11 @@ def build_canonicalization_prompt(
     blocks = []
     for cls, names in sorted(names_by_class.items()):
         blocks.append(f"{cls}  (kind: {kinds[cls]})")
-        blocks.extend(f"  - {n}" for n in names)
+        for n in names:
+            blocks.append(f"  - {n}")
+            # On its own line: the response must echo the name line verbatim.
+            if (name_types or {}).get((cls, n)):
+                blocks.append(f"      {name_types[(cls, n)]}")
     existing = render_vocabulary(vocabulary)
     closest = render_name_candidates(candidates or {})
     if closest:
@@ -313,7 +338,9 @@ def canonicalize_document(
     try:
         from artmind.extraction import extract_with_retry
 
-        prompt = build_canonicalization_prompt(names_by_class, vocabulary, schema, candidates=candidates)
+        prompt = build_canonicalization_prompt(
+            names_by_class, vocabulary, schema, candidates=candidates, name_types=extracted_types(entities),
+        )
         raw, ok = extract_with_retry("document_canonicalization", model, prompt, debug_dir)
         if not ok:
             logger.warning("Canonicalization: LLM call failed; keeping {} extracted name(s)", total)
@@ -349,7 +376,7 @@ UNWIND $rows AS row
 MATCH (e:Entity)
 WHERE e._domain = $domain AND e.entity_class = row.entity_class
   AND any(a IN coalesce(e.aliases, []) WHERE toLower(a) = row.lower)
-RETURN row.i AS i, e.name AS name, e.key AS key, 1.0 AS score
+RETURN row.i AS i, e.name AS name, e.key AS key, e.type AS type, e.description AS description, 1.0 AS score
 """
 
 _VECTOR_CYPHER = """
@@ -365,11 +392,11 @@ CALL (row) {
   WHERE node._domain = $domain AND node.entity_class = row.entity_class
   WITH node, vector.similarity.cosine(node.name_embedding, row.vector) AS score
   WHERE score >= $min_sim
-  RETURN node.name AS name, node.key AS key, score
+  RETURN node.name AS name, node.key AS key, node.type AS type, node.description AS description, score
   ORDER BY score DESC
   LIMIT $top
 }
-RETURN row.i AS i, name, key, score
+RETURN row.i AS i, name, key, type, description, score
 """
 
 
@@ -389,6 +416,40 @@ def name_lookup_min_sim() -> float:
     except (TypeError, ValueError):
         return NAME_LOOKUP_MIN_SIM
     return value if 0.0 < value <= 1.0 else NAME_LOOKUP_MIN_SIM
+
+
+class Candidate(str):
+    """An existing entity name offered by the per-name lookup. A plain `str` everywhere else.
+
+    `alias_owners` is how many entities of the class list the extracted name as an alias
+    (0: found by name similarity only, 1: an unambiguous alias hit), and `detail` is the stored
+    entity's type and short description (`detail_text`): both go to the canonicalization prompt
+    so it can tell, say, a colleague from a client that share a first name."""
+
+    alias_owners: int = 0
+    detail: str = ""
+
+
+DETAIL_TYPE_CHARS = 40
+DETAIL_ABOUT_CHARS = 80
+
+
+def type_text(value) -> str:
+    """A short single-line entity `type` for a prompt, or ''."""
+    return " ".join(str(value or "").split())[:DETAIL_TYPE_CHARS]
+
+
+def detail_text(kind, about=None) -> str:
+    """`type: <type>, about: <description>` for one entity, each part short and optional; '' when
+    neither is known. It is what lets the model tell "Dad" (type `parent`) from a seed entity
+    typed `family` and described "father of the diarist". Shown on its own line, never on the
+    name's line (a model copies that line). A description that only repeats the type is dropped."""
+    kind = type_text(kind)
+    about = " ".join(str(about or "").split())[:DETAIL_ABOUT_CHARS].rstrip(" ,;:")
+    if about.lower() == kind.lower():
+        about = ""
+    parts = ([f"type: {kind}"] if kind else []) + ([f"about: {about}"] if about else [])
+    return ", ".join(parts)
 
 
 def lookup_name_candidates(
@@ -429,12 +490,17 @@ def lookup_name_candidates(
     # No `occurs_on` in these keys: `named_classes` excludes occasion classes, so none is looked up.
     own_keys = [key_string(aggregate_key(n, cls, domain)) for cls, n in wanted]
     found: dict[int, list[tuple[float, int, str, str]]] = {}
+    details: dict[tuple[int, str], str] = {}
+    alias_owners: dict[int, int] = {}
 
     def add(rows, rank: int) -> None:
         for r in rows:
             i = int(r["i"])
             if not r.get("name") or r.get("key") == own_keys[i]:
                 continue
+            if rank == 0:
+                alias_owners[i] = alias_owners.get(i, 0) + 1
+            details.setdefault((i, r["name"]), detail_text(r.get("type"), r.get("description")))
             found.setdefault(i, []).append((float(r.get("score") or 0.0), rank, r["name"], r.get("key") or ""))
 
     exact_rows = [{"i": i, "entity_class": cls, "lower": n.lower()}
@@ -468,9 +534,12 @@ def lookup_name_candidates(
     for i, hits in found.items():
         hits.sort(key=lambda h: (h[1], -h[0], h[2]))
         names: list[str] = []
-        for _score, _rank, name, _key in hits:
+        for _score, rank, name, _key in hits:
             if name not in names and name != wanted[i][1]:
-                names.append(name)
+                item = Candidate(name)
+                item.detail = details.get((i, name), "")
+                item.alias_owners = alias_owners.get(i, 0) if rank == 0 else 0
+                names.append(item)
         if names:
             out[wanted[i]] = names[:top]
     logger.info("Name lookup: {} of {} name(s) have a close existing name", len(out), len(wanted))
@@ -479,11 +548,28 @@ def lookup_name_candidates(
 
 def render_name_candidates(candidates: dict[tuple[str, str], list[str]]) -> str:
     """The per-name block appended under the vocabulary in the canonicalization
-    prompt: each extracted name, then its closest existing names one per line."""
+    prompt: each extracted name, then its closest existing names one per line.
+
+    A candidate that lists the extracted name as an alias says so, and its stored type goes on
+    its own line (never on the name's line: a model copies that line)."""
     if not candidates:
         return ""
     lines = ["  Closest existing names to each extracted name (reuse one only if it is the same thing):"]
+    if any(getattr(n, "alias_owners", 0) for names in candidates.values() for n in names):
+        lines.append(
+            "  [listed alias] means the extracted name is a recorded alias of that existing entity "
+            "(the graph already knows it by this name): treat it as strong evidence and return the "
+            "existing name, unless this document clearly shows a different one. "
+            "[listed alias of N entities] means several existing entities list it: do not pick one "
+            "without a distinguishing detail in this document."
+        )
     for (cls, name) in sorted(candidates):
         lines.append(f"  {cls} \"{name}\":")
-        lines.extend(f"    - {existing}" for existing in candidates[(cls, name)])
+        for existing in candidates[(cls, name)]:
+            owners = getattr(existing, "alias_owners", 0)
+            tag = "" if not owners else " [listed alias]" if owners == 1 else f" [listed alias of {owners} entities]"
+            lines.append(f"    - {existing}{tag}")
+            detail = getattr(existing, "detail", "")
+            if detail:
+                lines.append(f"        {detail}")
     return "\n".join(lines)

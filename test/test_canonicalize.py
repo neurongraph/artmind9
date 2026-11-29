@@ -58,7 +58,8 @@ def test_vocabulary_query_is_restricted_to_named_classes():
     finally:
         extraction.embed_text = original
 
-    assert result == [{"name": "SmartSaver Account Tier 2 Rate", "entity_class": "RATE_ENTRY", "aliases": []}]
+    assert result == [{"name": "SmartSaver Account Tier 2 Rate", "entity_class": "RATE_ENTRY",
+                       "type": None, "description": None, "aliases": []}]
     _cypher, kwargs = session.run.call_args[0][0], session.run.call_args[1]
     assert kwargs["classes"] == ["PRODUCT", "RATE_ENTRY"], "occasion classes must not be offered"
     assert kwargs["domain"] == "banking.reference"

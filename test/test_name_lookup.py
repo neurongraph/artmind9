@@ -121,3 +121,114 @@ def test_vocabulary_shows_short_aliases_on_their_own_line():
         "    - Zephyr Saver",
         "        also called: ZS | Zephyr | Z-Saver",
     ]
+
+
+def test_alias_hit_is_marked_in_the_prompt_and_vector_hit_is_not():
+    s = Recorder(_respond(
+        exact=[{"i": 0, "name": "Zephyr Savings Account", "key": "k1|PRODUCT|bank", "type": "savings", "score": 1.0}],
+        vector=[{"i": 0, "name": "Zephyr Bonus Saver", "key": "k2|PRODUCT|bank", "type": "bonus", "score": 0.91}],
+    ))
+    out = _lookup(s)
+    hits = out[("PRODUCT", "Zephyr Saver")]
+    assert hits == ["Zephyr Savings Account", "Zephyr Bonus Saver"]
+    assert hits[0].alias_owners == 1 and hits[1].alias_owners == 0
+    lines = canonicalize.render_name_candidates(out).splitlines()
+    assert "    - Zephyr Savings Account [listed alias]" in lines
+    assert "    - Zephyr Bonus Saver" in lines
+    assert any(l.startswith("  [listed alias] means") for l in lines)
+
+
+def test_candidate_type_goes_on_its_own_line_under_the_name():
+    s = Recorder(_respond(
+        exact=[{"i": 0, "name": "Zephyr Savings Account", "key": "k1|PRODUCT|bank", "type": "savings", "score": 1.0}],
+        vector=[{"i": 0, "name": "Zephyr Bonus Saver", "key": "k2|PRODUCT|bank", "type": None, "score": 0.91}],
+    ))
+    lines = canonicalize.render_name_candidates(_lookup(s)).splitlines()
+    i = lines.index("    - Zephyr Savings Account [listed alias]")
+    assert lines[i + 1] == "        type: savings"
+    assert lines[-1] == "    - Zephyr Bonus Saver"  # no type stored, no line
+
+
+def test_ambiguous_alias_says_how_many_entities_list_it():
+    s = Recorder(_respond(exact=[
+        {"i": 0, "name": "Zephyr Savings Account", "key": "k1|PRODUCT|bank", "type": "a", "score": 1.0},
+        {"i": 0, "name": "Zephyr Current Account", "key": "k2|PRODUCT|bank", "type": "b", "score": 1.0},
+    ]))
+    lines = canonicalize.render_name_candidates(_lookup(s)).splitlines()
+    assert "    - Zephyr Savings Account [listed alias of 2 entities]" in lines
+    assert "    - Zephyr Current Account [listed alias of 2 entities]" in lines
+
+
+def test_no_alias_hit_means_no_legend_and_plain_strings_still_render():
+    text = canonicalize.render_name_candidates({("PRODUCT", "Zephyr Saver"): ["Zephyr Bonus Saver"]})
+    assert "listed alias" not in text
+    assert text.splitlines()[1:] == ['  PRODUCT "Zephyr Saver":', "    - Zephyr Bonus Saver"]
+
+
+def test_extracted_names_show_their_type_on_a_separate_line():
+    entities = [
+        {"name": "Zephyr Saver", "entity_class": "PRODUCT", "type": "  savings\naccount "},
+        {"name": "Zephyr Saver", "entity_class": "PRODUCT", "type": "ignored later one"},
+        {"name": "Zephyr Saver Plus", "entity_class": "PRODUCT"},
+    ]
+    names = canonicalize.collect_names(entities)
+    prompt = canonicalize.build_canonicalization_prompt(
+        names, [], SCHEMA, name_types=canonicalize.extracted_types(entities))
+    lines = prompt.splitlines()
+    i = lines.index("  - Zephyr Saver")
+    assert lines[i + 1] == "      type: savings account"
+    assert lines[i + 2] == "  - Zephyr Saver Plus"  # untyped name: no type line
+
+
+def test_canonicalize_document_sends_the_types(monkeypatch):
+    seen = {}
+
+    def fake(label, model, prompt, debug_dir):
+        seen["prompt"] = prompt
+        return [], True
+
+    monkeypatch.setattr("artmind.extraction.extract_with_retry", fake)
+    canonicalize.canonicalize_document(
+        [{"name": "Zephyr Saver", "entity_class": "PRODUCT", "type": "savings"}],
+        schema=SCHEMA, vocabulary=[], model="m")
+    assert "      type: savings" in seen["prompt"]
+
+
+def test_detail_text_joins_type_and_description_and_drops_a_repeat():
+    assert canonicalize.detail_text("family", "father of the diarist") == "type: family, about: father of the diarist"
+    assert canonicalize.detail_text("family", None) == "type: family"
+    assert canonicalize.detail_text(None, "a place") == "about: a place"
+    assert canonicalize.detail_text("colleague", "Colleague") == "type: colleague"
+    assert canonicalize.detail_text(None, None) == ""
+    assert canonicalize.detail_text("a\nb", "x" * 200) == "type: a b, about: " + "x" * canonicalize.DETAIL_ABOUT_CHARS
+
+
+def test_candidate_shows_type_and_description_on_one_line_under_the_name():
+    s = Recorder(_respond(exact=[{"i": 0, "name": "Zephyr Savings Account", "key": "k1|PRODUCT|bank",
+                                  "type": "savings", "description": "an instant-access account", "score": 1.0}]))
+    lines = canonicalize.render_name_candidates(_lookup(s)).splitlines()
+    i = lines.index("    - Zephyr Savings Account [listed alias]")
+    assert lines[i + 1] == "        type: savings, about: an instant-access account"
+
+
+def test_extracted_name_shows_type_and_description_on_its_own_line():
+    entities = [{"name": "Zephyr Saver", "entity_class": "PRODUCT", "type": "savings", "description": "my main account"}]
+    prompt = canonicalize.build_canonicalization_prompt(
+        canonicalize.collect_names(entities), [], SCHEMA, name_types=canonicalize.extracted_types(entities))
+    lines = prompt.splitlines()
+    assert lines[lines.index("  - Zephyr Saver") + 1] == "      type: savings, about: my main account"
+
+
+def test_vocabulary_shows_type_and_description_on_their_own_line_before_the_aliases():
+    text = canonicalize.render_vocabulary([
+        {"name": "Zephyr Saver", "entity_class": "PRODUCT", "type": "savings", "description": "main account",
+         "aliases": ["ZS"]},
+        {"name": "Other", "entity_class": "PRODUCT"},
+    ])
+    assert text.splitlines() == [
+        "  PRODUCT:",
+        "    - Other",
+        "    - Zephyr Saver",
+        "        type: savings, about: main account",
+        "        also called: ZS",
+    ]
