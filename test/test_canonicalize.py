@@ -375,8 +375,8 @@ def test_the_model_lists_only_renamed_names_and_the_rest_keep_theirs():
 def test_note_phrases_are_one_to_three_words_and_one_word_ones_must_be_capitalized():
     from artmind.canonicalize import note_phrases
 
-    got = note_phrases("I asked Sidd to come over, then met the Pune Office team.")
-    assert got["sidd"] == 1 and got["pune office"] == 2 and got["pune office team"] == 3
+    got = note_phrases("I asked Marco to come over, then met the Harbor Office team.")
+    assert got["marco"] == 1 and got["harbor office"] == 2 and got["harbor office team"] == 3
     assert "asked" not in got and "come" not in got   # lowercase one-word phrases are not looked up
     assert "to" not in got                            # and nothing under 3 characters
     assert "come over" in got                         # a multi-word phrase may start lowercase
@@ -387,11 +387,11 @@ def test_exact_hits_query_is_scoped_to_named_classes_and_the_domain_family():
 
     session = MagicMock()
     session.run.return_value.data.return_value = []
-    exact_name_hits(session, domain="journal", schema=SCHEMA, text="Sidd came over")
+    exact_name_hits(session, domain="journal", schema=SCHEMA, text="Marco came over")
     cypher, kwargs = session.run.call_args[0][0], session.run.call_args[1]
     assert kwargs["classes"] == ["PRODUCT", "RATE_ENTRY"], "occasion classes must not be offered"
     assert kwargs["domain"] == "journal"
-    assert "sidd" in kwargs["phrases"] and "came over" in kwargs["phrases"]
+    assert "marco" in kwargs["phrases"] and "came over" in kwargs["phrases"]
     assert "node._domain STARTS WITH ($domain + '.')" in cypher
     assert "toLower(a) IN $phrases" in cypher
 
@@ -400,19 +400,19 @@ def test_exact_hits_skip_names_already_listed_prefer_longer_phrases_and_cap():
     from artmind.canonicalize import exact_name_hits
 
     rows = [
-        {"name": "Sidd Colleague", "entity_class": "PRODUCT", "type": "colleague", "description": "d", "aliases": ["Sidd"]},
-        {"name": "Pune Office", "entity_class": "PRODUCT", "type": "workplace", "description": "d", "aliases": []},
-        {"name": "Already Listed", "entity_class": "PRODUCT", "type": None, "description": None, "aliases": ["Sidd"]},
+        {"name": "Marco Colleague", "entity_class": "PRODUCT", "type": "colleague", "description": "d", "aliases": ["Marco"]},
+        {"name": "Harbor Office", "entity_class": "PRODUCT", "type": "workplace", "description": "d", "aliases": []},
+        {"name": "Already Listed", "entity_class": "PRODUCT", "type": None, "description": None, "aliases": ["Marco"]},
         {"name": "No Hit Name", "entity_class": "PRODUCT", "type": None, "description": None, "aliases": []},
     ]
     session = MagicMock()
     session.run.return_value.data.return_value = rows
     out = exact_name_hits(
-        session, domain="journal", schema=SCHEMA, text="Sidd works at Pune Office",
+        session, domain="journal", schema=SCHEMA, text="Marco works at Harbor Office",
         have={("PRODUCT", "Already Listed")}, limit=2,
     )
-    assert [o["name"] for o in out] == ["Pune Office", "Sidd Colleague"]   # 2 words before 1; capped at 2
-    assert out[0]["type"] == "workplace" and out[1]["aliases"] == ["Sidd"]
+    assert [o["name"] for o in out] == ["Harbor Office", "Marco Colleague"]   # 2 words before 1; capped at 2
+    assert out[0]["type"] == "workplace" and out[1]["aliases"] == ["Marco"]
 
 
 def test_exact_hits_never_raise_and_skip_the_query_when_nothing_to_look_up():
@@ -420,10 +420,10 @@ def test_exact_hits_never_raise_and_skip_the_query_when_nothing_to_look_up():
 
     boom = MagicMock()
     boom.run.side_effect = RuntimeError("neo4j down")
-    assert exact_name_hits(boom, domain="d", schema=SCHEMA, text="Sidd came") == []
+    assert exact_name_hits(boom, domain="d", schema=SCHEMA, text="Marco came") == []
     quiet = MagicMock()
     assert exact_name_hits(quiet, domain="d", schema=SCHEMA, text="") == []
-    assert exact_name_hits(quiet, domain="d", schema={"entity_types": {"INCIDENT": {"kind": "occurrent"}}}, text="Sidd") == []
+    assert exact_name_hits(quiet, domain="d", schema={"entity_types": {"INCIDENT": {"kind": "occurrent"}}}, text="Marco") == []
     quiet.run.assert_not_called()
 
 
@@ -433,12 +433,12 @@ def test_retrieve_vocabulary_appends_exact_hits_after_the_nearest_names(monkeypa
     monkeypatch.setattr(extraction, "embed_text", lambda model, text: [0.1] * 8)
     session = MagicMock()
     nearest = [{"name": "Near One", "entity_class": "PRODUCT", "type": "a", "description": "x", "aliases": [], "score": 0.9}]
-    hit = [{"name": "Sidd Colleague", "entity_class": "PRODUCT", "type": "colleague", "description": "y", "aliases": ["Sidd"]}]
+    hit = [{"name": "Marco Colleague", "entity_class": "PRODUCT", "type": "colleague", "description": "y", "aliases": ["Marco"]}]
     session.run.side_effect = [MagicMock(data=lambda: nearest), MagicMock(data=lambda: hit)]
-    out = retrieve_vocabulary(session, domain="d", schema=SCHEMA, seed_text="Sidd", embed_model="nomic",
-                              note_text="Sidd came over")
-    assert [v["name"] for v in out] == ["Near One", "Sidd Colleague"]
+    out = retrieve_vocabulary(session, domain="d", schema=SCHEMA, seed_text="Marco", embed_model="nomic",
+                              note_text="Marco came over")
+    assert [v["name"] for v in out] == ["Near One", "Marco Colleague"]
     # without the note text there is no second query (old behaviour)
     session.run.side_effect = [MagicMock(data=lambda: nearest)]
-    out = retrieve_vocabulary(session, domain="d", schema=SCHEMA, seed_text="Sidd", embed_model="nomic")
+    out = retrieve_vocabulary(session, domain="d", schema=SCHEMA, seed_text="Marco", embed_model="nomic")
     assert [v["name"] for v in out] == ["Near One"] and session.run.call_count == 3
