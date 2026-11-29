@@ -4030,10 +4030,11 @@ def extract_kg(
         seed_text = "\n\n".join(
             f.read_text(encoding="utf-8")[:1500] for f in sorted(chunks_dir.glob("chunk_*.md"))[:3]
         )
+        note_text = "\n\n".join(f.read_text(encoding="utf-8") for f in sorted(chunks_dir.glob("chunk_*.md")))
         with read_session() as vocab_session:
             vocabulary = retrieve_vocabulary(
                 vocab_session, domain=domain, schema=schema,
-                seed_text=seed_text, embed_model=embed_model,
+                seed_text=seed_text, embed_model=embed_model, note_text=note_text,
             )
     except _ChunksOnly:
         pass

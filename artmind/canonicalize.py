@@ -37,6 +37,17 @@ VOCABULARY_LIMIT = 25
 # the vector index cannot express the class predicate itself.
 _OVERFETCH = 6
 
+# Exact hits (`exact_name_hits`): entities whose name or alias equals a 1-3 word phrase of the
+# document, appended to the nearest-names vocabulary. The nearest names are chosen by meaning
+# from the document's opening, so a name the text spells out (a bare first name that is one
+# person's recorded alias) can rank below the cut; this is what puts it back. At most
+# EXACT_HIT_LIMIT are added, longer phrases first, and a one-word phrase only counts when the
+# text writes it capitalized (a proper-noun-like word, not "home").
+EXACT_HIT_LIMIT = 10
+EXACT_PHRASE_LIMIT = 4000
+EXACT_TEXT_CHARS = 30000
+EXACT_MIN_WORD_CHARS = 3
+
 # Aliases shown under a vocabulary name: a few short ones. A long raw variant
 # ("... - 4.70% AER (...)") teaches the extractor nothing about the name.
 VOCABULARY_ALIASES = 3
@@ -59,6 +70,76 @@ def named_classes(schema: dict) -> set[str]:
     return classes_with_identity(schema, "name", "category")
 
 
+def note_phrases(text: str, *, max_phrases: int = EXACT_PHRASE_LIMIT) -> dict[str, int]:
+    """`{lowercased phrase: word count}` for every 1-3 word phrase of `text` worth looking up:
+    punctuation trimmed from its ends, a one-word phrase only when the text writes it
+    capitalized and it has at least EXACT_MIN_WORD_CHARS characters."""
+    words = (text or "")[:EXACT_TEXT_CHARS].split()
+    out: dict[str, int] = {}
+    strip = " .,;:!?()[]{}\"'`*_#>-"
+    for i in range(len(words)):
+        for n in (3, 2, 1):
+            chunk = words[i:i + n]
+            if len(chunk) < n:
+                continue
+            raw = " ".join(chunk).strip(strip)
+            if not raw or len(raw) < EXACT_MIN_WORD_CHARS:
+                continue
+            if n == 1 and not raw[:1].isupper():
+                continue
+            out.setdefault(raw.lower(), len(raw.split()))
+            if len(out) >= max_phrases:
+                return out
+    return out
+
+
+_EXACT_VOCAB_CYPHER = """
+MATCH (node:Entity)
+WHERE node.entity_class IN $classes
+  AND (node._domain = $domain OR node._domain STARTS WITH ($domain + '.'))
+  AND (toLower(node.name) IN $phrases
+       OR any(a IN coalesce(node.aliases, []) WHERE toLower(a) IN $phrases))
+RETURN node.name AS name, node.entity_class AS entity_class, node.type AS type,
+       node.description AS description, coalesce(node.aliases, []) AS aliases
+LIMIT $fetch
+"""
+
+
+def exact_name_hits(
+    session, *, domain: str, schema: dict, text: str, have: set[tuple[str, str]] = frozenset(),
+    limit: int = EXACT_HIT_LIMIT,
+) -> list[dict]:
+    """Existing `named_classes` entities whose name or alias equals a phrase of `text`, not
+    already in `have` (`(entity_class, name)` pairs), longest matching phrase first, at most
+    `limit`. Never raises: any failure is no extra names."""
+    classes = named_classes(schema)
+    phrases = note_phrases(text)
+    if not classes or not phrases or limit <= 0:
+        return []
+    try:
+        rows = session.run(
+            _EXACT_VOCAB_CYPHER, classes=sorted(classes), domain=domain,
+            phrases=sorted(phrases), fetch=limit * 20,
+        ).data()
+    except Exception as e:
+        logger.warning("Name vocabulary: exact-name lookup failed, continuing without it ({})", e)
+        return []
+    scored = []
+    for r in rows:
+        if not r.get("name") or (r["entity_class"], r["name"]) in have:
+            continue
+        longest = max(
+            (phrases.get(str(x).lower(), 0) for x in [r["name"], *(r.get("aliases") or [])]), default=0,
+        )
+        scored.append((-longest, r["name"], r))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return [
+        {"name": r["name"], "entity_class": r["entity_class"], "type": r.get("type"),
+         "description": r.get("description"), "aliases": list(r.get("aliases") or [])}
+        for _n, _name, r in scored[:limit]
+    ]
+
+
 def retrieve_vocabulary(
     session,
     *,
@@ -67,12 +148,16 @@ def retrieve_vocabulary(
     seed_text: str,
     embed_model: str,
     limit: int = VOCABULARY_LIMIT,
+    note_text: str | None = None,
 ) -> list[dict]:
     """Names already in use near this document, for `named_classes` only.
 
     Returns `[{"name": ..., "entity_class": ...}, ...]`, empty on any failure
     — an empty vocabulary is the pre-redesign behaviour, so a down embedding
     service degrades extraction quality rather than blocking ingest.
+
+    `note_text`, the whole document, adds `exact_name_hits`: entities the text names outright
+    (by name or recorded alias) that the nearest-names search ranked below its cut.
     """
     classes = named_classes(schema)
     if not classes or not seed_text.strip():
@@ -119,6 +204,14 @@ def retrieve_vocabulary(
          "description": r.get("description"), "aliases": list(r.get("aliases") or [])}
         for r in rows if r.get("name")
     ]
+    if note_text:
+        extra = exact_name_hits(
+            session, domain=domain, schema=schema, text=note_text,
+            have={(v["entity_class"], v["name"]) for v in vocabulary},
+        )
+        vocabulary.extend(extra)
+        if extra:
+            logger.info("Name vocabulary: {} more name(s) the text spells out", len(extra))
     logger.info(
         "Name vocabulary: {} existing name(s) across {} named class(es)",
         len(vocabulary), len(classes),
