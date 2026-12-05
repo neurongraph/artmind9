@@ -5,7 +5,10 @@ sit in a vault; `paths.py` derives from it; other modules ask one of the two.
 Principle: relative structure lives behind the CLI seam, the root comes from the
 vault marker/config. Audit: 2026-12-05 session.
 
-## Done (f5b44fe8)
+## Done
+- Steps 1-3 (same_as/data_model, source_links, paths.py derives from `VaultLayout`; `paths.py` builds `_RUN = VaultLayout(root, home=, data=)` so one layout serves vault, env override and bare `~/.artmind`). Step 3 also fixed `VaultLayout`'s stale `originals_dir`/`jobs_dir`/`snapshots_dir`/`chunks_dir` (nothing read them, but `init` created those dirs) and `init` now creates the real ones.
+
+## Done earlier (f5b44fe8)
 - `provenance.py` uses `VaultLayout`; `VaultLayout.documents_dir/markdowns_dir` added.
 - `test/test_layout_authority.py`: no `.artmind` literal in path joins outside
   `vault.py`/`paths.py`; `KNOWN` allowlist may only shrink.

@@ -85,3 +85,60 @@ def test_curation_and_model_files_come_from_the_layout(tmp_path):
 
     assert paths.SAME_AS_FILE.name == "same_as.yaml"
     assert paths.DATA_MODEL_FILE.name == "data_model.yaml"
+
+
+def _paths_in(tmp_path, cwd_name, env_extra):
+    """`paths` constants as a fresh process sees them from `cwd_name` (a vault
+    when it holds `.artmind/vault.yaml`), with the given env overrides."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    cwd = tmp_path / cwd_name
+    (cwd / ".artmind").mkdir(parents=True, exist_ok=True)
+    if cwd_name == "vault":
+        (cwd / ".artmind" / "vault.yaml").write_text("ingest: {}\n")
+    else:
+        (cwd / ".artmind" / "vault.yaml").unlink(missing_ok=True)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ARTMIND_")}
+    env.update(HOME=str(tmp_path / "home"), PYTHONPATH=str(ROOT), **env_extra)
+    code = (
+        "import json, paths; "
+        "print(json.dumps({k: str(getattr(paths, k)) for k in "
+        "['ARTMIND_HOME','DATA_DIR','DOMAIN_VIEWS_DIR','SAME_AS_FILE','DATA_MODEL_FILE',"
+        "'KG_DIR','DB_PATH','MARKDOWNS_DIR','ORIGINALS_DIR','JOBS_DIR','GRAPH_SNAPSHOT_DIR',"
+        "'CURATION_DIR','REVIEWS_DIR','WORKER_PID_FILE','LOGS_DIR']}))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, check=True)
+    return {k: Path(v) for k, v in json.loads(out.stdout).items()}
+
+
+def test_paths_follow_the_layout_in_a_vault(tmp_path):
+    p = _paths_in(tmp_path, "vault", {})
+    a = (tmp_path / "vault").resolve() / ".artmind"
+    assert p["ARTMIND_HOME"] == a and p["DATA_DIR"] == a / "data"
+    assert p["SAME_AS_FILE"] == a / "same_as.yaml" and p["DATA_MODEL_FILE"] == a / "data_model.yaml"
+    assert p["DOMAIN_VIEWS_DIR"] == a / "domains" / "views"
+    assert p["MARKDOWNS_DIR"] == a / "data" / "documents" / "markdowns"
+    assert p["ORIGINALS_DIR"] == a / "data" / "documents" / "originals"
+    assert p["JOBS_DIR"] == a / "data" / "ingestion_jobs"
+    assert p["GRAPH_SNAPSHOT_DIR"] == a / "data" / "graph_snapshot"
+    assert p["WORKER_PID_FILE"] == a / "worker.pid" and p["LOGS_DIR"] == a / "logs"
+
+
+def test_env_overrides_move_the_curation_files_too(tmp_path):
+    # ARTMIND_HOME / ARTMIND_DATA_DIR win over the vault, for every constant
+    # (the test suite relies on it to keep a developer's real folders untouched).
+    home, data = tmp_path / "h", tmp_path / "d"
+    p = _paths_in(tmp_path, "vault", {"ARTMIND_HOME": str(home), "ARTMIND_DATA_DIR": str(data)})
+    assert p["SAME_AS_FILE"] == home.resolve() / "same_as.yaml"
+    assert p["DATA_MODEL_FILE"] == home.resolve() / "data_model.yaml"
+    assert p["KG_DIR"] == data.resolve() / "kg" and p["DB_PATH"] == data.resolve() / "document_registry.db"
+
+
+def test_outside_a_vault_everything_hangs_off_the_machine_folders(tmp_path):
+    p = _paths_in(tmp_path, "plain", {})
+    home = (tmp_path / "home").resolve() / ".artmind"
+    assert p["ARTMIND_HOME"] == home and p["SAME_AS_FILE"] == home / "same_as.yaml"
+    assert p["DATA_DIR"] == (tmp_path / "home").resolve() / "artmind_data"

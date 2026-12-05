@@ -517,8 +517,8 @@ def scaffold_vault(
 
     for directory in (
         layout.artmind_dir, layout.domains_dir, layout.schemas_dir,
-        layout.data_dir, layout.kg_dir, layout.originals_dir, layout.chunks_dir,
-        layout.structured_dir, layout.structured_text_dir, layout.snapshots_dir,
+        layout.data_dir, layout.kg_dir, layout.originals_dir, layout.markdowns_dir,
+        layout.structured_dir, layout.structured_text_dir, layout.graph_snapshot_dir,
         layout.jobs_dir, layout.refine_dir, layout.logs_dir, layout.skills_dir,
         layout.opencode_agents_dir, layout.inbox_dir,
     ):
@@ -530,9 +530,9 @@ def scaffold_vault(
     from artmind import data_model
 
     data_model.stamp_if_fresh(
-        layout.artmind_dir / "data_model.yaml", layout.data_dir / "document_registry.db",
-        kg_dir=layout.kg_dir, same_as=layout.artmind_dir / "same_as.yaml",
-        curation_dir=layout.data_dir / "curation",
+        layout.data_model, layout.registry_db,
+        kg_dir=layout.kg_dir, same_as=layout.same_as,
+        curation_dir=layout.curation_dir,
     )
 
     if not layout.config_env.exists():

@@ -117,12 +117,12 @@ def test_derived_data_is_isolated_under_one_directory(tmp_path):
 
     assert layout.data_dir == data
     assert layout.kg_dir == data / "kg"
-    assert layout.originals_dir == data / "originals"
-    assert layout.chunks_dir == data / "chunks"
+    assert layout.originals_dir == data / "documents" / "originals"
+    assert layout.markdowns_dir == data / "documents" / "markdowns"
     assert layout.registry_db == data / "document_registry.db"
     assert layout.structured_dir == data / "structured"
-    assert layout.snapshots_dir == data / "snapshots"
-    assert layout.jobs_dir == data / "jobs"
+    assert layout.graph_snapshot_dir == data / "graph_snapshot"
+    assert layout.jobs_dir == data / "ingestion_jobs"
     assert layout.refine_dir == data / "refine"
 
 
