@@ -45,6 +45,10 @@ Read `references/recipe_format.md` before drafting: it is the full contract.
 4. Pick one converted document of the domain and dry-run:
    `artmind preprocess test --path <tmp>/<name> --file <source> --domain <d> --dryRun --compact`
    It reports paragraphs and the call count; it calls nothing.
+   **If nothing of that type is converted yet** (the recordings are still in `_Inbox/`, and
+   `preprocess test` answers "has not been converted yet"), do not convert one by hand and do
+   not test on a different file: skip to steps 6-8 to save and bind the draft as version 1,
+   then follow "Testing on the first file" below.
 5. With the operator's yes: the same command without `--dryRun`, plus `--showText` to put
    raw and prepared text side by side. Read `record.steps`: a step with `fell_back: true`
    (or `fell_back_paragraphs`) failed its fidelity check and kept its input; tighten the
@@ -87,6 +91,45 @@ Read `references/recipe_format.md` before drafting: it is the full contract.
 8. New conversions now use it. For documents already converted, go to Flow C. With
    `output: note`, the binary must be inside the vault, in a mapped folder: the operator
    moves it there from `_Inbox/`, and the next ingest writes and ingests the note.
+
+## Testing on the first file (nothing converted yet)
+
+`preprocess test` needs text that was already converted. When the domain has none, the
+first real ingest is the test. Convert **one** file, then iterate on its kept raw text,
+which costs one LLM call per round and no new transcription or extraction.
+
+1. **Save and bind version 1** (Flow A steps 6-8), with `output: note` if the operator wants
+   the result as a note. Check the dating trap of step 7 first.
+2. **One file only.** Ask the operator to move a single file from `_Inbox/` into a mapped
+   folder of the domain (or move it yourself after they name it and say yes). Keep the rest
+   in `_Inbox/` until the recipe is right.
+3. **Ingest it:** `artmind ingest sync "<vault path of the file>" --dryRun --compact`, show
+   the call count, and after the operator's yes run it without `--dryRun`. Audio is
+   transcribed on this machine; the recipe's LLM steps and the extraction send text to the
+   configured provider. With `output: note` the result is a note beside the file (for
+   example `2026-12-03 voice.md`); read it with the operator.
+4. **Ask the operator not to edit that note while you iterate.** Once it is edited, later
+   versions are written to `_Inbox/<note> (regenerated).md` instead of into the note.
+5. **Find the kept raw text** (the converter's output, before the recipe):
+
+   ```bash
+   grep -l '"<vault path of the file>"' .artmind/data/documents/markdowns/*_chunks/conversion.json
+   ```
+
+   The `raw.md` in the same folder is the raw text.
+6. **Iterate without ingesting.** Copy the saved recipe to a draft folder
+   (`cp -R .artmind/domains/preprocess/<name> <tmp>/<name>`), change the prompt or steps,
+   **bump `version`** (the draft is refused otherwise), and run
+   `artmind preprocess test --path <tmp>/<name> --file <that raw.md> --domain <d> --showText --compact`
+   (`--dryRun` first for the count). It treats the `.md` as raw text, writes nothing but
+   the answer cache, and shows raw and prepared text side by side. Repeat until the operator
+   is happy; check `record.steps` for `fell_back`.
+7. **Apply it:** `artmind preprocess save --path <tmp>/<name>` (dry run first), then
+   `artmind ingest preprocess --domain <d> --match "<vault path of the file>" --dryRun --compact`
+   and, after the yes, without `--dryRun`. The unedited note is rewritten in place and
+   extracted again, once.
+8. **Then the rest:** the operator moves the remaining files into the mapped folder; the
+   plugin's pending ingest (or `artmind ingest sync`) processes them with the final recipe.
 
 ## What path 3 leaves in the vault
 
