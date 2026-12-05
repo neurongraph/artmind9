@@ -215,6 +215,15 @@ class VaultLayout:
         return self.data_dir / "kg"
 
     @property
+    def documents_dir(self) -> Path:
+        return self.data_dir / "documents"
+
+    @property
+    def markdowns_dir(self) -> Path:
+        """Converted-document markdown and its `<key>_chunks/` folders."""
+        return self.documents_dir / "markdowns"
+
+    @property
     def originals_dir(self) -> Path:
         """Only sources ingested from OUTSIDE the vault. A binary already in the
         vault is never copied (docs/stores-and-repos.md)."""

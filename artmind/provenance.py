@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import paths
+from artmind.vault import VaultLayout
 from artmind.db import _registry_row_by_artmind_id
 
 _CHUNK_ID = re.compile(r"^(?P<doc_id>.+)_(?P<sequence>[0-9]{3,})$")
@@ -149,7 +150,7 @@ class _StagedIndex:
     per render and domain; any unreadable folder is skipped."""
 
     def __init__(self, vault: Path | None) -> None:
-        self._root = (vault / ".artmind" / "data" / "kg") if vault is not None else None
+        self._root = VaultLayout(vault).kg_dir if vault is not None else None
         self._by_domain: dict[str, dict[str, dict]] = {}
 
     def get(self, document: dict) -> dict | None:
@@ -190,7 +191,7 @@ def _source_path_for(document: dict, vault: Path | None) -> str | None:
     if vault is None or not isinstance(doc_id, str):
         return None
     try:
-        expected_db = (vault / ".artmind" / "data" / "document_registry.db").resolve()
+        expected_db = VaultLayout(vault).registry_db.resolve()
         if paths.DB_PATH.resolve() != expected_db:
             return None
         row = _registry_row_by_artmind_id(doc_id)
@@ -236,7 +237,7 @@ def _chunk_target(document: dict, chunk: Any, vault: Path | None) -> str | None:
     key = _chunk_key(doc_id, vault) or _recorded_chunk_key(document, doc_id, vault)
     if key is None:
         return None
-    cache_root = (vault / ".artmind" / "data" / "documents" / "markdowns").resolve()
+    cache_root = VaultLayout(vault).markdowns_dir.resolve()
     candidate = cache_root / f"{key}_chunks" / f"chunk_{sequence:03d}.md"
     try:
         resolved = candidate.resolve()
@@ -282,7 +283,7 @@ def _chunk_key(doc_id: str, vault: Path) -> str | None:
     # query-only host, or a runtime configured to keep the registry elsewhere,
     # must simply omit the optional generated-chunk link.
     try:
-        expected_db = (vault / ".artmind" / "data" / "document_registry.db").resolve()
+        expected_db = VaultLayout(vault).registry_db.resolve()
         if paths.DB_PATH.resolve() != expected_db:
             return None
         row = _registry_row_by_artmind_id(doc_id)
