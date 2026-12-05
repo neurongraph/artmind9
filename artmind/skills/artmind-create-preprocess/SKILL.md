@@ -1,6 +1,6 @@
 ---
 name: artmind-create-preprocess
-description: Creates and edits preprocess recipes for artmind -- saved steps (deterministic name correction, prompted clean-up or restructuring) that prepare a converted binary's text (audio transcripts, pdf, pptx, docx, images) before it is versioned and extracted -- binds them to a domain, and runs the name-proposal review loop (approve or reject proposed spellings, then re-prepare earlier documents). Use for "clean up my voice notes before extraction", "fix misheard names in transcripts", "create a preprocess recipe", "review name proposals", or "apply this correction to old transcripts".
+description: Creates and edits preprocess recipes for artmind -- saved steps (deterministic name correction, prompted clean-up or restructuring) that prepare a converted binary's text (audio transcripts, pdf, pptx, docx, images) before it is extracted, either kept in .artmind as the document or written into the vault as a note the user owns -- binds them to a domain, and runs the name-proposal review loop (approve or reject proposed spellings, then re-prepare earlier documents). Use for "clean up my voice notes before extraction", "fix misheard names in transcripts", "create a preprocess recipe", "review name proposals", or "apply this correction to old transcripts".
 ---
 
 # artmind Preprocess Recipe Creator
@@ -60,7 +60,45 @@ Read `references/recipe_format.md` before drafting: it is the full contract.
 
    then `artmind domains validate --domain <d> --compact` (`preprocess_bindings` must be
    empty of errors).
-8. New conversions now use it. For documents already converted, go to Flow C.
+
+   **Ask which output the operator wants** (`docs/ingestion-paths.md`):
+   - **Document** (the short form above, path 2): the binary is the record (a contract, a
+     statement, a received deck). The prepared text stays inside `.artmind` as the document,
+     so the recipe must only repair (names, broken lines, page furniture), never reword.
+   - **Note** (path 3): the binary is raw material for the operator's own writing (a voice
+     memo, a whiteboard photo, slides to turn into meeting notes). The prepared text is
+     written into the vault as a note they can read and edit, and the note is what gets
+     extracted:
+
+     ```yaml
+     preprocess:
+       audio:
+         recipe: <name>
+         output: note
+         to: "{dir}/{stem}.md"     # optional; {dir} = the binary's folder, {stem} = its name
+     ```
+
+     If a note of that name may already exist (a daily note `2026-12-03.md` beside a
+     recording `2026-12-03.m4a`), use another `to` such as `"{dir}/{stem} voice.md"`: path 3
+     never writes over a file it did not write. Then check the schema still dates the note:
+     a `document_patterns` filename pattern like `^(\d{4}-\d{2}-\d{2})$` no longer matches
+     `2026-12-03 voice`; allow the suffix in the pattern, or have the recipe put the date on
+     the first line.
+8. New conversions now use it. For documents already converted, go to Flow C. With
+   `output: note`, the binary must be inside the vault, in a mapped folder: the operator
+   moves it there from `_Inbox/`, and the next ingest writes and ingests the note.
+
+## What path 3 leaves in the vault
+
+- The note, beside the binary (or at `to`), starting with `![[<binary>]]`, with
+  `_source`, `_source_sha256`, `_recipe` and `_prepared_sha256` in its frontmatter. It is the
+  operator's note from then on.
+- When the binary, the recipe or a name correction changes, an **unedited** note is
+  regenerated in place. An **edited** note is never touched: the new text goes to
+  `_Inbox/<note> (regenerated).md` and the note gets a `_regenerated` link to it. Tell the
+  operator to merge what they want and delete the candidate; it is never ingested.
+- The raw text, proposals and records stay in `.artmind`, under the binary's key, as for
+  path 2.
 
 ## Flow B: review name proposals
 

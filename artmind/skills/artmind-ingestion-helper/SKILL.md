@@ -701,6 +701,11 @@ artmind ingest preprocess --domain DOMAIN --dryRun --compact      # re-prepare e
 `--reextract` never re-prepares: it re-reads the stored (prepared) markdown. `job-status` shows a
 `preprocess` summary per file; a step with `fell_back` kept its input.
 
+A binding with `output: note` (for example voice memos) writes the prepared text into the vault
+as a note beside the binary, and that note is what gets ingested; the binary itself never becomes
+a document. Re-runs never overwrite a note the user edited: the new text appears as
+`_Inbox/<note> (regenerated).md` to merge by hand. See `docs/ingestion-paths.md`.
+
 ---
 
 ## Full Pipeline Reference (happy path)

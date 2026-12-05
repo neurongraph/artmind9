@@ -127,6 +127,8 @@ def plan_file(
         calls = llm_calls(chunks, schema=schema) + (1 if kind == "image" else 0)  # + the image description
         recipe = bound_recipe(eff, f)
         prep = {"preprocess_calls": preprocess_calls(recipe, None, chunks)} if recipe is not None else {}
+        if plan.note_record is not None:
+            prep["output"] = "note"  # path 3: the chunks are the note's, extracted by path 1
         return _entry(f, root, kind, "content", eff, reason="new" if plan.is_new else "changed",
                       chunks=chunks, llm_calls=calls + prep.get("preprocess_calls", 0), estimated=True, **prep)
 

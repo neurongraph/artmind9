@@ -26,9 +26,26 @@ def _plan_one(doc) -> dict:
     if doc.source is None or not doc.source.is_file():
         row["reason"] = "the source file is not in the vault"
         return row
-    md = ingest._markdown_path(doc.key)
-    _, stored = ingest._parse_md_frontmatter(md.read_text(encoding="utf-8"))
-    raw, why = ingest._raw_for_reprepare(doc.key, stored)
+    from artmind.schema_validate import domain_preprocess_binding
+
+    binding = domain_preprocess_binding(doc.domain, doc.source_type)
+    if doc.output == "note":
+        row.update({"output": "note", "note": doc.note})
+        if not binding.writes_note:
+            row["reason"] = "its binding no longer writes notes; ingest the binary again to make it a document"
+            return row
+        raw_file = doc.chunks_dir / "raw.md"
+        raw = raw_file.read_text(encoding="utf-8") if raw_file.is_file() else None
+        why = "no kept raw.md; ingest the binary again"
+    else:
+        if binding.writes_note:
+            row.update({"output": "note", "switch": "document -> note"})
+        md = ingest._markdown_path(doc.key)
+        try:
+            _, stored = ingest._parse_md_frontmatter(md.read_text(encoding="utf-8"))
+        except OSError:
+            stored = ""
+        raw, why = ingest._raw_for_reprepare(doc.key, stored)
     if raw is None:
         row["reason"] = why
         return row
@@ -97,7 +114,7 @@ def reprepare(domains: list[str] | None, match: tuple[str, ...] = (), *, stage_o
     image_model = env.get("ARTMIND_IMAGE_MODEL", "gemma4:e4b")
     embed_model = env.get("ARTMIND_KG_EMBEDDINGS_MODEL", "nomic-embed-text:latest")
     chunk_size = _chunk_size()
-    prepared, unchanged, failed = [], [], []
+    prepared, unchanged, failed, candidates = [], [], [], []
     deferred: set[str] = set()
     for doc, row in zip(docs, rows):
         if row["reason"]:
@@ -109,6 +126,10 @@ def reprepare(domains: list[str] | None, match: tuple[str, ...] = (), *, stage_o
         if result.get("status") != "ok":
             failed.append({"path": row["path"], "error": result.get("error")})
             continue
+        if result.get("note_action") == "candidate":
+            # Path 3, the note was edited: the new text waits in _Inbox/ for the user (§13.6).
+            candidates.append({"path": row["path"], "note": result.get("note"), "candidate": result.get("candidate")})
+            continue
         if result.get("tier") == "no_op":
             unchanged.append(row["path"])
             continue
@@ -117,10 +138,11 @@ def reprepare(domains: list[str] | None, match: tuple[str, ...] = (), *, stage_o
         if not ok:
             failed.append({"path": row["path"], "error": result.get("kg_error") or "extraction failed"})
             continue
-        prepared.append({"path": row["path"], "version": result.get("version"), "preprocess": result.get("preprocess")})
+        prepared.append({"path": row["path"], "version": result.get("version"), "preprocess": result.get("preprocess"),
+                         **({"note": result["note"]} if result.get("note") else {})})
         if not stage_only and kg_work_was_done(result):
             deferred.add(result["domain"])
     for d in sorted(deferred):
         logger.info("Projection rebuild for {}: {}", d, rebuild_projection(d))
     return with_effect({"prepared": prepared, "unchanged": unchanged, "skipped": skipped, "failed": failed,
-                        "stage_only": stage_only}, effect)
+                        "candidates": candidates, "stage_only": stage_only}, effect)

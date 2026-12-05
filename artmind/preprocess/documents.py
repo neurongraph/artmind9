@@ -17,6 +17,10 @@ class ConvertedDocument:
     source_type: str
     chunks_dir: Path
     preprocessed: bool
+    #: `note` for a binary whose prepared text was written into the vault (path 3), with its
+    #: vault-relative path in `note`; `document` otherwise.
+    output: str = "document"
+    note: str | None = None
 
 
 def _in_scope(domain: str | None, domains: list[str] | None) -> bool:
@@ -36,12 +40,18 @@ def converted_documents(domains: list[str] | None = None, match: tuple[str, ...]
         md = ingest._markdown_path(key)
         try:
             record = json.loads(sidecar.read_text(encoding="utf-8"))
-            meta, _ = ingest._parse_md_frontmatter(md.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if not isinstance(record, dict) or not record.get("source_path"):
             continue
-        domain = meta.get("_domain")
+        if record.get("output") == "note":
+            domain = record.get("domain")  # path 3 keeps no converted markdown
+        else:
+            try:
+                meta, _ = ingest._parse_md_frontmatter(md.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            domain = meta.get("_domain")
         if not _in_scope(domain, domains):
             continue
         src = str(record["source_path"])
@@ -53,5 +63,6 @@ def converted_documents(domains: list[str] | None = None, match: tuple[str, ...]
             key=key, domain=domain, source=source, source_path=src,
             source_type=str(record.get("source_type") or Path(src).suffix.lstrip(".")).lower(),
             chunks_dir=sidecar.parent, preprocessed=isinstance(record.get("preprocess"), dict),
+            output="note" if record.get("output") == "note" else "document", note=record.get("note"),
         ))
     return out

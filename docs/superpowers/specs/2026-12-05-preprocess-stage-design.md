@@ -2,7 +2,8 @@
 
 Date: 2026-12-05. Status: **implemented** on branch `dev/preprocess-stage`, with the amendments
 of the plan (`docs/superpowers/plans/2026-12-05-preprocess-stage.md` §0, A1-A6) folded in below.
-§13 (note output, "path 3") is an amendment **designed, not built**. The three ingestion paths
+§13 (note output, "path 3") is an amendment, **implemented** (2026-12-05; §13.11 records what
+the build settled). The three ingestion paths
 are explained side by side in [docs/ingestion-paths.md](../../ingestion-paths.md).
 Builds on the audio transcription commit (`0eb7bc0c`, `artmind/audio_convert.py`).
 
@@ -386,7 +387,8 @@ Open:
 
 ## 13. Amendment (2026-12-05): note output, "path 3"
 
-Status: **designed, not built.** Background and the three ingestion paths side by side:
+Status: **implemented** (2026-12-05); §13.11 lists what the build decided beyond this text.
+Background and the three ingestion paths side by side:
 [docs/ingestion-paths.md](../../ingestion-paths.md).
 
 ### 13.1 Why
@@ -543,6 +545,32 @@ and a path-2 binding byte-for-byte unchanged.
    writes the date as the note's first line (`first_line` patterns already exist). Decide
    per vault; `domains validate` could warn when a rendered sample name matches no pattern.
 2. **Date placeholders in `to`** (`{yyyy}` from a dated stem) for year folders such as
-   `02. Journal/02. Daily Notes/{yyyy}/`. Not in the first version.
+   `Journal/Daily/{yyyy}/`. Not in the first version.
 3. **Where the binary lives afterwards.** It stays where the user moved it; the note links to
    it. Moving binaries to an attachments folder is not done automatically.
+
+### 13.11 Settled in the build
+
+- **The binary must be in the vault.** A path-3 binary from outside the vault is `skipped`
+  ("move it into a mapped folder"): the trigger is moving it there, and `{dir}` of an
+  `_external_docs/` copy is never a mapped folder.
+- **No unprepared notes.** A bound recipe that cannot be loaded writes no note; the binary's
+  ingest `failed`s with the reason and is retried by the next ingest. (Path 2 keeps the raw
+  text in that case; path 3 does not write raw text into the user's notes.)
+- **Unchanged detection.** A path-3 binary is never staged, so `BinaryPlan.note_unchanged`
+  (source sha recorded in `conversion.json`, the note present, not refused) is what makes a
+  second ingest a `no_op` and keeps it out of `ingest pending`; a refusal is retried.
+- **The markdown store holds no document** for a path-3 binary: the converter's copy is
+  removed after conversion (it is kept as `raw.md`). After a binding switch, the retired
+  document's markdown is removed too (its staging keeps it).
+- **The note's domain** is the binary's: path 1 stamps it as `_domain`.
+- **The binary's ingest result is the note's** (path 1's result, with `output`, `note`,
+  `note_action`, `candidate`, `preprocess`, `binary`, and `filename` naming the binary), so
+  `ingest sync`, the worker and `ingest_to_kg` extract the note with no change of their own.
+- **`ingest preprocess`** covers path 3 (and the §13.7 switch, shown as `switch: document ->
+  note` in its dry run); a re-run that meets an edited note is listed under `candidates`.
+- **Pointer clean-up** runs whenever the note is ingested (and when its binary is), through
+  the same guard in `ingest_file` that refuses a `_regenerated_for` candidate.
+- Code: `artmind/preprocess/note_output.py` (writing, regenerating, candidates),
+  `ingest._ingest_binary_to_note`, `schema_validate.PreprocessBinding`. Tests:
+  `test/test_preprocess_note_output.py`, `test/test_ingest_path3.py`.

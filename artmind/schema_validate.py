@@ -11,6 +11,7 @@ Phase 1 for what this contract is and why it exists.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import yaml
@@ -114,14 +115,78 @@ def domain_graph_extraction(domain: str) -> bool:
     return graph_extraction_enabled(schema if isinstance(schema, dict) else {})
 
 
-def preprocess_binding(schema: dict | None) -> dict[str, str]:
-    """`{source type: recipe name}` from the schema's top-level `preprocess:` key (spec
-    2026-12-05 §4.3); {} when absent or malformed (`validate_schema` reports the latter). The one
-    reader of the key."""
+NOTE_OUTPUT_DEFAULT_TO = "{dir}/{stem}.md"
+
+
+@dataclass(frozen=True)
+class PreprocessBinding:
+    """One `preprocess:` entry (spec 2026-12-05 §4.3, §13.2). `output` is `document` (path 2:
+    the prepared text stays in `.artmind` as the document) or `note` (path 3: it is written into
+    the vault as a note at `to`)."""
+
+    recipe: str
+    output: str = "document"
+    to: str = NOTE_OUTPUT_DEFAULT_TO
+
+    @property
+    def writes_note(self) -> bool:
+        return self.output == "note"
+
+
+def _binding_from(value) -> PreprocessBinding | None:
+    if isinstance(value, str):
+        return PreprocessBinding(recipe=value)
+    if isinstance(value, dict) and isinstance(value.get("recipe"), str):
+        output = value.get("output", "document")
+        to = value.get("to", NOTE_OUTPUT_DEFAULT_TO)
+        if output in ("document", "note") and isinstance(to, str):
+            return PreprocessBinding(recipe=value["recipe"], output=output, to=to)
+    return None
+
+
+def preprocess_bindings(schema: dict | None) -> dict[str, PreprocessBinding]:
+    """`{source type: PreprocessBinding}` from the schema's top-level `preprocess:` key; {} when
+    absent. A malformed entry is left out (`validate_schema` reports it). The one reader of the
+    key."""
     raw = (schema or {}).get("preprocess")
     if not isinstance(raw, dict):
         return {}
-    return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
+    out = {}
+    for k, v in raw.items():
+        binding = _binding_from(v) if isinstance(k, str) else None
+        if binding is not None:
+            out[k] = binding
+    return out
+
+
+def preprocess_binding(schema: dict | None) -> dict[str, str]:
+    """`{source type: recipe name}`, whichever form each entry takes."""
+    return {k: b.recipe for k, b in preprocess_bindings(schema).items()}
+
+
+def _check_binding_value(value) -> str | None:
+    """Why one `preprocess:` value is malformed, or None."""
+    if isinstance(value, str):
+        return None if value.strip() else "an empty recipe name"
+    if not isinstance(value, dict):
+        return "a recipe name or a map {recipe, output, to}"
+    unknown = sorted(set(value) - {"recipe", "output", "to"})
+    if unknown:
+        return f"unknown key(s) {unknown}; expected recipe, output, to"
+    if not isinstance(value.get("recipe"), str) or not value["recipe"].strip():
+        return "`recipe` must be a recipe name"
+    output = value.get("output", "document")
+    if output not in ("document", "note"):
+        return f"`output` must be document or note, not {output!r}"
+    if "to" in value:
+        to = value["to"]
+        if output != "note":
+            return "`to` applies only with `output: note`"
+        if not isinstance(to, str) or not to.strip().endswith(".md"):
+            return "`to` must be a vault path template ending in .md, e.g. \"{dir}/{stem}.md\""
+        if to.startswith("/") or ".." in to.split("/"):
+            return "`to` must be a vault-relative path with no `..`"
+    return None
 
 
 def _own_schema(domain: str) -> dict | None:
@@ -135,22 +200,28 @@ def _own_schema(domain: str) -> dict | None:
     return schema if isinstance(schema, dict) else None
 
 
-def domain_preprocess_recipe(domain: str, source_type: str) -> str | None:
-    """The recipe `domain`'s own schema binds to `source_type` (a suffix without the dot, as
+def domain_preprocess_binding(domain: str, source_type: str) -> PreprocessBinding | None:
+    """The binding `domain`'s own schema gives `source_type` (a suffix without the dot, as
     `source_type` records it), or None. A key naming the suffix wins over the `audio` group. A
     dotted child does not inherit its parent's binding; a missing or unreadable schema binds
     nothing."""
     from artmind.audio_convert import AUDIO_SUFFIXES
 
-    binding = preprocess_binding(_own_schema(domain))
-    if not binding:
+    bindings = preprocess_bindings(_own_schema(domain))
+    if not bindings:
         return None
     source_type = (source_type or "").lstrip(".").lower()
-    if source_type in binding:
-        return binding[source_type]
+    if source_type in bindings:
+        return bindings[source_type]
     if f".{source_type}" in AUDIO_SUFFIXES:
-        return binding.get("audio")
+        return bindings.get("audio")
     return None
+
+
+def domain_preprocess_recipe(domain: str, source_type: str) -> str | None:
+    """The recipe name of `domain_preprocess_binding`, or None."""
+    binding = domain_preprocess_binding(domain, source_type)
+    return binding.recipe if binding else None
 
 
 def preprocess_binding_report(domain: str) -> dict:
@@ -179,6 +250,9 @@ def preprocess_binding_report(domain: str) -> dict:
         if not wanted <= expand_applies_to(recipe.spec.applies_to):
             errors.append(f"{where}: recipe {recipe_name!r} does not list {source_type!r} in applies_to "
                           f"({', '.join(recipe.spec.applies_to)})")
+    for source_type, binding in sorted(preprocess_bindings(schema).items()):
+        if binding.writes_note:
+            warnings += _note_target_warnings(f"{domain}.preprocess.{source_type}.to", binding.to)
     declared = set((schema.get("entity_types") or {}) if isinstance(schema.get("entity_types"), dict) else {})
     if declared:
         from artmind import domain_config
@@ -192,6 +266,33 @@ def preprocess_binding_report(domain: str) -> dict:
             warnings.append(f"{domain}: name_corrections class {cls!r} is not declared by the schema; "
                             f"its corrections still apply to the text")
     return {"errors": errors, "warnings": warnings}
+
+
+def _note_target_warnings(where: str, template: str) -> list[str]:
+    """Warnings for a path-3 `to` template: a folder that is never ingested, or (when the
+    template names a fixed folder) one no `vault.yaml` mapping covers."""
+    from artmind.ingest import NEVER_INGESTED, NEVER_WALKED
+
+    parts = [p for p in template.split("/")[:-1] if p and p != "{dir}"]
+    if any(p in NEVER_WALKED | NEVER_INGESTED for p in parts):
+        return [f"{where}: {template!r} points into a folder that is never ingested, so the note never is"]
+    if "{dir}" in template or not parts:
+        return []
+    import paths
+
+    vault = getattr(paths, "ARTMIND_VAULT_DIR", None)
+    if not vault:
+        return []
+    try:
+        from artmind.manifest import load
+
+        manifest = load(Path(vault))
+    except Exception:
+        return []
+    sample = "/".join(parts) + "/x.md"
+    if not manifest.should_ingest(sample):
+        return [f"{where}: no vault.yaml mapping covers {'/'.join(parts)!r}, so the note would never be ingested"]
+    return []
 
 
 def graph_extraction_warnings(schema: dict, schema_name: str = "") -> list[str]:
@@ -223,11 +324,15 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
         errors.append(f"{label}.graph_extraction: must be true or false, not {schema['graph_extraction']!r}")
     if "preprocess" in schema:
         binding = schema["preprocess"]
-        if not isinstance(binding, dict) or not all(
-                isinstance(k, str) and re.fullmatch(r"[a-z0-9]+", k) and isinstance(v, str) and v.strip()
-                for k, v in binding.items()):
+        if not isinstance(binding, dict):
             errors.append(f"{label}.preprocess: must map a source type (`audio`, or a lowercase suffix "
                           f"without the dot) to a recipe name, e.g. {{audio: voice-note}}")
+        else:
+            for k, v in binding.items():
+                if not (isinstance(k, str) and re.fullmatch(r"[a-z0-9]+", k)):
+                    errors.append(f"{label}.preprocess: {k!r} must be `audio` or a lowercase suffix without the dot")
+                elif (why := _check_binding_value(v)) is not None:
+                    errors.append(f"{label}.preprocess.{k}: {why}")
 
     entity_types = schema.get("entity_types")
     if entity_types is None:

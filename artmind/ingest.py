@@ -1008,6 +1008,8 @@ def ingest_file(
     `reprepare` (`artmind ingest preprocess`, spec 2026-12-05 §8.2) runs a converted binary's
     preprocess recipe again over its kept raw text, without converting; other files ignore it.
     """
+    if source.suffix.lower() == ".md" and (refused := _note_output_guard(source)) is not None:
+        return refused
     if _is_vault_native_markdown(source):
         return _ingest_vault_native(
             source, domain=domain, job_id=job_id, chunk_size=chunk_size,
@@ -1025,6 +1027,29 @@ def ingest_file(
             " {} is ingested as usual", source.name,
         )
     return _ingest_binary_or_adhoc(source, image_model, domain or "general", job_id, chunk_size)
+
+
+def _note_output_guard(source: Path) -> dict | None:
+    """Path 3 (spec 2026-12-05 §13.6) on a markdown file: a regenerated candidate in `_Inbox/`
+    is never ingested, even when named (a skipped result); a note whose candidate the user has
+    deleted loses its `_regenerated` pointer (frontmatter only). None: ingest as usual."""
+    from artmind.preprocess import note_output
+
+    try:
+        meta, _, _ = note_output.split_note(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if note_output.is_candidate(meta):
+        reason = (f"{source.name} is a regenerated candidate for {meta.get(note_output.REGENERATED_FOR_KEY)}; "
+                  "merge it into that note and delete it -- it is never ingested")
+        logger.info(reason)
+        return {"filename": source.name, "status": "skipped", "error": reason}
+    if note_output.REGENERATED_KEY in meta and ARTMIND_VAULT_DIR is not None:
+        try:
+            note_output.clear_stale_pointer(Path(ARTMIND_VAULT_DIR), source)
+        except Exception as e:  # a pointer left in place costs nothing
+            logger.warning("{}: could not clear its _regenerated pointer: {}", source.name, e)
+    return None
 
 
 class NotePlanError(ValueError):
@@ -1799,6 +1824,20 @@ class BinaryPlan:
     #: The staging folder the baseline came from, in whatever domain it is.
     staged_folder: Path | None = None
     effective_domain: str | None = None
+    #: Path 3 (spec 2026-12-05 §13): the note this binary's last run wrote -- its
+    #: conversion record (`output: note`) -- read only when the domain binds this
+    #: type with `output: note`.
+    note_record: dict | None = None
+
+    @property
+    def note_unchanged(self) -> bool:
+        """Path 3: the source is the one the note was prepared from, and the note is there."""
+        rec = self.note_record or {}
+        return (
+            rec.get("source_sha256") == self.source_sha256 and rec.get("note_action") != "refused"
+            and bool(rec.get("note")) and ARTMIND_VAULT_DIR is not None
+            and (Path(ARTMIND_VAULT_DIR) / rec["note"]).exists()
+        )
 
     @property
     def domain_changed(self) -> bool:
@@ -1817,7 +1856,10 @@ class BinaryPlan:
 
     @property
     def unchanged(self) -> bool:
-        """`source_unchanged` in the same domain: the ingest is a `no_op`."""
+        """`source_unchanged` in the same domain: the ingest is a `no_op`. A path-3 binary is
+        unchanged when its note was prepared from these bytes (it is never staged itself)."""
+        if self.note_record is not None:
+            return self.note_unchanged
         return self.source_unchanged and not self.domain_changed
 
     @property
@@ -1910,7 +1952,24 @@ def plan_binary(source: Path, effective_domain: str) -> BinaryPlan:
         recorded_source_path=owner[0] if owner else None,
         staged_folder=staged_folder,
         effective_domain=effective_domain,
+        note_record=_note_record(key, source, effective_domain),
     )
+
+
+def _note_record(key: str, source: Path, domain: str) -> dict | None:
+    """Path 3's conversion record for `key` when `domain` binds `source`'s type with
+    `output: note` ({} when it does but nothing was written yet); None otherwise, so a binary
+    of any other binding is planned exactly as before."""
+    from artmind.schema_validate import domain_preprocess_binding
+
+    binding = domain_preprocess_binding(domain, source.suffix.lstrip(".").lower())
+    if binding is None or not binding.writes_note:
+        return None
+    try:
+        record = json.loads((_chunks_dir(key) / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) and record.get("output") == "note" else {}
 
 
 def _record_binary_move(plan: BinaryPlan, domain: str, new_path: str) -> None:
@@ -2070,6 +2129,11 @@ def _ingest_binary_derived(
         logger.info(
             "{}: domain {} -> {}; re-extracting under the new domain",
             source.name, plan.staged_folder.parent.name, effective_domain,
+        )
+    if plan.note_record is not None:
+        return _ingest_binary_to_note(
+            source, dest_path, plan, file_result, effective_domain, image_model, chunk_size,
+            orig_registry_path, reprepare=reprepare,
         )
     if reprepare:
         return _reprepare_converted_binary(
@@ -2360,6 +2424,142 @@ def _reprepare_converted_binary(
         source.name, time.monotonic() - t_file_start, version_decision.version, len(chunks),
     )
     return file_result
+
+
+def _ingest_binary_to_note(
+    source: Path,
+    dest_path: Path,
+    plan: "BinaryPlan",
+    file_result: dict,
+    effective_domain: str,
+    image_model: str,
+    chunk_size: int,
+    orig_registry_path: str,
+    *,
+    reprepare: bool = False,
+) -> dict:
+    """Path 3 (spec 2026-12-05 §13): convert, prepare, and write the prepared text into the vault
+    as a note, which is then ingested as a note (path 1). The binary itself is never versioned,
+    chunked or extracted; its raw text, records and proposals stay under its key in `.artmind`.
+
+    `reprepare` (`ingest preprocess`) starts from the kept `raw.md` instead of converting.
+    Never writes unprepared text into a note: a recipe that cannot be loaded fails the file."""
+    from artmind.preprocess import note_output
+    from artmind.preprocess.run import RAW_FILE, summary as prep_summary
+    from artmind.schema_validate import domain_preprocess_binding
+
+    source_type = source.suffix.lstrip(".").lower()
+    binding = domain_preprocess_binding(effective_domain, source_type)
+    key = plan.registered_path.stem
+    chunks_dir = _chunks_dir(key)
+    file_result.update({"domain": effective_domain, "output": "note"})
+
+    def _done(status: str, **extra) -> dict:
+        file_result.update({"status": status, "tier": "no_op", "chunk_count": 0, **extra})
+        return file_result
+
+    if ARTMIND_VAULT_DIR is None or not _is_inside_vault(source, ARTMIND_VAULT_DIR):
+        return _done("skipped", error=(
+            f"{source.name}: a binary whose domain writes notes (`output: note`) must sit in a mapped "
+            "folder of the vault; move it there and ingest it again"))
+    vault = Path(ARTMIND_VAULT_DIR)
+    record = plan.note_record or {}
+    if plan.note_unchanged and not reprepare:
+        note_output.clear_stale_pointer(vault, vault / record["note"])
+        logger.info("── {}: unchanged; its note {} is current (no_op)", source.name, record["note"])
+        return _done("ok", note=record["note"], note_action="unchanged")
+
+    conversion = record.get("conversion")
+    if reprepare:
+        # A note written before (record), or a document whose binding moved to notes (§13.7):
+        # either way the source must be the one the kept text came from.
+        if record and record.get("source_sha256") != plan.source_sha256:
+            return _done("skipped", error=f"{source.name} changed since its note was written; ingest it again")
+        if not record and not plan.source_unchanged:
+            return _done("skipped", error=f"{source.name} changed since it was converted; ingest it again")
+        stored_body = ""
+        if not record and plan.registered_path.exists():
+            _, stored_body = _parse_md_frontmatter(plan.registered_path.read_text(encoding="utf-8"))
+            try:
+                conversion = json.loads((chunks_dir / CONVERSION_SIDECAR).read_text(encoding="utf-8")).get("conversion")
+            except (OSError, ValueError, AttributeError):
+                conversion = None
+        raw, why = _raw_for_reprepare(key, stored_body) if not record else (None, None)
+        if record:
+            try:
+                raw = (chunks_dir / RAW_FILE).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                raw, why = None, f"no kept {RAW_FILE}"
+        if raw is None:
+            return _done("skipped", error=f"{source.name}: {why}; ingest it again")
+    else:
+        _claim_binary_key(key, plan.source_sha256, source, orig_registry_path)
+        raw, err = _convert_binary_via_docling(dest_path, image_model, key=key)
+        if raw is None:
+            file_result.update(err)
+            return file_result
+        conversion = err.get("conversion")
+        # The converter's own copy is kept as raw.md; the markdown store holds no document for
+        # a binary that writes a note.
+        _markdown_path(key).unlink(missing_ok=True)
+    prep = _preprocess_body(raw, source, effective_domain, key)
+    if prep is None or prep.record.get("error"):
+        reason = (prep.record.get("error") if prep else "no recipe is bound") or "recipe unusable"
+        return _done("failed", error=f"{source.name}: not written as a note: {reason}")
+
+    recipe_label = f"{prep.record['recipe']}@{prep.record['version']}"
+    try:
+        outcome = note_output.write_note_output(
+            vault, source_rel=orig_registry_path, source_sha256=plan.source_sha256,
+            recipe_label=recipe_label, prepared=prep.body, template=binding.to,
+        )
+    except Exception as e:  # FrontmatterEditError, a bad template, an unwritable folder
+        return _done("failed", error=f"{source.name}: could not write its note: {e}")
+    sidecar = {"source_sha256": plan.source_sha256, "source_type": source_type,
+               "source_path": orig_registry_path}
+    if isinstance(conversion, dict):
+        sidecar["conversion"] = conversion
+    sidecar.update({"preprocess": prep.record, "output": "note", "domain": effective_domain,
+                    "note": outcome.note, "note_action": outcome.action})
+    _write_sidecar(chunks_dir, sidecar)
+    file_result["preprocess"] = prep_summary(prep.record)
+    file_result.update(outcome.to_json())
+    logger.info("── {}: note {} ({})", source.name, outcome.note, outcome.action)
+
+    if outcome.action == "refused":
+        return _done("skipped", error=outcome.reason)
+    retired = _retire_replaced_document(plan, effective_domain)
+    if retired:
+        file_result["retired_document"] = retired
+        plan.registered_path.unlink(missing_ok=True)  # the retired document's text; its staging keeps it
+    if outcome.action not in ("written", "regenerated"):
+        return _done("ok")
+    note = vault / outcome.note
+    note_result = _ingest_vault_native(
+        note, domain=effective_domain, job_id=None, chunk_size=chunk_size,
+        set_domain=None, fork=False, adopt=False,
+    )
+    keep = {k: file_result[k] for k in ("output", "note", "note_action", "candidate", "preprocess",
+                                         "retired_document") if k in file_result}
+    return {**note_result, **keep, "filename": source.name, "binary": orig_registry_path}
+
+
+def _retire_replaced_document(plan: "BinaryPlan", domain: str) -> str | None:
+    """A binary ingested as a document before its binding changed to `output: note` (§13.7):
+    retire that document so the graph never holds both. Its id, or None when there was none or
+    the retirement failed (logged; a later `docs retire` finishes it)."""
+    doc_id = plan.existing_meta.get("_artmind_id") if plan.staged_folder is not None else None
+    if not doc_id:
+        return None
+    try:
+        from artmind.lifecycle import retire_document
+
+        retire_document(doc_id, domain)
+    except Exception as e:
+        logger.warning("Could not retire {} after its binding moved to notes: {}; "
+                       "run `artmind docs retire` for it", doc_id, e)
+        return None
+    return doc_id
 
 
 def _reextract_converted_binary(
