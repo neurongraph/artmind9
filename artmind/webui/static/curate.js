@@ -146,7 +146,7 @@ async function curPreviewAndConfirm(path, body, label, onDone) {
     for (const s of dry.skipped || []) curPreviewEl.appendChild(el("p", "dash-note", `skipped ${s.id}: ${s.reason}`));
     for (const r of dry.results || []) if (r.error) curPreviewEl.appendChild(el("p", "dash-note", `${r.id}: ${r.error}`));
     if (effect.undo) curPreviewEl.appendChild(el("p", "dash-note", `undo: ${effect.undo}`));
-    const go = el("button", null, "Confirm");
+    const go = el("button", "btn-primary", "Confirm");
     go.type = "button";
     go.addEventListener("click", async () => {
       go.disabled = true;
@@ -194,7 +194,7 @@ function curOfferSweep() {
   btn.addEventListener("click", async () => {
     try {
       const { plan } = await curPost("/api/curate/sweep", { dry_run: true });
-      const go = el("button", null, `Run sweep (${plan.keys} keys)`);
+      const go = el("button", "btn-primary", `Run sweep (${plan.keys} keys)`);
       go.type = "button";
       go.addEventListener("click", async () => { await curPost("/api/curate/sweep", { dry_run: false }); curPollSweep(holder); });
       holder.appendChild(go);
