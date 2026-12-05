@@ -185,6 +185,13 @@ def vault(tmp_path, monkeypatch):
     monkeypatch.setenv("COLUMNS", "80")
     # `vault doctor`'s LibreOffice check reads the machine; pin it so the fixture is the same everywhere.
     monkeypatch.setenv("DOCLING_LIBREOFFICE_CMD", "soffice")
+    # Likewise the ffmpeg check: a fixed path, not this machine's install location.
+    from artmind import vault_doctor
+
+    monkeypatch.setattr(
+        vault_doctor, "check_ffmpeg",
+        lambda: vault_doctor.Check("ffmpeg (audio transcription)", vault_doctor.OK, "found: ffmpeg"),
+    )
     monkeypatch.setenv("ARTMIND_KG_NEO4J_URI", "neo4j://127.0.0.1:7687")
     monkeypatch.setenv("ARTMIND_KG_NEO4J_DATABASE", "neo4j")
     for key, value in {

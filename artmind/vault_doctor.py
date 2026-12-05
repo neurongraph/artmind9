@@ -200,6 +200,18 @@ def check_libreoffice() -> Check:
                  fix="brew install --cask libreoffice  (or set DOCLING_LIBREOFFICE_CMD)")
 
 
+def check_ffmpeg() -> Check:
+    """Whisper (mlx-whisper, openai-whisper) decodes audio by running `ffmpeg`, so
+    a recording (.m4a, .mp3, ...) cannot be transcribed without it. A warning, not
+    a failure: only audio ingestion needs it."""
+    name = "ffmpeg (audio transcription)"
+    found = shutil.which("ffmpeg")
+    if found:
+        return Check(name, OK, f"found: {found}")
+    return Check(name, WARN, "not found: audio files (.m4a, .mp3, .wav, ...) cannot be transcribed",
+                 fix="brew install ffmpeg")
+
+
 def check_pull_rebase(vault_dir: Path) -> Check:
     name = "pull.rebase"
     rc, out, _ = _git(vault_dir, ["config", "--get", "pull.rebase"], expected_codes=(1,))
@@ -316,6 +328,7 @@ def run(vault_dir: Path) -> dict:
         check_deprecated_push(vault_dir),
         check_other_sync(vault_dir),
         check_libreoffice(),
+        check_ffmpeg(),
     ]
     return {
         "vault": str(vault_dir),

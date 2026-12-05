@@ -306,15 +306,17 @@ container on its own port and never touches yours.
 ### Core vs the `[ingest]` extra
 
 Document ingestion (`artmind ingest sync`/`async`/`extract-kg`) needs a heavy ML
-stack: `docling` alone brings torch, CUDA and transformers, well over a GB.
-That stack is an **optional extra**, so hosts that only query, serve, or run
-the chat/admin UIs stay lean. artmind isn't published on PyPI, so install it
-from git (or from a checkout with `uv tool install .`):
+stack: `docling` alone brings torch and transformers, well over a GB. `docling`
+(with its `audio` extra: Whisper, and `mlx-whisper` on Apple Silicon) is part of
+**core**, because document conversion and audio transcription are core artmind.
+The chunking and xlsx libraries stay in the **optional `[ingest]` extra**.
+artmind isn't published on PyPI, so install it from git (or from a checkout with
+`uv tool install .`):
 
 | Install | Command | Gets you |
 |---|---|---|
-| **Core** | `uv tool install git+https://github.com/neurongraph/artmind9` | query, `serve`, `chat-ui`, `admin-ui`, SQL querying (`db *`, `query text2sql`) |
-| **Full** | `uv tool install 'artmind9[ingest] @ git+https://github.com/neurongraph/artmind9'` | core **plus** document ingestion (docling conversion, chunking, xlsx) |
+| **Core** | `uv tool install git+https://github.com/neurongraph/artmind9` | query, `serve`, `chat-ui`, `admin-ui`, SQL querying (`db *`, `query text2sql`), docling conversion, audio transcription |
+| **Full** | `uv tool install 'artmind9[ingest] @ git+https://github.com/neurongraph/artmind9'` | core **plus** document ingestion (chunking, xlsx) |
 
 `just dev-install` installs the full variant, so a dev machine has everything.
 A core-only install still lists the ingest commands in `--help`, but running
@@ -323,6 +325,19 @@ must also be on `PATH` for non-markdown conversion. Query-only and pure-client
 hosts want core; the machine that ingests wants the
 extra. Neither git install includes the Obsidian plugin, which is a build
 output (see the prerequisites).
+
+**Audio transcription.** `.wav .mp3 .m4a .aac .ogg .flac` files are transcribed
+locally by Whisper through docling (`artmind/audio_convert.py`); the audio never
+leaves the machine, only the transcript text goes to the extraction provider
+like any other document. The default model is `large` (most accurate; on Apple
+Silicon the 8-bit MLX build, about 1.6 GB, downloaded from Hugging Face on first
+use and then loaded from the local cache). Needs `ffmpeg` on `PATH`
+(`brew install ffmpeg`; `artmind vault doctor` warns when it is missing).
+The transcript is markdown paragraphs that each open with the time they start
+at, `[00:01:12] ...`. Settings in `config.env`: `ARTMIND_ASR_MODEL`
+(`tiny|base|small|medium|large|turbo`) and `ARTMIND_ASR_LANGUAGE` (an ISO code;
+unset lets Whisper detect it). Whisper's usual failures are recorded in
+`conversion.json` (`flagged`: no speech, repetition loops, long silences).
 
 **Optional: LibreOffice.** docling (not artmind) shells out to a headless
 `soffice` while converting Office files, to rasterize what it cannot read

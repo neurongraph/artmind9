@@ -387,6 +387,20 @@ def test_libreoffice_found_on_path_the_macos_app_or_the_override(monkeypatch):
     assert "/opt/lo/soffice" in doc.check_libreoffice().detail
 
 
+def test_ffmpeg_missing_is_a_warning_with_the_install_fix(monkeypatch):
+    monkeypatch.setattr(doc.shutil, "which", lambda _name: None)
+    check = doc.check_ffmpeg()
+    assert check.status == "warn"
+    assert "brew install ffmpeg" in check.fix
+    monkeypatch.setattr(doc.shutil, "which", lambda name: "/bin/ffmpeg" if name == "ffmpeg" else None)
+    assert doc.check_ffmpeg().status == "ok"
+
+
+def test_ffmpeg_never_fails_the_doctor(repo, monkeypatch):
+    monkeypatch.setattr(doc, "check_ffmpeg", lambda: doc.Check("ffmpeg (audio transcription)", "warn", "x"))
+    assert doc.run(repo)["ok"] is True
+
+
 def test_libreoffice_never_fails_the_doctor(repo, monkeypatch):
     monkeypatch.delenv("DOCLING_LIBREOFFICE_CMD", raising=False)
     monkeypatch.setattr(doc, "check_libreoffice", lambda: doc.Check("LibreOffice (optional)", "warn", "x"))

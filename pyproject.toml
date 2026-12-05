@@ -7,6 +7,10 @@ requires-python = ">=3.14.4"
 dependencies = [
     "claude-agent-sdk>=0.2.118",
     "click>=8.3.3",
+    # docling with its audio extra: document conversion and Whisper audio
+    # transcription (mlx-whisper on Apple Silicon; artmind.audio_convert) are
+    # part of core artmind. 2.156 is the first with the MLX Whisper presets.
+    "docling[audio]>=2.156.0",
     "duckdb>=1.0.0",
     "fastapi>=0.115.0",
     "jinja2>=3.1.0",
@@ -24,15 +28,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The document-ingest stack (docling ML conversion, markdown chunking, xlsx
-# reading). Core installs omit it — query/serve/chat-ui/admin-ui and SQL
-# querying all work without it. Hosts that ingest documents add it via:
+# The rest of the document-ingest stack (markdown chunking, xlsx reading).
+# docling itself, with audio transcription, is core. Hosts that ingest
+# documents add this via:
 #   uv tool install 'artmind9[ingest]'
 # NB: `optional-dependencies` is the PEP 621 standard table name — it's what
 # makes `artmind9[ingest]` resolve as a real installable extra; only the key
 # (`ingest`) is ours to name.
 ingest = [
-    "docling>=2.145.0",
     "langchain-text-splitters>=1.1.2",
     "openpyxl>=3.1.0",
 ]
@@ -51,7 +54,6 @@ dev = [
     "pytest-asyncio>=0.23.0",
     # Mirror the [ingest] extra so the hermetic suite still exercises the
     # chunking/xlsx paths (test_chunk_offsets.py etc.) without a workflow change.
-    "docling>=2.145.0",
     "langchain-text-splitters>=1.1.2",
     "openpyxl>=3.1.0",
 ]

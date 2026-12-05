@@ -98,9 +98,12 @@ IMAGE_EXTENSIONS = {
 # exactly what happened to `.xlsm`, declared in STRUCTURED_EXTENSIONS but
 # missing from a hand-maintained copy of this list.
 DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"})
+from artmind.audio_convert import AUDIO_SUFFIXES  # noqa: E402  (stdlib-only module; docling loads on call)
+
 SUPPORTED_SUFFIXES = (
     frozenset({".md"})                  # vault-native markdown
     | DOCLING_SUFFIXES                  # document conversion
+    | AUDIO_SUFFIXES                    # Whisper transcription (audio_convert)
     | frozenset(STRUCTURED_EXTENSIONS)  # the structured store
     | frozenset(IMAGE_EXTENSIONS)       # images, when a folder of them is mapped
 )
@@ -1337,6 +1340,20 @@ def _convert_docx_in_process(dest_path: Path, md_file: Path, record: dict) -> tu
     return 0, "", ""
 
 
+def _convert_audio_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
+    """`audio_convert.convert_audio` with `run_command`'s return shape; what it
+    did (model, segments, quality flags) goes into `record`."""
+    from artmind.audio_convert import convert_audio
+
+    try:
+        record.update(convert_audio(dest_path, md_file, env=load_env()))
+    except Exception as exc:
+        return 1, "", f"{type(exc).__name__}: {exc}"
+    record["page_check"] = "skipped"
+    record["why"] = "audio has no pages"
+    return 0, "", ""
+
+
 def _docling_command(dest_path: Path) -> str:
     """The docling CLI for a pdf, pptx or other non-.docx source: markdown (the
     fallback body) and JSON (what the body is rendered from), from one
@@ -1488,6 +1505,8 @@ def _convert_binary_via_docling(
     t0 = time.monotonic()
     if dest_path.suffix.lower() == ".docx":
         returncode, stdout, stderr = _convert_docx_in_process(dest_path, md_file, record)
+    elif dest_path.suffix.lower() in AUDIO_SUFFIXES:
+        returncode, stdout, stderr = _convert_audio_in_process(dest_path, md_file, record)
     else:
         json_file.unlink(missing_ok=True)  # a stale one is not this conversion's
         with _docling_input_named(dest_path, key) as docling_input:
@@ -1511,7 +1530,7 @@ def _convert_binary_via_docling(
         logger.error("Expected markdown not created: {}", md_file)
         return None, {"status": "failed", "error": "Markdown file not created"}
 
-    if dest_path.suffix.lower() != ".docx":
+    if dest_path.suffix.lower() not in {".docx"} | AUDIO_SUFFIXES:
         _render_from_docling_json(dest_path, md_file, json_file, record)
     md_size_kb = md_file.stat().st_size / 1024
     logger.info(

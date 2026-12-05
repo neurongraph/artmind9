@@ -65,6 +65,12 @@
         "status": "ok",
         "detail": "found: soffice",
         "fix": null
+      },
+      {
+        "name": "ffmpeg (audio transcription)",
+        "status": "ok",
+        "detail": "found: ffmpeg",
+        "fix": null
       }
     ]
   },

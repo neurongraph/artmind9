@@ -189,3 +189,41 @@ def test_a_reextract_from_the_stored_markdown_keeps_the_conversion_record(ingest
 
     sidecar = json.loads((ing._chunks_dir(ing.plan_binary(source, "general").registered_path.stem) / ing.CONVERSION_SIDECAR).read_text())
     assert sidecar["conversion"]["page_check"] == "off"
+
+
+# ── audio: transcribed in-process, never through the docling CLI ──────────────
+
+
+def test_audio_is_transcribed_in_process_not_by_the_docling_cli(ingest_env, monkeypatch):
+    vault, source = ingest_env
+    memo = source.with_name("memo.m4a")
+    memo.write_bytes(b"not real audio")
+    monkeypatch.setattr(ing, "run_command", lambda *a, **k: pytest.fail("the docling CLI must not run for audio"))
+    seen = {}
+
+    def fake_convert(path, md_file, env=None):
+        seen["path"] = path
+        md_file.write_text("[00:00:00] Spoken words.\n", encoding="utf-8")
+        return {"asr_model": "large", "segments": 1, "flagged": []}
+
+    monkeypatch.setattr("artmind.audio_convert.convert_audio", fake_convert)
+
+    body, info = ing._convert_binary_via_docling(memo, "model", key="memo")
+
+    assert seen["path"] == memo
+    assert body == "[00:00:00] Spoken words.\n"
+    record = info["conversion"]
+    assert record["asr_model"] == "large" and record["page_check"] == "skipped"
+
+
+def test_a_failed_transcription_fails_the_conversion(ingest_env, monkeypatch):
+    vault, source = ingest_env
+    memo = source.with_name("memo.mp3")
+    memo.write_bytes(b"x")
+
+    def boom(*a, **k):
+        raise RuntimeError("ffmpeg not found")
+
+    monkeypatch.setattr("artmind.audio_convert.convert_audio", boom)
+    body, info = ing._convert_binary_via_docling(memo, "model", key="memo")
+    assert body is None and info["status"] == "failed"
