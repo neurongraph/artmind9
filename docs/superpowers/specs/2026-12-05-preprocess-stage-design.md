@@ -256,9 +256,15 @@ rejection.
   correction re-runs only the paragraphs it changed.
   Private (it holds document text), never committed, never pruned by this stage.
 - **Fidelity check** after each LLM step, against that step's input (`check:` keys):
-  - `keep_numbers` — every number in the input appears in the output.
-  - `keep_capitalised` — every capitalised word in the input appears, case-folded, in the
-    output, except words replaced by an applied correction.
+  - `keep_numbers` — every distinct number in the input appears in the output (a merged
+    repeat is not a loss).
+  - `keep_capitalised` — every capitalised word in the input appears, case-folded and with a
+    trailing possessive dropped, in the output, except words replaced by an applied
+    correction, common words (`name_correction.COMMON_WORDS`) and spoken fillers ("Um",
+    "Yeah"), which are capitalised only by position.
+  - Both look past transcript scaffolding: `[HH:MM:SS]` stamps and `**speaker:**` labels.
+    (Amended 2026-12-05: as first built, both checks failed every faithful summary of a
+    transcript, so a `whole` summarising step always fell back to the raw text.)
   - `max_shrink` — output length is at least `1 - max_shrink` of the input's.
   In `per_paragraph` mode the check runs per paragraph: a failing paragraph keeps its input
   and the record counts `fell_back_paragraphs` (with the first `reason`); `fell_back: true`

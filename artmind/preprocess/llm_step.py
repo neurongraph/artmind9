@@ -14,7 +14,6 @@ import json
 import os
 import re
 import tempfile
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +26,16 @@ _STAMP_RE = re.compile(r"\A\[\d{2,}:\d{2}:\d{2}\] ")
 _SEP_RE = re.compile(r"\n[ \t]*\n\s*")
 _NUMBER_RE = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED_RE = re.compile(r"\b[A-Z][\w'’-]*")
+_WORD_RE = re.compile(r"[\w'’-]+")
+# Transcript scaffolding the checks look past: a paragraph's `[HH:MM:SS]` stamp and a
+# `**speaker:**` label (audio_convert writes both). A summary rightly drops them.
+_SCAFFOLD_RE = re.compile(r"\[\d{2,}:\d{2}:\d{2}\]|\*\*[^*\n]{1,40}:\*\*")
+# Words spoken or capitalised only by position, never names: fillers, plus the common
+# words the names step already ignores (`name_correction.COMMON_WORDS`).
+_FILLERS = frozenset("""
+um umm uh uhh er erm hmm hm mm mhm ah aah huh yeah yep yup nope okay ok alright like well
+right actually basically literally anyway anyways so oh hey sure cool
+""".split())
 
 
 @dataclass
@@ -121,18 +130,34 @@ def _cache_write(key: str, answer: str) -> None:
         logger.warning("Preprocess cache not written: {}", e)
 
 
+def _word_key(word: str) -> str:
+    """A word as the checks compare it: case-folded, a trailing possessive dropped."""
+    from artmind.name_correction import _without_possessive
+
+    return _without_possessive(word).casefold()
+
+
 def check_fidelity(inp: str, out: str, check: dict, corrected_from: set[str] = frozenset()) -> str | None:
-    """Why `out` cannot replace `inp` under `check`, or None when it can."""
+    """Why `out` cannot replace `inp` under `check`, or None when it can.
+
+    Both checks ask whether what matters survived, not whether the wording did, so a step that
+    summarises can pass: transcript stamps and speaker labels are ignored, each distinct number
+    must appear (a merged repeat is not a loss), and the capitalised words that must survive are
+    the ones that can be names -- not fillers or words capitalised only because a sentence
+    starts with them."""
     if not out.strip() and inp.strip():
         return "empty answer"
+    inp_text, out_text = _SCAFFOLD_RE.sub(" ", inp), _SCAFFOLD_RE.sub(" ", out)
     if check.get("keep_numbers"):
-        lost = Counter(_NUMBER_RE.findall(inp)) - Counter(_NUMBER_RE.findall(out))
+        lost = set(_NUMBER_RE.findall(inp_text)) - set(_NUMBER_RE.findall(out_text))
         if lost:
-            return f"numbers lost: {sum(lost.values())}"
+            return f"numbers lost: {len(lost)}"
     if check.get("keep_capitalised"):
-        have = {w.casefold() for w in re.findall(r"[\w'’-]+", out)}
-        skip = {w.casefold() for w in corrected_from}
-        lost_words = {w.casefold() for w in _CAPITALISED_RE.findall(inp)} - have - skip
+        from artmind.name_correction import COMMON_WORDS
+
+        have = {_word_key(w) for w in _WORD_RE.findall(out_text)}
+        ignore = COMMON_WORDS | _FILLERS | {_word_key(w) for w in corrected_from}
+        lost_words = {_word_key(w) for w in _CAPITALISED_RE.findall(inp_text)} - have - ignore
         if lost_words:
             return f"capitalised words lost: {len(lost_words)}"
     shrink = check.get("max_shrink")

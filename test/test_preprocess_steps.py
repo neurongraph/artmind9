@@ -289,3 +289,36 @@ def test_model_comes_from_config_env(home, monkeypatch):
     monkeypatch.setattr(uf, "load_env", lambda: {"ARTMIND_KG_LLM_MODEL": "configured-model"})
     res = run_recipe(TRANSCRIPT, _recipe(), domain="journal", schema=SCHEMA, session_factory=_factory([]))
     assert res.record["model"] == "configured-model"
+
+
+# ── fidelity on summaries (stamps, fillers, repeats, possessives) ─────────────
+
+RAW_TALK = (
+    "[00:00:01] So today Jonn and I went to the market at 9.\n\n"
+    "[00:01:10] **SPEAKER_00:** Um, Marlowe's sister bought 3 apples. Yeah. Then 3 more.\n"
+)
+BOTH = {"keep_numbers": True, "keep_capitalised": True}
+
+
+def test_a_faithful_summary_passes():
+    summary = "- I went to the market with Jonn at 9.\n- Marlowe sister bought 3 apples, then more.\n"
+    assert check_fidelity(RAW_TALK, summary, BOTH) is None
+
+
+def test_a_summary_that_drops_a_name_fails():
+    summary = "- I went to the market at 9.\n- Marlowe's sister bought 3 apples.\n"
+    assert check_fidelity(RAW_TALK, summary, BOTH) == "capitalised words lost: 1"
+
+
+def test_a_summary_that_drops_a_number_fails():
+    summary = "- I went to the market with Jonn.\n- Marlowe's sister bought 3 apples.\n"
+    assert check_fidelity(RAW_TALK, summary, BOTH) == "numbers lost: 1"
+
+
+def test_stamps_and_speaker_labels_are_not_numbers():
+    assert check_fidelity("[01:02:03] **SPEAKER_01:** Hello.", "Hello.", {"keep_numbers": True}) is None
+
+
+def test_a_name_at_a_sentence_start_still_counts():
+    assert check_fidelity("Teodor called. It rained.", "It rained.", {"keep_capitalised": True}) \
+        == "capitalised words lost: 1"
