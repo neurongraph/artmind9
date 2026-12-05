@@ -208,6 +208,30 @@ def test_aliases_keep_a_raw_name_that_merely_shares_the_key():
     assert "SmartSaver Account Tier 2 Rate" not in result["props"]["aliases"]
 
 
+def test_aliases_differing_only_in_case_or_spacing_keep_the_first_seen_spelling():
+    result = merge_observations([
+        obs(doc_id="a", _doc_valid_from="2026-01-01", name="Dad", canonical_name="Marco Rossi",
+            aliases=["Father", "Dad"]),
+        obs(doc_id="b", _doc_valid_from="2026-02-01", name="dad", canonical_name="Marco Rossi",
+            aliases=["father", "Marco  Rossi", "marco rossi", "MARCO ROSSI"]),
+    ])
+    aliases = result["props"]["aliases"]
+    assert aliases == ["Dad", "Father"], aliases   # no "dad"/"father"; the chosen name in any case is no alias
+
+
+def test_alias_case_folding_does_not_merge_wordings_that_say_more():
+    long_name = "SmartSaver Account Tier 2 Rate - 4.70% AER"
+    result = merge_observations([
+        obs(doc_id="a", _doc_valid_from="2026-01-01", name=long_name,
+            canonical_name="SmartSaver Account Tier 2 Rate", aliases=["Tier 2"]),
+        obs(doc_id="b", _doc_valid_from="2026-02-01", name="smartsaver account tier 2 rate",
+            canonical_name="SmartSaver Account Tier 2 Rate", aliases=["tier 2 rate"]),
+    ])
+    aliases = result["props"]["aliases"]
+    assert long_name in aliases and "Tier 2" in aliases and "tier 2 rate" in aliases
+    assert "smartsaver account tier 2 rate" not in aliases and "Tier 2" == aliases[1]
+
+
 def test_aliases_union_raw_names_and_declared_aliases_excluding_the_chosen_name():
     result = merge_observations([
         obs(doc_id="a", _doc_valid_from="2026-01-01",

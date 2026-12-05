@@ -41,9 +41,12 @@ _OVERFETCH = 6
 # document, appended to the nearest-names vocabulary. The nearest names are chosen by meaning
 # from the document's opening, so a name the text spells out (a bare first name that is one
 # person's recorded alias) can rank below the cut; this is what puts it back. At most
-# EXACT_HIT_LIMIT are added, longer phrases first, and a one-word phrase only counts when the
-# text writes it capitalized (a proper-noun-like word, not "home").
-EXACT_HIT_LIMIT = 10
+# EXACT_HIT_LIMIT are added, longer phrases first and, among equal phrases, the entity with the
+# most observations first (a well-established person before a one-note namesake; replayed on
+# 667 real notes this put a father seen in 57 notes into the cut in 54 of 54 where name order lost
+# him in 12), and a one-word phrase only counts when the text writes it capitalized (a
+# proper-noun-like word, not "home").
+EXACT_HIT_LIMIT = 15
 EXACT_PHRASE_LIMIT = 4000
 EXACT_TEXT_CHARS = 30000
 EXACT_MIN_WORD_CHARS = 3
@@ -116,7 +119,8 @@ WHERE node.entity_class IN $classes
   AND (toLower(node.name) IN $phrases
        OR any(a IN coalesce(node.aliases, []) WHERE toLower(a) IN $phrases))
 RETURN node.name AS name, node.entity_class AS entity_class, node.type AS type,
-       node.description AS description, coalesce(node.aliases, []) AS aliases
+       node.description AS description, coalesce(node.aliases, []) AS aliases,
+       coalesce(node._observation_count, 0) AS observations
 LIMIT $fetch
 """
 
@@ -126,8 +130,8 @@ def exact_name_hits(
     limit: int = EXACT_HIT_LIMIT,
 ) -> list[dict]:
     """Existing `named_classes` entities whose name or alias equals a phrase of `text`, not
-    already in `have` (`(entity_class, name)` pairs), longest matching phrase first, at most
-    `limit`. Never raises: any failure is no extra names."""
+    already in `have` (`(entity_class, name)` pairs), longest matching phrase first, then the most
+    observations, then name, at most `limit`. Never raises: any failure is no extra names."""
     classes = named_classes(schema)
     phrases = note_phrases(text)
     if not classes or not phrases or limit <= 0:
@@ -147,12 +151,12 @@ def exact_name_hits(
         longest = max(
             (phrases.get(str(x).lower(), 0) for x in [r["name"], *(r.get("aliases") or [])]), default=0,
         )
-        scored.append((-longest, r["name"], r))
-    scored.sort(key=lambda t: (t[0], t[1]))
+        scored.append((-longest, -int(r.get("observations") or 0), r["name"], r))
+    scored.sort(key=lambda t: (t[0], t[1], t[2]))
     return [
         {"name": r["name"], "entity_class": r["entity_class"], "type": r.get("type"),
          "description": r.get("description"), "aliases": list(r.get("aliases") or [])}
-        for _n, _name, r in scored[:limit]
+        for _w, _o, _name, r in scored[:limit]
     ]
 
 

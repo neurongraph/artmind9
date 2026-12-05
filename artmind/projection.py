@@ -133,6 +133,25 @@ def _is_list(value) -> bool:
     return isinstance(value, (list, tuple, set))
 
 
+def _text_key(value) -> str:
+    """The comparison form of an alias: case-folded, whitespace runs collapsed. Nothing else is
+    folded (no dashes, punctuation or measurement tails), so a wording that says more survives."""
+    return " ".join(str(value).casefold().split())
+
+
+def _dedupe_text_variants(aliases: list, *, exclude) -> list:
+    """`aliases` in order, minus any that differs from `exclude` or from an earlier one only in
+    case or spacing. A non-text item (a coerced mixed-type union) compares as its text."""
+    seen = {_text_key(exclude)}
+    out: list = []
+    for item in aliases:
+        key = _text_key(item)
+        if key not in seen:
+            seen.add(key)
+            out.append(item)
+    return out
+
+
 def _union(values: list) -> list:
     """Order-preserving union, first-seen order — stable across rebuilds
     because the observations feeding it are sorted.
@@ -339,12 +358,16 @@ def merge_observations(
         [o.get("name") for o in ordered if o.get("name")]
         + [o.get("aliases") for o in ordered if o.get("aliases")]
     )
-    # Excluded by EXACT match, not by normalized key. A raw name that merely
-    # shares the key -- "SmartSaver Account Tier 2 Rate - 4.70% AER (£10,001-
-    # £50,000), effective 2026-01-15" -- is still a distinct thing a document
-    # actually said, and dropping it would discard the most informative wording
-    # in the set. Only the exact chosen name is redundant.
-    aliases = [a for a in aliases if a != name]
+    # Excluded by EXACT match on the text, not by normalized key. A raw name
+    # that merely shares the key -- "SmartSaver Account Tier 2 Rate - 4.70% AER
+    # (£10,001-£50,000), effective 2026-01-15" -- is still a distinct thing a
+    # document actually said, and dropping it would discard the most
+    # informative wording in the set. Only the chosen name, however it is cased
+    # or spaced, is redundant; and of two aliases that differ only in case or
+    # spacing ("Dad" / "dad") the first one seen stays. Every lookup lowercases
+    # both sides, so the second would add nothing but a slot in the three
+    # aliases a prompt shows.
+    aliases = _dedupe_text_variants(aliases, exclude=name)
     if aliases:
         props["aliases"] = aliases
     # Which name text the name vector should hold; the embed sweep re-embeds

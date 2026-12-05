@@ -482,6 +482,37 @@ def test_exact_hits_skip_names_already_listed_prefer_longer_phrases_and_cap():
     assert out[0]["type"] == "workplace" and out[1]["aliases"] == ["Marco"]
 
 
+def test_exact_hits_rank_equal_phrases_by_observations_not_by_name():
+    from artmind.canonicalize import EXACT_HIT_LIMIT, exact_name_hits
+
+    def row(name, obs, alias):
+        return {"name": name, "entity_class": "PRODUCT", "type": None, "description": None,
+                "aliases": [alias], "observations": obs}
+
+    rows = [
+        row("Aaron Namesake", 1, "Marco"),         # first alphabetically, one observation
+        row("Zed Established", 57, "Marco"),       # last alphabetically, the long-standing entity
+        row("Mid Namesake", 3, "Marco"),
+    ]
+    session = MagicMock()
+    session.run.return_value.data.return_value = rows
+    out = exact_name_hits(session, domain="journal", schema=SCHEMA, text="Marco came over", limit=2)
+    assert [o["name"] for o in out] == ["Zed Established", "Mid Namesake"]
+    # a longer phrase still outranks more observations
+    rows.append({"name": "Harbor Office", "entity_class": "PRODUCT", "type": None, "description": None,
+                 "aliases": [], "observations": 0})
+    out = exact_name_hits(session, domain="journal", schema=SCHEMA, text="Marco went to Harbor Office", limit=2)
+    assert [o["name"] for o in out] == ["Harbor Office", "Zed Established"]
+    # missing or null observation counts sort last and never raise
+    rows[:] = [{"name": "No Count", "entity_class": "PRODUCT", "aliases": ["Marco"]},
+               {"name": "Null Count", "entity_class": "PRODUCT", "aliases": ["Marco"], "observations": None},
+               row("Has Count", 2, "Marco")]
+    out = exact_name_hits(session, domain="journal", schema=SCHEMA, text="Marco")
+    assert [o["name"] for o in out][0] == "Has Count" and len(out) == 3
+    assert EXACT_HIT_LIMIT == 15
+    assert "_observation_count" in session.run.call_args[0][0]
+
+
 def test_exact_hits_never_raise_and_skip_the_query_when_nothing_to_look_up():
     from artmind.canonicalize import exact_name_hits
 
