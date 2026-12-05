@@ -382,6 +382,73 @@ def test_note_phrases_are_one_to_three_words_and_one_word_ones_must_be_capitaliz
     assert "come over" in got                         # a multi-word phrase may start lowercase
 
 
+def test_note_phrases_offer_a_possessive_name_without_the_possessive():
+    from artmind.canonicalize import note_phrases
+
+    got = note_phrases("We celebrated Marco's birthday at Harbor Office's party.")
+    assert got["marco"] == 1 and got["marco's"] == 1          # bare name added, original kept
+    assert got["marco's birthday"] == 2 and got["celebrated marco"] == 2   # also as the end of a longer chunk
+    assert got["harbor office"] == 2
+
+
+def test_note_phrases_handle_a_curly_apostrophe_and_a_plural_possessive():
+    from artmind.canonicalize import note_phrases
+
+    got = note_phrases("Marco’s notes and the Parkers’ garden, the Parkers' shed.")
+    assert got["marco"] == 1 and got["marco’s"] == 1
+    assert got["parkers"] == 1 and got["parkers’"] == 1       # curly plural possessive
+    assert "the parkers" in got                               # straight one was already trimmed
+
+
+def test_note_phrases_keep_a_name_whose_real_form_ends_in_apostrophe_s():
+    from artmind.canonicalize import note_phrases
+
+    got = note_phrases("Lunch at Joe's today.")
+    assert got["joe's"] == 1 and got["joe"] == 1
+    assert got["lunch at joe's"] == 3 and got["lunch at joe"] == 3
+
+
+def test_note_phrases_do_not_offer_a_lowercase_one_word_possessive():
+    from artmind.canonicalize import note_phrases
+
+    got = note_phrases("I borrowed my dad's car and the team's keys.")
+    assert "dad" not in got and "dad's" not in got and "team" not in got
+    assert got["my dad"] == 2 and got["dad's car"] == 2        # multi-word phrases still may start lowercase
+
+
+def test_note_phrases_minimum_length_applies_to_the_possessive_free_form():
+    from artmind.canonicalize import note_phrases
+
+    got = note_phrases("Ed's car and Al’s bike")
+    assert "ed" not in got and "al" not in got                # under 3 characters
+    assert "ed's" in got                                      # the form as written still counts
+
+
+def test_note_phrases_cap_counts_the_possessive_variants_and_keeps_earlier_phrases_first():
+    from artmind.canonicalize import note_phrases
+
+    got = note_phrases("Marco's birthday", max_phrases=10)
+    # emission order: 2-word chunk, then the 1-word as written, then the 1-word without possessive
+    assert list(got) == ["marco's birthday", "marco's", "marco"]
+    assert list(note_phrases("Marco's birthday", max_phrases=2)) == ["marco's birthday", "marco's"]
+    assert list(note_phrases("Marco's birthday", max_phrases=3)) == ["marco's birthday", "marco's", "marco"]
+    # a possessive adds one phrase per chunk length at most, so earlier words are never pushed out
+    text = "Marco's lunch. " + "Plain words follow here. " * 50
+    assert "marco" in note_phrases(text, max_phrases=5)
+
+
+def test_exact_hits_look_up_the_bare_alias_of_a_possessive_name():
+    from artmind.canonicalize import exact_name_hits
+
+    rows = [{"name": "Marco Colleague", "entity_class": "PRODUCT", "type": "colleague",
+             "description": "d", "aliases": ["Marco"]}]
+    session = MagicMock()
+    session.run.return_value.data.return_value = rows
+    out = exact_name_hits(session, domain="journal", schema=SCHEMA, text="I celebrated Marco's birthday today.")
+    assert "marco" in session.run.call_args[1]["phrases"]
+    assert [o["name"] for o in out] == ["Marco Colleague"]
+
+
 def test_exact_hits_query_is_scoped_to_named_classes_and_the_domain_family():
     from artmind.canonicalize import exact_name_hits
 

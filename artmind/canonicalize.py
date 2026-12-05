@@ -73,7 +73,9 @@ def named_classes(schema: dict) -> set[str]:
 def note_phrases(text: str, *, max_phrases: int = EXACT_PHRASE_LIMIT) -> dict[str, int]:
     """`{lowercased phrase: word count}` for every 1-3 word phrase of `text` worth looking up:
     punctuation trimmed from its ends, a one-word phrase only when the text writes it
-    capitalized and it has at least EXACT_MIN_WORD_CHARS characters."""
+    capitalized and it has at least EXACT_MIN_WORD_CHARS characters. A phrase whose last word is a
+    possessive (`Dad's`, `Dad’s`, `parents’`) is also given without it (`dad`, `parents`), right
+    after the phrase as written, since a stored name may itself contain the apostrophe."""
     words = (text or "")[:EXACT_TEXT_CHARS].split()
     out: dict[str, int] = {}
     strip = " .,;:!?()[]{}\"'`*_#>-"
@@ -83,14 +85,28 @@ def note_phrases(text: str, *, max_phrases: int = EXACT_PHRASE_LIMIT) -> dict[st
             if len(chunk) < n:
                 continue
             raw = " ".join(chunk).strip(strip)
-            if not raw or len(raw) < EXACT_MIN_WORD_CHARS:
+            if not raw:
                 continue
-            if n == 1 and not raw[:1].isupper():
-                continue
-            out.setdefault(raw.lower(), len(raw.split()))
-            if len(out) >= max_phrases:
-                return out
+            for form in (raw, _without_possessive(raw)):
+                if not form or len(form) < EXACT_MIN_WORD_CHARS:
+                    continue
+                if n == 1 and not form[:1].isupper():
+                    continue
+                out.setdefault(form.lower(), len(form.split()))
+                if len(out) >= max_phrases:
+                    return out
     return out
+
+
+def _without_possessive(phrase: str) -> str:
+    """`phrase` minus a trailing possessive (`'s`, `’s`, or an apostrophe after an `s`), else ''."""
+    low = phrase.lower()
+    for suffix in ("'s", "’s"):
+        if low.endswith(suffix):
+            return phrase[: -len(suffix)].rstrip()
+    if low.endswith("s’"):
+        return phrase[:-1].rstrip()
+    return ""
 
 
 _EXACT_VOCAB_CYPHER = """
