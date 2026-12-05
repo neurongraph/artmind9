@@ -13,6 +13,12 @@ summary, plus the document summary the extraction asks for when a document has s
 chunks. Retries, cut-off splits and summaries already cached are not subtracted. A binary
 that still needs converting has no chunk count until docling runs, so its chunks are
 estimated from the text of its pages (pdf, pptx) and it says so (`estimated: true`).
+
+A binary whose domain binds a preprocess recipe to its type (spec 2026-12-05 §10) adds the recipe's
+calls, reported as `preprocess_calls` (the key is absent for an unbound file): one per paragraph of
+the kept raw text, or per estimated chunk before conversion, for each `per_paragraph` step, and one
+per `whole` step; cached answers are not subtracted. A bound recipe that cannot be loaded is an
+error for that file.
 """
 from __future__ import annotations
 
@@ -33,6 +39,23 @@ def llm_calls(chunks: int, *, schema: dict) -> int:
     settings = dc.context_settings(schema)
     document_summary = 1 if chunks > 1 and settings.enabled and settings.summary else 0
     return 3 * chunks + summaries + document_summary
+
+
+def preprocess_calls(recipe, text: str | None, est_chunks: int) -> int:
+    """Upper bound on the calls `recipe` (a `LoadedRecipe`) makes over `text` (None: not converted
+    yet, so `est_chunks` stands in for its paragraphs)."""
+    from artmind.preprocess.llm_step import split_paragraphs
+
+    paragraphs = est_chunks if text is None else sum(1 for p in split_paragraphs(text)[1] if p.body.strip())
+    return sum((1 if step.mode == "whole" else paragraphs) for step in recipe.spec.steps if step.kind == "llm")
+
+
+def bound_recipe(domain: str, source: Path):
+    """The recipe `domain` binds to `source`'s type, or None. Raises `RecipeError` when bound but
+    unusable (the plan reports it as that file's error)."""
+    from artmind.preprocess.run import recipe_for
+
+    return recipe_for(domain, source.suffix.lstrip(".").lower())
 
 
 def _estimated_chunks(source: Path, chunk_size: int) -> int:
@@ -102,8 +125,10 @@ def plan_file(
                           chunks=chunks, llm_calls=llm_calls(chunks, schema=schema))
         chunks = 1 if kind == "image" else _estimated_chunks(f, chunk_size)
         calls = llm_calls(chunks, schema=schema) + (1 if kind == "image" else 0)  # + the image description
+        recipe = bound_recipe(eff, f)
+        prep = {"preprocess_calls": preprocess_calls(recipe, None, chunks)} if recipe is not None else {}
         return _entry(f, root, kind, "content", eff, reason="new" if plan.is_new else "changed",
-                      chunks=chunks, llm_calls=calls, estimated=True)
+                      chunks=chunks, llm_calls=calls + prep.get("preprocess_calls", 0), estimated=True, **prep)
 
     # An ad-hoc .md outside the vault: path-keyed, no baseline to compare against.
     eff = domain or "general"
@@ -156,11 +181,13 @@ def effect_for(plan: dict, *, model: str, stage_only: bool, reextract: bool):
             changes.append(Change(kind, len(group), [p["path"] for p in group]))
     estimated = any(p["estimated"] for p in content)
     domains = sorted({p["domain"] for p in content if p["domain"]})
+    prepared = sum(p.get("preprocess_calls", 0) for p in content)
     summary = (
         f"Ingest {len(content)} file(s) ({len(documents)} document(s), {len(tables)} table(s)); "
         f"{len(by_tier['metadata'])} metadata-only, {len(by_tier['unchanged'])} unchanged; "
         f"about {calls} LLM call(s){' (estimated)' if estimated else ''}"
-        f"{'; staged only, no graph write' if stage_only else ''}."
+        f"{'; staged only, no graph write' if stage_only else ''}"
+        f"{f'; {prepared} preprocess call(s) send converted text to the configured provider' if prepared else ''}."
     )
     return Effect(
         summary=summary,

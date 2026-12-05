@@ -1,6 +1,7 @@
 # Preprocess stage — design
 
-Date: 2026-12-05. Status: **draft for review**. Branch `dev/preprocess-stage`.
+Date: 2026-12-05. Status: **implemented** on branch `dev/preprocess-stage`, with the amendments
+of the plan (`docs/superpowers/plans/2026-12-05-preprocess-stage.md` §0, A1-A6) folded in below.
 Builds on the audio transcription commit (`0eb7bc0c`, `artmind/audio_convert.py`).
 
 ## 1. Problem
@@ -60,15 +61,25 @@ hashed, chunked. Chunk offsets point into it.
   source type. It is bound per source type (§4.2), so an unbound type is untouched.
 - **Does not apply to** vault-native notes, structured tables, or an ad-hoc `.md` outside a
   vault.
-- **Raw text**: before the stage runs, the converter's body is written to
+- **Raw text**: when a recipe is bound (and only then: an unbound domain is byte-for-byte
+  unchanged), before the stage runs, the converter's body is written to
   `<key>_chunks/raw.md` (`_chunks_dir(key)`). That folder is committed
   (`docs/stores-and-repos.md`), so the raw text travels with the vault. `_persist_chunks`
   removes only `chunk_*.md`, and `_reset_extraction_cache` moves
   `kg/<domain>/<doc>/chunks/<sha>`, not this folder, so neither disturbs `raw.md`.
 - **`--reextract` and domain change** (`_reextract_converted_binary`) reuse the *stored
   markdown*, which is already the prepared body; they run no preprocessing and make no new
-  LLM call. To re-prepare, use `ingest preprocess` (§8.2). A document with no `raw.md`
-  (converted before this stage) cannot be re-prepared and says so.
+  LLM call. To re-prepare, use `ingest preprocess` (§8.2). A document converted before this
+  stage, or while its domain was unbound, has no `preprocess` block in `conversion.json`: its
+  stored body is still the converter's output, so `ingest preprocess` uses it as the raw text
+  (writing `raw.md` from it). Only a document that was preprocessed and then lost its `raw.md`
+  cannot be re-prepared, and says so.
+- **Re-conversions run the stage.** A `.docx` `--reextract` and the "stored markdown is not the
+  body last extracted" fallback convert again; the stage runs on that conversion, and the LLM
+  cache gives back the same answers, so an unchanged recipe makes no call and keeps the version.
+- **Model**: the extraction model from `config.env`, `resolve_llm_model(load_env())`
+  (`ARTMIND_KG_LLM_MODEL`, default per `ARTMIND_KG_LLM_PROVIDER`), as `ingest sync` and
+  `ingest summarise` resolve it. No new setting.
 
 ## 4. Recipes
 
@@ -86,9 +97,11 @@ view or topic plan:
 `paths.DOMAIN_PREPROCESS_DIR = ARTMIND_HOME / "domains" / "preprocess"`. The folder is part
 of the vault's authoritative, committed files (`.artmind/domains/`).
 
-Version guard, as for views: a changed `preprocess.yaml` or prompt without a `version` bump
-is refused on load, and so is a downgrade. The recipe's fingerprint (definition plus prompt
-files) is recorded beside `version`.
+Version guard, both halves: `preprocess save` refuses a draft that changes the saved recipe
+without a higher `version`, and a downgrade (the saved-view rule), and stamps
+`saved: {version, fingerprint}` into the stored `preprocess.yaml`; loading refuses a stored
+recipe edited in place without a bump, or below its saved version (the topic-plan rule). The
+fingerprint covers the definition (without `saved`) and every prompt file's bytes.
 
 ### 4.2 `preprocess.yaml`
 
@@ -129,7 +142,10 @@ preprocess:
 A domain without the key, or a source type not listed, is not preprocessed: existing vaults
 are unchanged. A dotted child does **not** inherit it (same rule as `graph_extraction`).
 `domains validate` errors when the recipe does not exist, does not list the source type in
-`applies_to`, or fails its own validation, and warns on an unknown source type.
+`applies_to`, or fails its own validation, and warns on an unknown source type (JSON
+`preprocess_bindings`). That check runs in `domains validate` only, never in `setup`, so a vault
+pulled before its recipe folder still sets up; a malformed `preprocess:` key (not a map of
+source type to name) is a schema error everywhere.
 
 ## 5. Name correction (`kind: names`)
 
@@ -195,8 +211,18 @@ name_corrections:
 
 Class keys are normalised the way the narrator's `entity_class` is (`_class_name`:
 upper-cased, non-alphanumerics to `_`), which matches how schemas spell their classes
-(`PERSON`). Validation warns on a class the domain's schema does not declare; such a
-correction then applies to no named class.
+(`PERSON`). Validation warns on a class the domain's schema does not declare. The text
+replacement itself is class-agnostic (a transcript carries no classes), so such a correction
+still rewrites the text; the class is recorded with each correction.
+
+Rejected spellings are kept in the same file, so they are not proposed again:
+
+```yaml
+name_rejections: [Teodor]
+```
+
+A spelling cannot be both approved and rejected; approving a rejected one withdraws the
+rejection.
 
 - The file is user data, never seeded, committed with the vault. Writing is atomic (temp
   file, `os.replace`), as `table_metadata` does; every other key survives.
@@ -221,15 +247,19 @@ correction then applies to no named class.
 - **Name candidates are context, never authority.** A step's prompt may carry the proposals
   (`{proposals}`) and known names (`{names}`); the model is told to keep a name as written
   unless context settles it. The model never writes `name_corrections`.
-- **Cache.** `logs/preprocess-cache/<sha>.json`, keyed by the step's input sha, recipe
-  `version`, step id, prompt sha and model. A re-ingest of unchanged audio makes no call.
+- **Cache.** `logs/preprocess-cache/<sha>.json`, one entry per call, keyed by recipe name and
+  `version`, step id, the filled-in prompt (template, this call's text, the proposals and
+  names shown) and model. A re-ingest of unchanged audio makes no call, and an approved
+  correction re-runs only the paragraphs it changed.
   Private (it holds document text), never committed, never pruned by this stage.
 - **Fidelity check** after each LLM step, against that step's input (`check:` keys):
   - `keep_numbers` — every number in the input appears in the output.
   - `keep_capitalised` — every capitalised word in the input appears, case-folded, in the
     output, except words replaced by an applied correction.
   - `max_shrink` — output length is at least `1 - max_shrink` of the input's.
-  On a failure the step's output is dropped, its input is used, and the record carries
+  In `per_paragraph` mode the check runs per paragraph: a failing paragraph keeps its input
+  and the record counts `fell_back_paragraphs` (with the first `reason`); `fell_back: true`
+  means nothing in the step was kept. In `whole` mode a failure keeps the step's input, with
   `fell_back` and a reason. A step never fails the ingest.
 - **Provider.** The text goes to the configured provider, like the document summary; the
   `--dryRun` effect says so.
@@ -262,12 +292,12 @@ spellings, so they are private like the text): `corrections: [{from, to, class, 
 
 | Command | Writes | Notes |
 |---|---|---|
-| `preprocess validate NAME` | no | structure, version guard, prompt files, `applies_to` |
-| `preprocess test NAME --file PATH` | no | runs the recipe on one converted source (or its `raw.md`); prints raw vs prepared counts and the records; **sends the text to the provider**; `--dryRun` shows the plan and call count |
-| `preprocess save NAME` / `delete NAME` | yes | atomic; version guard |
+| `preprocess validate [NAME \| --path DRAFT]` | no | structure, version guard, prompt files, `applies_to`; all saved recipes when neither is given |
+| `preprocess test (NAME \| --path DRAFT) --file PATH --domain D [--showText]` | cache only | runs the recipe on one converted source (its `raw.md`) or a `.md` file; prints raw vs prepared counts and the records; **sends the text to the provider**; `--dryRun` shows the steps and call count |
+| `preprocess save --path DRAFT` / `delete NAME` | yes | atomic; version guard |
 | `preprocess names list [--domain D]` | no | proposals recorded for documents of the domain, grouped by heard spelling with counts |
 | `preprocess names approve HEARD --as NAME --class C --domain D` | yes | writes `name_corrections` |
-| `preprocess names reject HEARD --domain D` | yes | remembered, so it is not proposed again |
+| `preprocess names reject HEARD --domain D` | yes | `name_rejections`, so it is not proposed again |
 
 `approve` / `reject` / `save` / `delete` are in `WRITE_COMMANDS` and have a tier-1
 `--dryRun` with an `effect` block, and tests under `test/test_dry_run_<command>.py`.
@@ -276,10 +306,13 @@ spellings, so they are private like the text): `corrections: [{from, to, class, 
 
 ### 8.2 `artmind ingest preprocess`
 
-`ingest preprocess [--domain D] [--match GLOB] [--dryRun]`: re-prepares already-converted
-documents from their `raw.md` under the current recipe and corrections, rewrites the stored
-markdown, commits changed folders, and re-extracts those whose body changed (the version
-bumps, as for any content change). A document without `raw.md` is reported, not touched.
+`ingest preprocess [--domain D] [--match GLOB] [--stageOnly] [--dryRun]`: re-prepares
+already-converted documents from their `raw.md` (or, per §3, the stored body of a document
+never preprocessed) under the current recipe and corrections, rewrites the stored markdown,
+and re-extracts those whose body changed (the version bumps, as for any content change), with
+one projection rebuild at the end. An unchanged body is `unchanged`. A document whose domain
+binds no recipe, or that lost its `raw.md` after preprocessing, is `skipped` with a reason.
+Refuses while the ingest worker runs.
 This is how an approved correction reaches earlier transcripts.
 
 ## 9. Review

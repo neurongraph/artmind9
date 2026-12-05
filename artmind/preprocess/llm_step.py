@@ -1,0 +1,201 @@
+"""Prompted (`kind: llm`) preprocess steps (spec 2026-12-05 §6).
+
+`per_paragraph` sends each blank-line paragraph in its own call, its `[HH:MM:SS]` stamp held out
+and restored, so no paragraph can be dropped wholesale; `whole` sends the document in one call and
+refuses a body over PREPROCESS_WHOLE_MAX_CHARS. Every answer is checked against its input
+(`check_fidelity`); a failing answer is discarded and its input kept. A step never fails the
+ingest. The text goes to the configured provider (`ARTMIND_KG_LLM_PROVIDER`), like the document
+summary; answers are cached under `logs/preprocess-cache/` (private: it holds document text).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+from loguru import logger
+
+PREPROCESS_WHOLE_MAX_CHARS = 24_000
+CACHE_DIRNAME = "preprocess-cache"
+
+_STAMP_RE = re.compile(r"\A\[\d{2,}:\d{2}:\d{2}\] ")
+_SEP_RE = re.compile(r"\n[ \t]*\n\s*")
+_NUMBER_RE = re.compile(r"\d+(?:[.,:]\d+)*")
+_CAPITALISED_RE = re.compile(r"\b[A-Z][\w'’-]*")
+
+
+@dataclass
+class Paragraph:
+    stamp: str
+    body: str
+    sep: str  # the separator that follows it (kept byte for byte)
+
+
+def split_paragraphs(text: str) -> tuple[str, list[Paragraph]]:
+    """`(leading whitespace, paragraphs)`: blank-line separated, each with its leading
+    `[HH:MM:SS] ` stamp held apart and the separator after it, so `join_paragraphs` gives back
+    the input byte for byte."""
+    lead_len = len(text) - len(text.lstrip())
+    lead, rest = text[:lead_len], text[lead_len:]
+    out: list[Paragraph] = []
+    pos = 0
+    for m in _SEP_RE.finditer(rest):
+        out.append(_paragraph(rest[pos:m.start()], m.group(0)))
+        pos = m.end()
+    tail = rest[pos:]
+    body = tail.rstrip()
+    if body:
+        out.append(_paragraph(body, tail[len(body):]))
+    elif out:
+        out[-1].sep += tail
+    return lead, out
+
+
+def _paragraph(chunk: str, sep: str) -> Paragraph:
+    m = _STAMP_RE.match(chunk)
+    return Paragraph(m.group(0), chunk[m.end():], sep) if m else Paragraph("", chunk, sep)
+
+
+def join_paragraphs(lead: str, paragraphs: list[Paragraph]) -> str:
+    return lead + "".join(p.stamp + p.body + p.sep for p in paragraphs)
+
+
+def render_prompt(template: str, text: str, *, proposals: list[dict], names: list[str]) -> str:
+    """Fill `{text}`, `{proposals}`, `{names}` (`str.replace`, so braces in the text are safe).
+    A template without `{text}` gets the text appended. Candidates are context, never authority."""
+    shown = "\n".join(
+        f"- {p['heard']}: possibly {', '.join(c['name'] for c in p['candidates'])}" for p in proposals
+    ) or "(none)"
+    out = template.replace("{proposals}", shown).replace("{names}", ", ".join(names) or "(none)")
+    if "{text}" in out:
+        return out.replace("{text}", text)
+    return out.rstrip() + "\n\n" + text
+
+
+def _preprocess_llm(model: str, prompt: str) -> str | None:
+    """One provider call; None on any failure. The seam tests stub (conftest)."""
+    from artmind.extraction import call_llm
+
+    try:
+        answer = call_llm(model, prompt, call_type="preprocess")
+    except Exception as e:
+        logger.warning("Preprocess call failed: {}", e)
+        return None
+    return str(answer) if answer is not None else None
+
+
+def _cache_dir() -> Path:
+    import paths
+
+    return Path(paths.LOGS_DIR) / CACHE_DIRNAME
+
+
+def cache_key(*, recipe: str, version: int, step_id: str, prompt: str, model: str, text: str) -> str:
+    sha = lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()  # noqa: E731
+    blob = json.dumps([recipe, version, step_id, sha(prompt), model, sha(text)])
+    return sha(blob)
+
+
+def _cache_read(key: str) -> str | None:
+    try:
+        data = json.loads((_cache_dir() / f"{key}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data.get("answer") if isinstance(data, dict) and isinstance(data.get("answer"), str) else None
+
+
+def _cache_write(key: str, answer: str) -> None:
+    d = _cache_dir()
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(prefix=".pp-", suffix=".tmp", dir=d)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"answer": answer}, f, ensure_ascii=False)
+        os.replace(tmp, d / f"{key}.json")
+    except OSError as e:  # a cache that cannot be written costs a later call, nothing else
+        logger.warning("Preprocess cache not written: {}", e)
+
+
+def check_fidelity(inp: str, out: str, check: dict, corrected_from: set[str] = frozenset()) -> str | None:
+    """Why `out` cannot replace `inp` under `check`, or None when it can."""
+    if not out.strip() and inp.strip():
+        return "empty answer"
+    if check.get("keep_numbers"):
+        lost = Counter(_NUMBER_RE.findall(inp)) - Counter(_NUMBER_RE.findall(out))
+        if lost:
+            return f"numbers lost: {sum(lost.values())}"
+    if check.get("keep_capitalised"):
+        have = {w.casefold() for w in re.findall(r"[\w'’-]+", out)}
+        skip = {w.casefold() for w in corrected_from}
+        lost_words = {w.casefold() for w in _CAPITALISED_RE.findall(inp)} - have - skip
+        if lost_words:
+            return f"capitalised words lost: {len(lost_words)}"
+    shrink = check.get("max_shrink")
+    if shrink is not None and len(out) < (1 - float(shrink)) * len(inp):
+        return f"shrank by more than {int(float(shrink) * 100)}%"
+    return None
+
+
+def _call(text: str, step, template: str, *, recipe: str, version: int, model: str, proposals, names,
+          stats: dict) -> str | None:
+    prompt = render_prompt(template, text, proposals=proposals, names=names)
+    # Keyed by the filled-in prompt: it carries the template, this text and the proposals and
+    # names shown, any of which changes the answer.
+    key = cache_key(recipe=recipe, version=version, step_id=step.id, prompt=prompt, model=model, text=text)
+    cached = _cache_read(key)
+    if cached is not None:
+        stats["cached"] += 1
+        return cached
+    stats["calls"] += 1
+    answer = _preprocess_llm(model, prompt)
+    if answer is None:
+        return None
+    answer = answer.strip()
+    _cache_write(key, answer)
+    return answer
+
+
+def run_llm_step(
+    text: str, step, template: str, *, recipe: str, version: int, model: str,
+    proposals: list[dict] = (), names: list[str] = (), corrected_from: set[str] = frozenset(),
+) -> tuple[str, dict]:
+    """`(text, record)`. Record: `{id, calls, cached, fell_back, reason?, fell_back_paragraphs?}`."""
+    stats = {"calls": 0, "cached": 0}
+    record: dict = {"id": step.id, "calls": 0, "cached": 0, "fell_back": False}
+    kwargs = dict(recipe=recipe, version=version, model=model, proposals=list(proposals), names=list(names))
+    if step.mode == "whole":
+        if len(text) > PREPROCESS_WHOLE_MAX_CHARS:
+            return text, {**record, "fell_back": True,
+                          "reason": f"too long for a whole step ({len(text)} > {PREPROCESS_WHOLE_MAX_CHARS} chars)"}
+        answer = _call(text, step, template, stats=stats, **kwargs)
+        reason = "no answer" if answer is None else check_fidelity(text, answer, step.check, corrected_from)
+        record.update(stats)
+        if reason:
+            return text, {**record, "fell_back": True, "reason": reason}
+        trail = text[len(text.rstrip()):]
+        return answer + trail, record
+
+    lead, paragraphs = split_paragraphs(text)
+    failed: list[str] = []
+    for p in paragraphs:
+        if not p.body.strip():
+            continue
+        answer = _call(p.body, step, template, stats=stats, **kwargs)
+        reason = "no answer" if answer is None else check_fidelity(p.body, answer, step.check, corrected_from)
+        if reason:
+            failed.append(reason)
+            continue
+        p.body = answer
+    record.update(stats)
+    worked = [p for p in paragraphs if p.body.strip()]
+    if failed:
+        record["fell_back_paragraphs"] = len(failed)
+        record["reason"] = failed[0] if len(set(failed)) == 1 else f"{failed[0]} (and {len(failed) - 1} more)"
+        if len(failed) == len(worked):
+            record["fell_back"] = True
+    return join_paragraphs(lead, paragraphs), record

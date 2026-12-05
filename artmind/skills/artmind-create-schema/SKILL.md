@@ -517,6 +517,20 @@ a schema; `domains validate` warns about `entity_types`, `document_entity` or
 `property_aliases` declared beside it (they are ignored). The flag is not
 inherited: a dotted child (`papers.archive`) must set it in its own file.
 
+### Step 8c — Preparing converted text (`preprocess:`)
+
+A domain whose binaries need their converted text prepared before extraction (an audio
+transcript with misheard names, a deck that needs a rewrite) binds a preprocess recipe per
+source type at the top level:
+
+```yaml
+preprocess:
+  audio: voice-note
+```
+
+The recipe is authored with the `artmind-create-preprocess` skill; `domains validate` errors when
+it is missing or does not list the source type. Not inherited by dotted children.
+
 ### Step 9 — Save and verify
 
 Write the completed schema to:

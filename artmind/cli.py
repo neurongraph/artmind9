@@ -372,7 +372,7 @@ click.rich_click.MAX_WIDTH = 100
 click.rich_click.COMMAND_GROUPS = {
     "artmind": [
         {"name": "Domains", "commands": ["domains"]},
-        {"name": "Ingestion", "commands": ["ingest"]},
+        {"name": "Ingestion", "commands": ["ingest", "preprocess"]},
         {"name": "Structured store", "commands": ["db", "mart"]},
         {"name": "Query", "commands": ["query", "catalogue", "retrieval", "views", "insights", "topic", "traces", "review"]},
         {"name": "Documents", "commands": ["docs"]},
@@ -393,7 +393,7 @@ click.rich_click.COMMAND_GROUPS = {
         },
         {
             "name": "Graph building",
-            "commands": ["extract-kg", "classify-reingest", "empty-extractions", "date-audit", "write-to-graph", "retime", "backfill-properties", "table2graph", "pull-kg", "embed-entities", "embed-passages", "summarise"],
+            "commands": ["extract-kg", "classify-reingest", "empty-extractions", "date-audit", "write-to-graph", "retime", "backfill-properties", "table2graph", "pull-kg", "embed-entities", "embed-passages", "summarise", "preprocess"],
         },
         {
             "name": "Refinement",
@@ -413,6 +413,11 @@ click.rich_click.COMMAND_GROUPS = {
         {"name": "Query", "commands": ["sql", "timeline"]},
         {"name": "Maintenance", "commands": ["refresh", "connect", "backup", "restore", "export-text", "restore-text"]},
     ],
+    "artmind preprocess": [
+        {"name": "Recipes", "commands": ["validate", "test", "save", "delete"]},
+        {"name": "Names", "commands": ["names"]},
+    ],
+    "artmind preprocess names": [{"name": "Proposals", "commands": ["list", "approve", "reject"]}],
     "artmind mart": [{"name": "Mart", "commands": ["build", "enrich", "status", "review", "calendar"]}],
     "artmind mart review": [{"name": "Review", "commands": ["list", "accept", "reject", "set"]}],
     "artmind mart calendar": [{"name": "Calendar", "commands": ["set"]}],
@@ -754,7 +759,9 @@ def domains_validate(domain: str | None, compact: bool):
     surfacing later as a confusing extraction failure. A file that is not valid
     YAML is reported with its file name, line and column. A relationship named like
     one of artmind's own edges (`supersedes`, `relates_to`, ...) is a WARN: it
-    is never written, so the schema should use another name.
+    is never written, so the schema should use another name. A `preprocess:` binding
+    to a missing or invalid recipe, or to one whose `applies_to` lacks the source
+    type, is an ERROR (JSON `preprocess_bindings`).
     """
     from artmind.schema_validate import (
         graph_extraction_warnings, guidance_property_warnings, load_meta,
@@ -830,15 +837,30 @@ def domains_validate(domain: str | None, compact: bool):
             click.echo(f"WARN   {w}", err=True)
     refs_failed = {name: rep for name, rep in refs.items() if rep["errors"]}
 
+    # A `preprocess:` binding's recipe (spec 2026-12-05 §4.3). Here only, never in `setup`, so a
+    # vault pulled before its recipe folder still sets up.
+    from artmind.schema_validate import preprocess_binding_report
+
+    bindings = {}
+    for name in names:
+        rep = preprocess_binding_report(name)
+        if rep["errors"] or rep["warnings"]:
+            bindings[name] = rep
+    for rep in bindings.values():
+        for w in rep["warnings"]:
+            click.echo(f"WARN   {w}", err=True)
+    bindings_failed = {name: rep for name, rep in bindings.items() if rep["errors"]}
+
     result = {
-        "ok": not violations and not mart_failed and not refs_failed,
+        "ok": not violations and not mart_failed and not refs_failed and not bindings_failed,
         "violations": {name: list(errors) for name, errors in violations.items()},
         "schema_warnings": {name: list(found) for name, found in warnings.items() if found},
         "mart": mart_report,
         "property_references": refs,
         "meta_warnings": meta_warnings,
+        "preprocess_bindings": bindings,
     }
-    if not violations and not mart_failed and not refs_failed:
+    if not violations and not mart_failed and not refs_failed and not bindings_failed:
         click.echo("All schemas valid.", err=True)
         _echo_json(result, compact)
         return
@@ -851,10 +873,14 @@ def domains_validate(domain: str | None, compact: bool):
     for name, rep in refs_failed.items():
         for e in rep["errors"]:
             click.echo(f"ERROR  {e}", err=True)
+    for name, rep in bindings_failed.items():
+        for e in rep["errors"]:
+            click.echo(f"ERROR  {e}", err=True)
     _echo_json(result, compact)
     parts = [f"{n} {what}" for n, what in (
         (len(violations), "schema(s)"), (len(mart_failed), "mart declaration(s)"),
-        (len(refs_failed), "domain(s) with undeclared property references")) if n]
+        (len(refs_failed), "domain(s) with undeclared property references"),
+        (len(bindings_failed), "domain(s) with a broken preprocess binding")) if n]
     raise click.ClickException(f"{', '.join(parts)} failed validation")
 
 
@@ -1680,6 +1706,36 @@ def ingest_summarise(domain: str | None, match: str | None, dry_run: bool, max_w
     from artmind.ingest import summarise_staged
 
     _echo_json(summarise_staged(domain=domain, match=match, dry_run=dry_run, max_workers=max_workers), compact)
+
+
+@ingest.command("preprocess")
+@click.option("--domain", "domain", multiple=True,
+              help="Only documents of this domain and its children (repeatable; comma-splittable). Default: all.")
+@click.option("--match", "match", multiple=True,
+              help="Only sources whose recorded vault path matches this glob (repeatable).")
+@click.option("--stageOnly", "stage_only", is_flag=True, help="Stage the re-extraction; write nothing to the graph")
+@dry_run_option("List the documents, recipes and an upper-bound LLM call count; prepare, write and call nothing")
+@compact_option
+def ingest_preprocess(domain: tuple, match: tuple, stage_only: bool, dry_run: bool, compact: bool) -> None:
+    """Prepare converted documents again from their raw text (spec 2026-12-05 §8.2).
+
+    Runs each document's bound preprocess recipe, with the current name corrections, over the
+    raw converter output kept as `<key>_chunks/raw.md` (or, for a document never preprocessed, its
+    stored text), with no conversion. A body that changes is stored and extracted again, and its
+    version bumps. A document whose domain binds no recipe, or whose raw text is gone, is
+    reported under `skipped`. The text goes to the configured provider (`--dryRun` first).
+    Refuses while the ingest worker runs.
+    """
+    _require_ingest_extra()
+    _setup_logger()
+    from artmind.preprocess.model import RecipeError
+    from artmind.preprocess.reprepare import reprepare
+
+    try:
+        payload = reprepare(_parse_domains(domain) or None, match, stage_only=stage_only, dry_run=dry_run)
+    except (RecipeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json(payload, compact)
 
 
 @ingest.command("extract-kg")
@@ -4814,6 +4870,248 @@ def views_delete(compact: bool, name: str, dry_run: bool) -> None:
     except ViewError as exc:
         raise click.ClickException(str(exc)) from exc
     _echo_json(result, compact)
+
+
+# ── artmind preprocess ─────────────────────────────────────────────────────────
+
+
+@cli.group("preprocess")
+def preprocess_group() -> None:
+    """Preprocess recipes and learned name corrections (spec 2026-12-05).
+
+    A recipe (`<ARTMIND_HOME>/domains/preprocess/<name>/`: preprocess.yaml + one prompt file per
+    LLM step) prepares a converted binary's text before it is versioned and extracted; a domain
+    schema binds it per source type (`preprocess: {audio: NAME}`). Author with `validate`,
+    `test` and `save` (the artmind-create-preprocess skill guides it). `names` reviews the name
+    proposals the `names` step records; an approved correction applies to every later
+    conversion, and `artmind ingest preprocess` applies it to earlier ones.
+    """
+    pass
+
+
+def _load_recipe_arg(name: str | None, path: Path | None):
+    from artmind.preprocess import store as recipe_store
+
+    if bool(name) == bool(path):
+        raise click.UsageError("give NAME or --path, not both and not neither")
+    return recipe_store.load_recipe_dir(path) if path else recipe_store.load_recipe(name)
+
+
+@preprocess_group.command("validate")
+@click.option("--path", "path", type=click.Path(exists=True, file_okay=False, path_type=Path), default=None,
+              help="A draft folder (preprocess.yaml + prompt files) instead of a saved recipe")
+@compact_option
+@click.argument("name", required=False)
+def preprocess_validate(path: Path | None, compact: bool, name: str | None) -> None:
+    """Static checks: structure, step kinds, prompt files, `applies_to`, version guard. With no
+    NAME/--path, validates every saved recipe. Exit 1 if any fails."""
+    from artmind.preprocess import store as recipe_store
+    from artmind.preprocess.model import RecipeError
+
+    if name and path:
+        raise click.UsageError("give NAME or --path, not both")
+    if path:
+        folders = [path]
+    elif name:
+        try:
+            recipe_store.check_name(name)
+        except RecipeError as exc:
+            raise click.ClickException(str(exc)) from exc
+        folders = [recipe_store.recipes_dir() / name]
+    else:
+        folders = recipe_store.recipe_folders()
+    results = []
+    for folder in folders:
+        try:
+            loaded = recipe_store.load_recipe_dir(folder)
+        except (RecipeError, OSError) as exc:
+            results.append({"name": folder.name, "path": str(folder), "valid": False, "error": str(exc)})
+            continue
+        results.append({"name": loaded.spec.name, "path": str(folder), "valid": True, "version": loaded.spec.version,
+                        "applies_to": list(loaded.spec.applies_to), "steps": [s.id for s in loaded.spec.steps]})
+    _echo_json({"results": results}, compact)
+    if not all(r["valid"] for r in results):
+        raise click.exceptions.Exit(1)
+
+
+@preprocess_group.command("test")
+@click.option("--path", "path", type=click.Path(exists=True, file_okay=False, path_type=Path), default=None,
+              help="A draft folder instead of a saved recipe")
+@click.option("--file", "file", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path),
+              help="A converted source (its kept raw text is used) or a .md file taken as raw text")
+@click.option("--domain", "domain", required=True, help="Domain whose corrections, narrator and names the names step uses")
+@click.option("--showText", "show_text", is_flag=True, help="Also print the raw and prepared text")
+@dry_run_option("Show the steps and the call count; read the graph, call the provider and write nothing", legacy=False)
+@compact_option
+@click.argument("name", required=False)
+def preprocess_test(path: Path | None, file: Path, domain: str, show_text: bool, dry_run: bool, compact: bool,
+                    name: str | None) -> None:
+    """Run a recipe over one document's raw text and print what it did; the stored document is
+    not changed. Without --dryRun the text goes to the configured provider (answers are cached
+    under logs/preprocess-cache/, which is all it writes)."""
+    from artmind import ingest as _ing
+    from artmind import ingest_plan
+    from artmind.preprocess.llm_step import split_paragraphs
+    from artmind.preprocess.model import RecipeError
+    from artmind.preprocess.run import resolve_model, run_recipe
+    from artmind.temporal import load_schema
+
+    try:
+        recipe = _load_recipe_arg(name, path)
+    except RecipeError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if file.suffix.lower() == ".md":
+        raw, origin = _ing._parse_md_frontmatter(file.read_text(encoding="utf-8"))[1], "markdown file"
+    else:
+        registered = _ing.plan_binary(file, domain).registered_path
+        if not registered.exists():
+            raise click.ClickException(f"{file.name} has not been converted yet; run `artmind ingest sync` on it first")
+        stored = _ing._parse_md_frontmatter(registered.read_text(encoding="utf-8"))[1]
+        raw, why = _ing._raw_for_reprepare(registered.stem, stored)
+        if raw is None:
+            raise click.ClickException(f"{file.name}: {why}")
+        origin = "kept raw text" if (_ing._chunks_dir(registered.stem) / "raw.md").exists() else "stored text"
+    paragraphs = sum(1 for p in split_paragraphs(raw)[1] if p.body.strip())
+    model = resolve_model()
+    head = {"recipe": recipe.spec.name, "version": recipe.spec.version, "domain": domain, "input": origin,
+            "model": model, "steps": [{"id": s.id, "kind": s.kind, "mode": s.mode} for s in recipe.spec.steps]}
+    calls = ingest_plan.preprocess_calls(recipe, raw, 0)
+    if dry_run:
+        _echo_json({**head, "dry_run": True, "paragraphs": paragraphs, "chars": len(raw), "calls": calls,
+                    "warnings": [f"{calls} call(s) would send this text to the configured provider"] if calls else []},
+                   compact)
+        return
+    result = run_recipe(raw, recipe, domain=domain, schema=load_schema(domain, schemas_dir=DOMAIN_SCHEMAS_DIR),
+                        model=model)
+    out = {**head, "raw": {"paragraphs": paragraphs, "chars": len(raw)},
+           "prepared": {"paragraphs": sum(1 for p in split_paragraphs(result.body)[1] if p.body.strip()),
+                        "chars": len(result.body), "changed": result.body != raw},
+           "record": result.record, "corrections": result.details.get("corrections", []),
+           "proposals": result.details.get("proposals", [])}
+    if show_text:
+        out["raw_text"], out["prepared_text"] = raw, result.body
+    _echo_json(out, compact)
+
+
+@preprocess_group.command("save")
+@click.option("--path", "path", required=True, type=click.Path(exists=True, file_okay=False, path_type=Path),
+              help="Draft folder")
+@dry_run_option("Run every check and report the effect; save nothing", legacy=False)
+@compact_option
+def preprocess_save(path: Path, dry_run: bool, compact: bool) -> None:
+    """Validate a draft and copy it into the recipes directory. A changed recipe needs a higher
+    `version` (no --force); a lower one is refused."""
+    from artmind.preprocess import store as recipe_store
+    from artmind.preprocess.model import RecipeError
+
+    try:
+        result = recipe_store.save_recipe(path, dry_run=dry_run)
+    except RecipeError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json(result, compact)
+
+
+@preprocess_group.command("delete")
+@dry_run_option("Report which recipe would be deleted; delete nothing", legacy=False)
+@compact_option
+@click.argument("name")
+def preprocess_delete(name: str, dry_run: bool, compact: bool) -> None:
+    """Delete a saved recipe folder. A domain still bound to it keeps the raw text of later
+    conversions and `domains validate` reports the binding."""
+    from artmind.preprocess import store as recipe_store
+    from artmind.preprocess.model import RecipeError
+
+    try:
+        result = recipe_store.delete_recipe(name, dry_run=dry_run)
+    except RecipeError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json(result, compact)
+
+
+@preprocess_group.group("names")
+def preprocess_names() -> None:
+    """Review the name proposals the `names` step records (`list`), and decide them: `approve`
+    writes a learned correction to the domain's plan config (`name_corrections`), `reject`
+    remembers that a spelling is not a mis-hearing (`name_rejections`)."""
+    pass
+
+
+@preprocess_names.command("list")
+@click.option("--domain", "domain", required=True, help="Domain (its children included)")
+@click.option("--limit", "limit", type=click.IntRange(1, 1000), default=100, show_default=True, help="Rows to show")
+@compact_option
+def preprocess_names_list(domain: str, limit: int, compact: bool) -> None:
+    """Proposals still awaiting a decision, grouped by heard spelling, most documents first.
+    Lists spellings, candidates and source paths, never document text."""
+    from artmind.domain_config import DomainConfigError
+    from artmind.preprocess.proposals import list_proposals
+
+    try:
+        payload = list_proposals(domain, limit=limit)
+    except DomainConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json({"domain": domain, **payload}, compact)
+
+
+def _correction_effect(kind: str, summary: str, sample: str, path: str):
+    import paths as _paths
+    from artmind.cli_conventions import Change, Effect
+
+    vault = getattr(_paths, "ARTMIND_VAULT_DIR", None)
+    travels = bool(vault) and Path(vault).resolve() in Path(path).resolve().parents
+    return Effect(summary=summary, changes=[Change(kind, 1, [sample])], reversible=True, travels=travels,
+                  records=[path])
+
+
+@preprocess_names.command("approve")
+@click.argument("heard")
+@click.option("--as", "as_name", required=True, help="The name the heard spelling stands for")
+@click.option("--class", "entity_class", required=True, help="Entity class, as the domain schema spells it (PERSON)")
+@click.option("--domain", "domain", required=True, help="Domain whose plan config holds the correction")
+@dry_run_option("Report the file and change; write nothing", legacy=False)
+@compact_option
+def preprocess_names_approve(heard: str, as_name: str, entity_class: str, domain: str, dry_run: bool,
+                             compact: bool) -> None:
+    """Approve a correction: HEARD is rewritten to the name, whole word and case-folded, in every
+    later conversion of the domain. Earlier documents change with `artmind ingest preprocess`."""
+    from artmind import domain_config
+    from artmind.temporal import load_schema
+
+    try:
+        result = domain_config.write_name_correction(domain, heard, as_name, entity_class, dry_run=dry_run)
+    except domain_config.DomainConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
+    warnings = []
+    declared = (load_schema(domain, schemas_dir=DOMAIN_SCHEMAS_DIR) or {}).get("entity_types") or {}
+    if isinstance(declared, dict) and declared and result["class"] not in declared:
+        warnings.append(f"class {result['class']!r} is not declared by the {domain} schema")
+    effect = _correction_effect(
+        "name_correction",
+        f"{'record' if result['changed'] else 'keep'} the correction {result['heard']!r} -> {result['name']!r} "
+        f"({result['class']}) in {result['path']}; later conversions apply it",
+        f"{result['heard']} -> {result['name']}", result["path"])
+    payload = {**result, "warnings": warnings,
+               "next": f"artmind ingest preprocess --domain {shlex.quote(domain)} --dryRun"}
+    _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
+
+
+@preprocess_names.command("reject")
+@click.argument("heard")
+@click.option("--domain", "domain", required=True, help="Domain whose plan config remembers the rejection")
+@dry_run_option("Report the file and change; write nothing", legacy=False)
+@compact_option
+def preprocess_names_reject(heard: str, domain: str, dry_run: bool, compact: bool) -> None:
+    """Reject a proposal: HEARD is not a mis-hearing, so it is not proposed again."""
+    from artmind import domain_config
+
+    try:
+        result = domain_config.write_name_rejection(domain, heard, dry_run=dry_run)
+    except domain_config.DomainConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
+    effect = _correction_effect(
+        "name_rejection", f"{'remember' if result['changed'] else 'already remembered'}: {result['heard']!r} is "
+        f"not proposed again ({result['path']})", result["heard"], result["path"])
+    _echo_json(with_effect(result, effect, dry_run=dry_run), compact)
 
 
 # ── artmind insights ───────────────────────────────────────────────────────────

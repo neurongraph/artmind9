@@ -198,6 +198,9 @@ DOMAIN_VIEWS_DIR = ARTMIND_HOME / "domains" / "views"
 # Topic plans (spec 2026-11-10 §5.1): one folder each, {plan.yaml, SKILL.md},
 # shaped like a saved view. Committed with the vault; never seeded.
 DOMAIN_TOPIC_PLANS_DIR = ARTMIND_HOME / "domains" / "topic_plans"
+# Preprocess recipes (spec 2026-12-05 §4.1): one folder each, {preprocess.yaml, <step>.md},
+# shaped like a saved view. Committed with the vault; never seeded.
+DOMAIN_PREPROCESS_DIR = ARTMIND_HOME / "domains" / "preprocess"
 # text2sql metadata (spec 2026-11-07 Feature 2), in sql-browser's sidecar format: one
 # <domain>.meta.yaml per domain, user-authored and committed; never seeded. Generated
 # files (e.g. the mart's <domain>.mart.meta.yaml) sit beside it and are merged per call.

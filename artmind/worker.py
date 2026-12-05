@@ -285,6 +285,7 @@ def _process_job(
                         failed_chunks=result.get("failed_chunks") or [],
                         page_check=result.get("page_check"),
                         date_counts=result.get("date_counts"),
+                        preprocess=result.get("preprocess"),
                     )
                 elif result.get("status") == "skipped":
                     # ingest_file already updated status to "skipped"

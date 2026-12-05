@@ -55,6 +55,7 @@ def test_qa_is_read_and_contribute_only():
         "artmind-curate",
         "artmind-create-schema",
         "artmind-create-view",
+        "artmind-create-preprocess",
         "artmind-ingestion-helper",
     ):
         assert operator_skill not in QA_PROFILE.skills
@@ -68,6 +69,7 @@ def test_admin_owns_the_full_maintenance_set():
         "artmind-curate",
         "artmind-create-schema",
         "artmind-create-view",
+        "artmind-create-preprocess",
         "artmind-ingestion-helper",
     ):
         assert operator_skill in ADMIN_PROFILE.skills

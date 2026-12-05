@@ -125,12 +125,14 @@ def _update_job_file_status(
     failed_chunks: list[int] | None = None,
     page_check: dict | None = None,
     date_counts: dict | None = None,
+    preprocess: dict | None = None,
 ) -> None:
     """Update per-file status in ingestion_job_files. `failed_chunks` is what a
     finished extraction reported ([] for none); `page_check` the counts the
     conversion's page check found (flagged / repaired / unrepaired); `date_counts`
     how a staged extraction's facts were dated (dated / ranges / unparsed, spec
-    2026-11-15 §3.4); None leaves each column as is."""
+    2026-11-15 §3.4); `preprocess` the preprocess stage's counts (spec 2026-12-05 §7);
+    None leaves each column as is."""
     conn = _get_db()
     cursor = conn.cursor()
     try:
@@ -168,6 +170,9 @@ def _update_job_file_status(
         if date_counts is not None:
             updates.append("date_counts = ?")
             params.append(json.dumps(date_counts))
+        if preprocess is not None:
+            updates.append("preprocess = ?")
+            params.append(json.dumps(preprocess))
         if not updates:
             return
         params.extend([job_id, filename])
@@ -291,7 +296,7 @@ def _fetch_active_jobs() -> list[dict]:
             job_id = row[0]
             files = conn.execute(
                 "SELECT filename, status, current_step, doc_sha256, entity_count, relationship_count, domain,"
-                " failed_chunks, error_message, page_check, date_counts FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
+                " failed_chunks, error_message, page_check, date_counts, preprocess FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
                 (job_id,),
             ).fetchall()
             file_entries = []
@@ -314,6 +319,8 @@ def _fetch_active_jobs() -> list[dict]:
                     entry["page_check"] = counts
                 if (dates := _json_object(f[10])) is not None:
                     entry["date_counts"] = dates
+                if prep := _json_object(f[11]):
+                    entry["preprocess"] = prep
                 file_entries.append(entry)
             result.append({
                 "job_id": job_id,
@@ -524,7 +531,7 @@ def _get_job_status(job_id: str) -> dict | None:
             return None
         cursor.execute(
             "SELECT filename, status, current_step, doc_sha256, entity_count, relationship_count, domain,"
-            " failed_chunks, error_message, page_check, date_counts FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
+            " failed_chunks, error_message, page_check, date_counts, preprocess FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
             (job_id,),
         )
         files = []
@@ -543,6 +550,8 @@ def _get_job_status(job_id: str) -> dict | None:
                 entry["page_check"] = counts
             if (dates := _json_object(r[10])) is not None:
                 entry["date_counts"] = dates
+            if prep := _json_object(r[11]):
+                entry["preprocess"] = prep
             files.append(entry)
         return {
             "job_id": row[0],
@@ -685,7 +694,7 @@ def _retry_job(job_id: str, include_skipped: bool = False) -> dict:
                 f"UPDATE ingestion_job_files"
                 f" SET status='queued', current_step=NULL, doc_sha256=NULL,"
                 f"     started_at=NULL, completed_at=NULL, error_message=NULL,"
-                f"     entity_count=NULL, relationship_count=NULL, failed_chunks=NULL, page_check=NULL, date_counts=NULL"
+                f"     entity_count=NULL, relationship_count=NULL, failed_chunks=NULL, page_check=NULL, date_counts=NULL, preprocess=NULL"
                 f" WHERE job_id = ? AND filename IN ({fn_placeholders})",
                 (job_id, *filenames),
             )

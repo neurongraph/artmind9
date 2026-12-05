@@ -74,11 +74,12 @@ WRITE_COMMANDS: dict[str, int] = {
     **{p: 1 for p in (
         "sameas approve", "sameas reject",
         "ingest resolve-conflict", "ingest supersede", "ingest unsupersede", "ingest sync", "ingest table2graph",
-        "ingest retime", "ingest summarise", "ingest backfill-properties",
+        "ingest retime", "ingest summarise", "ingest backfill-properties", "ingest preprocess",
         "docs retire", "docs restore", "docs archive",
         "projection rebuild", "projection synthesize",
         "update confirm", "update retract",
         "views save", "views delete",
+        "preprocess save", "preprocess delete", "preprocess names approve", "preprocess names reject",
         "topic build", "topic refresh", "topic delete",
         "vault sync", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
         "mart enrich", "mart review set", "mart review accept", "mart review reject", "mart calendar set", "mart build",
@@ -348,6 +349,7 @@ EFFECT_KINDS = frozenset({
     "mart_record", "mart_build", "property_values_dropped", "property_backfill",
     "validity_closed", "validity_reopened", "data_migration",
     "objects_reclassified", "entity_rekey", "same_as_groups", "sameas_proposals_closed", "curation_records",
+    "preprocess_save", "preprocess_delete", "name_correction", "name_rejection", "document_reprepare",
 })
 
 SAMPLE_CAP = 10

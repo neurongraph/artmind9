@@ -685,6 +685,22 @@ artmind ingest sync "<folder>" --domain DOMAIN --reextract   # retires its entit
 
 `table2graph` does not read the flag.
 
+### L. Prepare converted text before extraction (preprocess recipes)
+
+A domain schema can bind a **preprocess recipe** to a source type (`preprocess: {audio: NAME}`):
+every conversion of that type is then prepared (learned name corrections, prompted clean-up)
+before it is versioned and extracted, and the converter's own output is kept as
+`<key>_chunks/raw.md`. Use the `artmind-create-preprocess` skill to author recipes and review
+name proposals.
+
+```bash
+artmind preprocess names list --domain DOMAIN --compact          # spellings awaiting a decision
+artmind ingest preprocess --domain DOMAIN --dryRun --compact      # re-prepare earlier documents
+```
+
+`--reextract` never re-prepares: it re-reads the stored (prepared) markdown. `job-status` shows a
+`preprocess` summary per file; a step with `fell_back` kept its input.
+
 ---
 
 ## Full Pipeline Reference (happy path)

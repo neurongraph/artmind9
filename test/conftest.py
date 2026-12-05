@@ -443,6 +443,15 @@ def strip_document_context(text: str) -> str:
 
 
 @pytest.fixture(autouse=True)
+def _no_preprocess_provider(monkeypatch):
+    """Spec 2026-12-05 §6: a preprocess LLM step never reaches a provider in tests. The seam
+    answers None (the step keeps its input); a test that needs answers patches it."""
+    import artmind.preprocess.llm_step as llm_step
+
+    monkeypatch.setattr(llm_step, "_preprocess_llm", lambda model, prompt: None)
+
+
+@pytest.fixture(autouse=True)
 def _stub_summary_llm(request, monkeypatch):
     """Spec 2026-11-01 §1.2: every extract_kg now asks the LLM for summaries. Tests
     never reach a provider: the seam answers 'summary of <step>'. A test that needs

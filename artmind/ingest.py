@@ -985,6 +985,7 @@ def ingest_file(
     fork: bool = False,
     adopt: bool = False,
     reextract: bool = False,
+    reprepare: bool = False,
 ):
     """Ingest one file. Dispatches on source type (docs/document-identity.md):
 
@@ -1003,6 +1004,9 @@ def ingest_file(
     `no_op` of an unchanged source: it reads the markdown already stored,
     without converting the source again (`_ingest_binary_derived`). Ad-hoc
     files ignore it.
+
+    `reprepare` (`artmind ingest preprocess`, spec 2026-12-05 §8.2) runs a converted binary's
+    preprocess recipe again over its kept raw text, without converting; other files ignore it.
     """
     if _is_vault_native_markdown(source):
         return _ingest_vault_native(
@@ -1010,9 +1014,10 @@ def ingest_file(
             set_domain=set_domain, fork=fork, adopt=adopt, reextract=reextract,
         )
     if _is_binary_source(source):
+        # `reprepare` only when asked: the ordinary call is unchanged.
         return _ingest_binary_derived(
             source, image_model, domain or "general", job_id, chunk_size,
-            set_domain=set_domain, reextract=reextract,
+            set_domain=set_domain, reextract=reextract, **({"reprepare": True} if reprepare else {}),
         )
     if reextract:
         logger.warning(
@@ -1972,6 +1977,7 @@ def _ingest_binary_derived(
     *,
     set_domain: str | None = None,
     reextract: bool = False,
+    reprepare: bool = False,
 ) -> dict:
     """Ingest a true binary source (pdf/pptx/docx): convert it via docling and
     store the result permanently at `.artmind`'s own markdown store (docs/
@@ -2065,6 +2071,10 @@ def _ingest_binary_derived(
             "{}: domain {} -> {}; re-extracting under the new domain",
             source.name, plan.staged_folder.parent.name, effective_domain,
         )
+    if reprepare:
+        return _reprepare_converted_binary(
+            source, plan, file_result, effective_domain, chunk_size, orig_registry_path, t_file_start,
+        )
 
     # A .docx is converted again on --reextract: its conversion runs no model
     # (image descriptions are reused below), and a markdown converted before
@@ -2115,6 +2125,11 @@ def _ingest_binary_derived(
     if body is None:
         file_result.update(err)
         return file_result
+    # The preprocess stage (spec 2026-12-05 §3): None, and nothing written, when the domain binds
+    # no recipe to this source type.
+    prep = _preprocess_body(body, source, effective_domain, key)
+    if prep is not None:
+        body = prep.body
 
     artmind_id = existing_meta.get("_artmind_id") or mint_artmind_id()
     version_decision = decide_version(body, baseline)
@@ -2169,11 +2184,180 @@ def _ingest_binary_derived(
                 "repaired": len(record.get("repaired") or []),
                 "unrepaired": len(record.get("unrepaired") or []),
             }
+    if prep is not None:
+        from artmind.preprocess.run import summary as _prep_summary
+
+        sidecar["preprocess"] = prep.record
+        file_result["preprocess"] = _prep_summary(prep.record)
     _write_sidecar(chunks_dir, sidecar)
 
     logger.info(
         "── Ingest done in {:.1f}s: {} (convert, v{}) — {} chunk(s)",
         elapsed_total, source.name, version_decision.version, len(chunks),
+    )
+    return file_result
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Write `path` through a temp file beside it and one rename (as `_write_sidecar`)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _preprocess_body(raw: str, source: Path, domain: str, key: str):
+    """Run the recipe `domain` binds to `source`'s type over the converter's body (spec
+    2026-12-05 §3): `PrepResult` (`.body` is what gets versioned, hashed and chunked), or None
+    -- with nothing read beyond the schema and nothing written -- when no recipe is bound.
+
+    Bound: the raw body is kept as `<key>_chunks/raw.md` (committed with the vault, so a changed
+    recipe or an approved correction re-prepares without converting again), and the corrections
+    and proposals go to `<key>_chunks/preprocess.json` (offsets and spellings, private like the
+    text). Never fails the file: a bound recipe that is missing or invalid leaves the raw body and
+    an `error` in the record."""
+    from artmind.preprocess import run as prep
+    from artmind.preprocess.model import RecipeError
+    from artmind.schema_validate import domain_preprocess_recipe
+
+    source_type = source.suffix.lstrip(".").lower()
+    name = domain_preprocess_recipe(domain, source_type)
+    if name is None:
+        return None
+    chunks_dir = _chunks_dir(key)
+    _write_text_atomic(chunks_dir / prep.RAW_FILE, raw)
+    try:
+        recipe = prep.recipe_for(domain, source_type)
+    except RecipeError as e:
+        logger.warning("{}: preprocess recipe {!r} unusable, keeping the converted text: {}", source.name, name, e)
+        record = {"recipe": name, "error": str(e), "steps": [],
+                  "raw_sha256": sha256(raw.encode("utf-8")).hexdigest()}
+        return prep.PrepResult(body=raw, record=record, details={})
+    from artmind.temporal import load_schema
+
+    logger.info("{}: preprocessing with recipe {!r} v{}", source.name, recipe.spec.name, recipe.spec.version)
+    result = prep.run_recipe(raw, recipe, domain=domain, schema=load_schema(domain, schemas_dir=DOMAIN_SCHEMAS_DIR))
+    details = {"recipe": recipe.spec.name, "version": recipe.spec.version,
+               "corrections": result.details.get("corrections", []),
+               "proposals": result.details.get("proposals", [])}
+    _write_text_atomic(chunks_dir / prep.DETAILS_FILE, json.dumps(details, indent=2, ensure_ascii=False))
+    return result
+
+
+def _raw_for_reprepare(key: str, stored_body: str) -> tuple[str | None, str | None]:
+    """`(raw text, None)` to prepare again, or `(None, why not)`. `raw.md` when kept; else, for a
+    document that was never preprocessed (its conversion record has no `preprocess` block), the
+    stored body itself, which is still the converter's output (plan amendment A4)."""
+    from artmind.preprocess.run import RAW_FILE
+
+    chunks_dir = _chunks_dir(key)
+    try:
+        return (chunks_dir / RAW_FILE).read_text(encoding="utf-8"), None
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeDecodeError) as e:
+        return None, f"{RAW_FILE} cannot be read: {e}"
+    try:
+        sidecar = json.loads((chunks_dir / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        sidecar = {}
+    if isinstance(sidecar, dict) and isinstance(sidecar.get("preprocess"), dict):
+        return None, f"{RAW_FILE} is missing although the document was preprocessed; convert the source again"
+    return stored_body, None
+
+
+def _reprepare_converted_binary(
+    source: Path,
+    plan: BinaryPlan,
+    file_result: dict,
+    effective_domain: str,
+    chunk_size: int,
+    orig_registry_path: str,
+    t_file_start: float,
+) -> dict:
+    """`ingest preprocess` for one converted binary (spec 2026-12-05 §8.2): run the domain's
+    recipe again over the kept raw text, with no conversion. An unchanged prepared body is a
+    `no_op` (only the preprocess records are refreshed); a changed one is stored, versioned
+    (`decide_version`: the version bumps, as for any content change) and chunked like a fresh
+    conversion, ready for `extract_kg`. A source that changed since its conversion, one never
+    converted, an unbound domain and a missing raw text are `skipped` with a reason."""
+    from artmind.preprocess.run import summary as prep_summary
+    from artmind.schema_validate import domain_preprocess_recipe
+
+    registered_path = plan.registered_path
+    source_type = source.suffix.lstrip(".").lower()
+
+    def _skip(reason: str) -> dict:
+        logger.info("{}: not re-prepared: {}", source.name, reason)
+        file_result.update({"status": "skipped", "error": reason, "domain": effective_domain})
+        return file_result
+
+    if not registered_path.exists():
+        return _skip("never converted; run `artmind ingest sync` on it")
+    if not plan.source_unchanged:
+        return _skip("the source changed since its conversion; run `artmind ingest sync` on it")
+    if domain_preprocess_recipe(effective_domain, source_type) is None:
+        return _skip(f"domain {effective_domain!r} binds no preprocess recipe to {source_type!r}")
+    key = registered_path.stem
+    _, stored_body = _parse_md_frontmatter(registered_path.read_text(encoding="utf-8"))
+    raw, why = _raw_for_reprepare(key, stored_body)
+    if raw is None:
+        return _skip(why)
+    prep = _preprocess_body(raw, source, effective_domain, key)
+    chunks_dir = _chunks_dir(key)
+    try:
+        stored = json.loads((chunks_dir / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = {}
+    stored = stored if isinstance(stored, dict) else {}
+    artmind_id = plan.existing_meta.get("_artmind_id") or mint_artmind_id()
+    file_result["preprocess"] = prep_summary(prep.record)
+    file_result["reprepared"] = True
+
+    if prep.body == stored_body:
+        _write_sidecar(chunks_dir, {**stored, "preprocess": prep.record})
+        file_result.update({
+            "status": "ok", "domain": effective_domain, "artmind_id": artmind_id,
+            "version": int(plan.baseline.get("_version") or 1), "registered_path": str(registered_path),
+            "tier": "no_op", "chunk_count": 0,
+        })
+        logger.info("── Re-prepared {}: body unchanged (no_op)", source.name)
+        return file_result
+
+    version_decision = decide_version(prep.body, plan.baseline)
+    write_document(registered_path, {"_artmind_id": artmind_id, "_domain": effective_domain}, prep.body)
+    _register_document(
+        effective_domain, registered_path, artmind_id, content_sha256=version_decision.content_sha256,
+    )
+    chunks = _split_markdown(prep.body, chunk_size)
+    _persist_chunks(chunks, chunks_dir, body=_parse_md_frontmatter(registered_path.read_text(encoding="utf-8"))[1])
+    provenance = {
+        "content_sha256": version_decision.content_sha256,
+        "source_sha256": plan.source_sha256,
+        "source_commit": _vault_current_commit(),
+        "ingested_at": datetime.now(_datetime.timezone.utc).isoformat(),
+        "source_path": orig_registry_path,
+        "source_type": source_type,
+    }
+    sidecar = {k: provenance[k] for k in _CONVERSION_KEYS}
+    if isinstance(stored.get("conversion"), dict):
+        sidecar["conversion"] = stored["conversion"]  # no conversion ran
+    sidecar["preprocess"] = prep.record
+    _write_sidecar(chunks_dir, sidecar)
+    file_result.update({
+        "status": "ok", "domain": effective_domain, "artmind_id": artmind_id,
+        "version": version_decision.version, "sha256": _compute_sha256(registered_path),
+        "registered_path": str(registered_path), "chunks_dir": str(chunks_dir),
+        "chunk_count": len(chunks), "provenance": provenance,
+    })
+    logger.info(
+        "── Re-prepared {} in {:.1f}s: v{} — {} chunk(s)",
+        source.name, time.monotonic() - t_file_start, version_decision.version, len(chunks),
     )
     return file_result
 
@@ -2222,14 +2406,17 @@ def _reextract_converted_binary(
         "source_path": orig_registry_path,
         "source_type": source.suffix.lstrip(".").lower(),
     }
-    # No conversion ran, so the record of the one that made this body stays.
+    # No conversion ran, so the record of the one that made this body stays -- and so does the
+    # record of the preprocessing that prepared it (no stage runs on a re-extraction).
     try:
-        previous = json.loads((chunks_dir / CONVERSION_SIDECAR).read_text(encoding="utf-8")).get("conversion")
-    except (OSError, ValueError, AttributeError):
-        previous = None
+        stored = json.loads((chunks_dir / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = {}
+    stored = stored if isinstance(stored, dict) else {}
     sidecar = {k: provenance[k] for k in _CONVERSION_KEYS}
-    if isinstance(previous, dict):
-        sidecar["conversion"] = previous
+    for carried in ("conversion", "preprocess"):
+        if isinstance(stored.get(carried), dict):
+            sidecar[carried] = stored[carried]
     _write_sidecar(chunks_dir, sidecar)
     file_result.update({
         "status": "ok",

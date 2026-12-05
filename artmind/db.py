@@ -287,6 +287,10 @@ def _create_schema(cursor: sqlite3.Cursor) -> None:
     # unparsed; spec 2026-11-15 §3.4). Counts only, never values.
     if "date_counts" not in existing:
         cursor.execute("ALTER TABLE ingestion_job_files ADD COLUMN date_counts TEXT")
+    # What the preprocess stage did to a converted file (a JSON object: recipe, steps,
+    # corrections, proposals, fell_back step ids; spec 2026-12-05 §7). Counts only, never text.
+    if "preprocess" not in existing:
+        cursor.execute("ALTER TABLE ingestion_job_files ADD COLUMN preprocess TEXT")
 
     # Phase 2 dropped path/filename-derived identity (logical_id) for
     # frontmatter-carried `artmind_id`, and Phase 5 shrank the row further

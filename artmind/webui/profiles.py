@@ -54,7 +54,9 @@ synthesis), artmind-update for adding, retracting, and correcting facts,
 artmind-create-schema for new domains and schemas, artmind-create-view for
 saved graph views (reusable parameterised queries), artmind-build-topic for topic
 plans on broad questions (dry run first; build only after the user's explicit yes),
-artmind-ingestion-helper for
+artmind-create-preprocess for preprocess recipes and name-correction review (text
+leaves the machine in LLM steps: dry run first, and approve or reject a proposed
+name only on the operator's word), artmind-ingestion-helper for
 guiding and troubleshooting ingestion, and artmind-query for inspecting the
 graph. Routine bulk ingestion and job monitoring run through the dashboard
 widgets — reach for artmind-ingestion-helper when an operator needs guidance
@@ -121,6 +123,7 @@ ADMIN_PROFILE = AgentProfile(
         "artmind-create-schema",
         "artmind-create-view",
         "artmind-build-topic",
+        "artmind-create-preprocess",
         "artmind-ingestion-helper",
     ),
     system_append=ADMIN_SYSTEM_APPEND,

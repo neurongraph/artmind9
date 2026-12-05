@@ -114,6 +114,86 @@ def domain_graph_extraction(domain: str) -> bool:
     return graph_extraction_enabled(schema if isinstance(schema, dict) else {})
 
 
+def preprocess_binding(schema: dict | None) -> dict[str, str]:
+    """`{source type: recipe name}` from the schema's top-level `preprocess:` key (spec
+    2026-12-05 §4.3); {} when absent or malformed (`validate_schema` reports the latter). The one
+    reader of the key."""
+    raw = (schema or {}).get("preprocess")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def _own_schema(domain: str) -> dict | None:
+    import paths
+
+    path = Path(paths.DOMAIN_SCHEMAS_DIR) / f"{domain}_schema.yaml"
+    try:
+        schema = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    return schema if isinstance(schema, dict) else None
+
+
+def domain_preprocess_recipe(domain: str, source_type: str) -> str | None:
+    """The recipe `domain`'s own schema binds to `source_type` (a suffix without the dot, as
+    `source_type` records it), or None. A key naming the suffix wins over the `audio` group. A
+    dotted child does not inherit its parent's binding; a missing or unreadable schema binds
+    nothing."""
+    from artmind.audio_convert import AUDIO_SUFFIXES
+
+    binding = preprocess_binding(_own_schema(domain))
+    if not binding:
+        return None
+    source_type = (source_type or "").lstrip(".").lower()
+    if source_type in binding:
+        return binding[source_type]
+    if f".{source_type}" in AUDIO_SUFFIXES:
+        return binding.get("audio")
+    return None
+
+
+def preprocess_binding_report(domain: str) -> dict:
+    """`{errors, warnings}` for `domain`'s own `preprocess:` binding (spec 2026-12-05 §4.3).
+    Errors: the recipe does not exist, fails its own validation, or does not list the source type
+    in `applies_to`. Warnings: a source type artmind does not ingest, and a `name_corrections`
+    class the schema does not declare. Run by `domains validate` only, never by `setup`, so a
+    vault pulled before its recipe folder still sets up."""
+    from artmind.ingest import SUPPORTED_SUFFIXES
+    from artmind.preprocess.model import AUDIO_GROUP, RecipeError, expand_applies_to
+    from artmind.preprocess.store import load_recipe
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    schema = _own_schema(domain) or {}
+    for source_type, recipe_name in sorted(preprocess_binding(schema).items()):
+        where = f"{domain}.preprocess.{source_type}"
+        if source_type != AUDIO_GROUP and f".{source_type}" not in SUPPORTED_SUFFIXES:
+            warnings.append(f"{where}: {source_type!r} is not a source type artmind ingests")
+        try:
+            recipe = load_recipe(recipe_name)
+        except RecipeError as exc:
+            errors.append(f"{where}: recipe {recipe_name!r}: {exc}")
+            continue
+        wanted = expand_applies_to([source_type])
+        if not wanted <= expand_applies_to(recipe.spec.applies_to):
+            errors.append(f"{where}: recipe {recipe_name!r} does not list {source_type!r} in applies_to "
+                          f"({', '.join(recipe.spec.applies_to)})")
+    declared = set((schema.get("entity_types") or {}) if isinstance(schema.get("entity_types"), dict) else {})
+    if declared:
+        from artmind import domain_config
+
+        try:
+            corrections = domain_config.name_corrections(domain)
+        except domain_config.DomainConfigError as exc:
+            (errors if preprocess_binding(schema) else warnings).append(f"{domain}: {exc}")
+            corrections = {}
+        for cls in sorted(set(corrections) - declared):
+            warnings.append(f"{domain}: name_corrections class {cls!r} is not declared by the schema; "
+                            f"its corrections still apply to the text")
+    return {"errors": errors, "warnings": warnings}
+
+
 def graph_extraction_warnings(schema: dict, schema_name: str = "") -> list[str]:
     """Keys a chunks-only schema declares that nothing will read."""
     if graph_extraction_enabled(schema):
@@ -141,6 +221,13 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
 
     if "graph_extraction" in schema and not isinstance(schema["graph_extraction"], bool):
         errors.append(f"{label}.graph_extraction: must be true or false, not {schema['graph_extraction']!r}")
+    if "preprocess" in schema:
+        binding = schema["preprocess"]
+        if not isinstance(binding, dict) or not all(
+                isinstance(k, str) and re.fullmatch(r"[a-z0-9]+", k) and isinstance(v, str) and v.strip()
+                for k, v in binding.items()):
+            errors.append(f"{label}.preprocess: must map a source type (`audio`, or a lowercase suffix "
+                          f"without the dot) to a recipe name, e.g. {{audio: voice-note}}")
 
     entity_types = schema.get("entity_types")
     if entity_types is None:
