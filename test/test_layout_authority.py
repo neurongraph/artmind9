@@ -19,7 +19,6 @@ OWNERS = {"artmind/vault.py", "paths.py"}
 # file -> why it is tolerated for now
 KNOWN = {
     "artmind/cli.py": "`init` output: prints manifest/config.env paths for the user",
-    "artmind/webui/source_links.py": "relative generated-chunk root; move to layout.markdowns_dir",
 }
 
 

@@ -16,12 +16,11 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+from artmind.vault import VaultLayout
+
 
 class SourceLinkError(ValueError):
     """The path can't be opened in the vault; the message says why."""
-
-
-_GENERATED_CHUNK_ROOT = Path(".artmind/data/documents/markdowns")
 
 
 def _is_generated_chunk(rel: Path, vault: Path, resolved: Path) -> bool:
@@ -31,14 +30,16 @@ def _is_generated_chunk(rel: Path, vault: Path, resolved: Path) -> bool:
     dot-folder generally.  Resolving first prevents a symlink under the cache
     root from escaping into a registry, log, or arbitrary private file.
     """
+    layout = VaultLayout(vault)
+    root = layout.markdowns_dir.relative_to(vault)
     try:
-        under_cache = resolved.is_relative_to((vault / _GENERATED_CHUNK_ROOT).resolve())
+        under_cache = resolved.is_relative_to(layout.markdowns_dir.resolve())
     except OSError:
         return False
     return (
         under_cache
-        and len(rel.parts) == len(_GENERATED_CHUNK_ROOT.parts) + 2
-        and rel.parts[: len(_GENERATED_CHUNK_ROOT.parts)] == _GENERATED_CHUNK_ROOT.parts
+        and len(rel.parts) == len(root.parts) + 2
+        and rel.parts[: len(root.parts)] == root.parts
         and rel.parts[-2].endswith("_chunks")
         and rel.parts[-1].startswith("chunk_")
         and rel.parts[-1].endswith(".md")
