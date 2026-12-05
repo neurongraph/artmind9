@@ -218,6 +218,10 @@ DOMAIN_INSIGHTS_DIR = ARTMIND_HOME / "domains" / "insights"
 # schemas/ so it never changes projection.schema_set_hash().
 DOMAIN_PLAN_DIR = ARTMIND_HOME / "domains" / "plan"
 LOGS_DIR = ARTMIND_HOME / "logs"
+# Human curation and the data-model marker sit in the run folder, beside the
+# schemas (a vault's `.artmind/`). Same file either way; the layout names it.
+SAME_AS_FILE = _LAYOUT.same_as if _LAYOUT else ARTMIND_HOME / "same_as.yaml"
+DATA_MODEL_FILE = _LAYOUT.data_model if _LAYOUT else ARTMIND_HOME / "data_model.yaml"
 # Review dossiers (docs/superpowers/specs/2026-10-11-query-review-loop-design.md
 # §8.1): <vault>/.artmind/reviews/ in a vault -- committed with the vault's
 # private repo, never ingested (the note walk skips dot-dirs) -- else

@@ -111,6 +111,11 @@ class VaultLayout:
         return self.artmind_dir / "same_as.yaml"
 
     @property
+    def data_model(self) -> Path:
+        """The committed data-model marker (`artmind/data_model.py`)."""
+        return self.artmind_dir / "data_model.yaml"
+
+    @property
     def domains_dir(self) -> Path:
         return self.artmind_dir / "domains"
 

@@ -73,3 +73,16 @@ def test_known_offenders_are_still_offending():
     found = _scan()
     stale = sorted(set(KNOWN) - set(found))
     assert not stale, f"remove from KNOWN, they are clean now: {stale}"
+
+
+def test_curation_and_model_files_come_from_the_layout(tmp_path):
+    from artmind.vault import VaultLayout
+
+    layout = VaultLayout(tmp_path)
+    assert layout.same_as == tmp_path / ".artmind" / "same_as.yaml"
+    assert layout.data_model == tmp_path / ".artmind" / "data_model.yaml"
+    # outside a vault the run folder holds the same two files under the same names
+    import paths
+
+    assert paths.SAME_AS_FILE.name == "same_as.yaml"
+    assert paths.DATA_MODEL_FILE.name == "data_model.yaml"

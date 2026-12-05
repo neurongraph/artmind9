@@ -23,11 +23,11 @@ from pathlib import Path
 import click
 import yaml
 
-from paths import ARTMIND_HOME, CURATION_DIR, DB_PATH, KG_DIR
+from paths import CURATION_DIR, DATA_MODEL_FILE, DB_PATH, KG_DIR, SAME_AS_FILE as _SAME_AS_FILE
 
 CURRENT = 1
-MODEL_FILE: Path = ARTMIND_HOME / "data_model.yaml"
-SAME_AS_FILE: Path = ARTMIND_HOME / "same_as.yaml"
+MODEL_FILE: Path = DATA_MODEL_FILE
+SAME_AS_FILE: Path = _SAME_AS_FILE
 #: Key on the root click context's meta: the behind-message a read carries into its JSON `warnings`.
 WARNING_META = "artmind.data_model_warning"
 GRAPH_TIMEOUT_S = 2.0

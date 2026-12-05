@@ -30,12 +30,12 @@ import yaml
 from loguru import logger
 
 from artmind.observations import key_string, normalize_identity
-from paths import ARTMIND_HOME
+from paths import SAME_AS_FILE
 
 # Run folder, not data dir: a same-as group is curation a human authored, and
 # curation belongs beside `.env` and the schemas rather than among ingestion
 # artifacts (see docs/stores-and-repos.md).
-SAME_AS_PATH = Path(ARTMIND_HOME) / "same_as.yaml"
+SAME_AS_PATH = Path(SAME_AS_FILE)
 
 
 _ENTITY_ID_RE = re.compile(r"[0-9a-f]{64}")
