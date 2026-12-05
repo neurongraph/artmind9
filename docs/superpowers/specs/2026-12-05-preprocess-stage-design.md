@@ -2,6 +2,8 @@
 
 Date: 2026-12-05. Status: **implemented** on branch `dev/preprocess-stage`, with the amendments
 of the plan (`docs/superpowers/plans/2026-12-05-preprocess-stage.md` §0, A1-A6) folded in below.
+§13 (note output, "path 3") is an amendment **designed, not built**. The three ingestion paths
+are explained side by side in [docs/ingestion-paths.md](../../ingestion-paths.md).
 Builds on the audio transcription commit (`0eb7bc0c`, `artmind/audio_convert.py`).
 
 ## 1. Problem
@@ -381,3 +383,166 @@ Open:
    .initial_prompt` through to `mlx_whisper.transcribe`): follow-up experiment.
 5. **Staged `observations.json` as a name source** when Neo4j is down. Not in the first
    version.
+
+## 13. Amendment (2026-12-05): note output, "path 3"
+
+Status: **designed, not built.** Background and the three ingestion paths side by side:
+[docs/ingestion-paths.md](../../ingestion-paths.md).
+
+### 13.1 Why
+
+As built (§3), a recipe's output is stored in `.artmind` as the document's body. That is
+right when the binary is **the record** (a contract, a deck, a scan): the prepared text must
+stay a faithful, uneditable copy of the source, and a recipe on it should only *repair* what
+conversion broke (path 2). It is wrong when the binary is **raw material** for writing the
+user owns (a voice memo, a whiteboard photo, workshop slides to be turned into notes): a
+recipe that restructures produces new writing, and new writing belongs in the vault, where it
+can be read and edited, not hidden in `.artmind`.
+
+Path 3 writes the prepared text into the vault as a note. The note is then ingested by
+path 1 like any note the user wrote; the binary itself never becomes a document.
+
+### 13.2 Binding
+
+The value of a `preprocess:` entry is either a recipe name (today's form, output `document`)
+or a map:
+
+```yaml
+preprocess:
+  pdf: contract-cleanup                  # path 2: output stays in .artmind
+  pptx:
+    recipe: workshop-notes
+    output: note                         # path 3
+    to: "{dir}/{stem}.md"                # optional; this is the default
+```
+
+- `output`: `document` (default) or `note`.
+- `to`: the note's vault path, a template with `{dir}` (the binary's folder, vault-relative)
+  and `{stem}` (its file stem). Only with `output: note`.
+- `domains validate` errors on an unknown key or `output` value, on `to` without
+  `output: note`, and on a `to` that does not end in `.md`; it warns when the rendered folder
+  is not under a mapped path (the note would never be ingested) or is under `_Inbox/` or
+  `_Topics/`.
+- Read only through `schema_validate`; a dotted child does not inherit it (§4.3 unchanged).
+  The choice is per domain and source type: a domain that needs some files of one type as
+  records and others as raw material splits them into two folders mapped to two domains.
+
+### 13.3 Trigger
+
+None new. The user moves the binary from `_Inbox/` (never walked) into a mapped folder; the
+ordinary ingest (`ingest pending`, `ingest async --pending`, the plugin, `ingest sync`) picks
+it up. The folder's domain and the file's type choose the recipe through the binding; nothing
+sniffs file content. `trigger: manual` in `vault.yaml` is unchanged.
+
+### 13.4 The run
+
+For a binary whose binding says `output: note`, `_ingest_binary_derived`:
+
+1. Converts it exactly as path 2 does, under the binary's document key.
+2. Keeps the raw text: `<key>_chunks/raw.md` (as §3).
+3. Runs the recipe (§5-§6 unchanged: names, LLM steps, cache, fidelity checks).
+4. Writes the note at the rendered `to` path (atomic write), with:
+
+   ```markdown
+   ---
+   _source: 03. Work/Workshops/Workshop Q4.pptx      # vault-relative
+   _source_sha256: …
+   _recipe: workshop-notes@1
+   _prepared_sha256: …                               # sha of the body as written
+   ---
+   ![[Workshop Q4.pptx]]
+
+   <prepared text>
+   ```
+
+5. Records the outcome in `<key>_chunks/conversion.json`: `"output": "note"` and
+   `"note": "<vault path>"`, beside the `conversion` and `preprocess` blocks (§7).
+6. Does **not** version, register, chunk or extract the binary. The file result says
+   `output: note`, `note: <path>` and `note_action`: `written | regenerated | unchanged |
+   candidate | refused`.
+7. The note is a vault-native markdown file in a mapped folder: it is ingested by path 1 in
+   the same sync (it is added to the run's file list) or the next pending sync. Path 1 stamps
+   `_artmind_id` and `_domain` into its frontmatter as for any note.
+
+A later ingest of the same, unchanged binary whose note exists is a `no_op`.
+
+### 13.5 Never append, never overwrite what is not ours
+
+Path 3 always writes one note per binary. It never appends to, merges with or overwrites a
+note it did not write: if the `to` path exists and its frontmatter `_source` is not this
+binary, the binary's ingest is `skipped` with the reason and nothing is written. A different
+`to` template is the fix (for example `"{dir}/{stem} voice.md"` next to daily notes of the
+same stem).
+
+### 13.6 Re-runs and edits
+
+Three things can make a note out of date: the binary changed (new `source_sha256`), the
+recipe changed (new version), or a name correction was approved. The first is noticed by the
+ordinary ingest; the other two by `ingest preprocess` (§8.2), which covers path 3 too.
+
+Whether the user edited the note is decided by hashing its **body** (everything after the
+frontmatter, trailing whitespace normalised) and comparing with `_prepared_sha256`.
+Frontmatter changes (the `_artmind_id`/`_domain` stamp, properties the user adds) are not
+edits.
+
+- **Unedited** -> regenerated in place: the body is rewritten and `_source_sha256`,
+  `_recipe`, `_prepared_sha256` updated; every other frontmatter key, `_artmind_id`
+  included, is kept. Path 1 then sees a changed body and re-extracts (the version bumps).
+- **Edited** -> the note is not touched. The regenerated text is written to
+  `_Inbox/<note stem> (regenerated).md`:
+
+  ```markdown
+  ---
+  _regenerated_for: "[[03. Work/Workshops/Workshop Q4]]"
+  _source: 03. Work/Workshops/Workshop Q4.pptx
+  _source_sha256: …
+  _recipe: workshop-notes@2
+  ---
+  <prepared text>
+  ```
+
+  and the note gets one frontmatter key, `_regenerated: "[[_Inbox/Workshop Q4 (regenerated)]]"`.
+  That is a frontmatter-only change, so path 1 re-stamps without re-extracting. The user
+  merges in Obsidian and deletes the candidate; the next ingest of the note sees the
+  candidate gone and removes `_regenerated`. One candidate per note: a later regeneration
+  overwrites its own candidate (recognised by `_regenerated_for`), never another file.
+
+The candidate file is the report: no new `job-status` field. `_Inbox/` is never walked, but
+a file named explicitly is ingested (`NEVER_WALKED`, not `NEVER_INGESTED`), so ingest also
+**refuses any file whose frontmatter carries `_regenerated_for`**, even when named.
+
+### 13.7 Switching a binding
+
+A binary already ingested as a path-2 document whose binding changes to `output: note`: the
+next `ingest preprocess` writes its note and retires the binary's document (the `docs retire`
+path), so the graph never holds both. The reverse switch (note -> document) leaves the note,
+which is the user's, and ingests the binary as a document again; the user deletes the note if
+it is no longer wanted. Both are reported in the run's result.
+
+### 13.8 What stays the same
+
+Raw text, `preprocess.json` (proposals and corrections, so `preprocess names list` covers
+path 3), the cache, the fidelity checks and the `preprocess` block in `conversion.json` are
+all as in §3-§7, under the binary's key in `.artmind`. Path 2 (`output: document`) and
+unbound domains are unchanged.
+
+### 13.9 Testing (when built)
+
+Hermetic, invented names: note written with the frontmatter above; binary not
+versioned or extracted; second ingest `no_op`; refusal on a foreign file at `to`; unedited
+regeneration keeps `_artmind_id`; edited note untouched, candidate written, `_regenerated`
+set, then removed when the candidate is deleted; a named `_regenerated_for` file refused;
+binding switch retires the document; `domains validate` checks of §13.2; an unbound domain
+and a path-2 binding byte-for-byte unchanged.
+
+### 13.10 Open points
+
+1. **Dating the note.** A note is dated by its schema's rules for notes. A `to` template that
+   adds a suffix (`{stem} voice.md`) may stop a filename pattern such as
+   `^(\d{4}-\d{2}-\d{2})$` matching. Either the pattern allows a suffix, or the recipe
+   writes the date as the note's first line (`first_line` patterns already exist). Decide
+   per vault; `domains validate` could warn when a rendered sample name matches no pattern.
+2. **Date placeholders in `to`** (`{yyyy}` from a dated stem) for year folders such as
+   `02. Journal/02. Daily Notes/{yyyy}/`. Not in the first version.
+3. **Where the binary lives afterwards.** It stays where the user moved it; the note links to
+   it. Moving binaries to an attachments folder is not done automatically.

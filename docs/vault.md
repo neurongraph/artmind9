@@ -245,6 +245,11 @@ different path with the same basename is a different document and is stored
 distinctly under `_external_docs/`. Name-based identity is precisely the problem
 `_artmind_id` was introduced to solve, and it must not creep back in here.
 
+Whether a converted binary's text stays in `.artmind` as the document (the binary is the
+record) or is written into the vault as a note you own (the binary is raw material, e.g. a
+voice memo) is set per domain and file type by the schema's `preprocess:` binding: see
+[ingestion-paths.md](./ingestion-paths.md).
+
 ### Standalone images
 
 An image that is not an attachment inside a note — a diagram, a screenshot, a
