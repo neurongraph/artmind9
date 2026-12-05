@@ -28,7 +28,7 @@ async function cpWrite(path, body, label, onDone) {
     const said = `${label}: ${effect.summary || JSON.stringify(dry).slice(0, 200)}`;
     cpPreviewEl.appendChild(el("p", null, said));
     if (effect.undo) cpPreviewEl.appendChild(el("p", "dash-note", `undo: ${effect.undo}`));
-    const go = el("button", null, "Apply");
+    const go = el("button", "btn-primary", "Apply");
     go.type = "button";
     go.addEventListener("click", async () => {
       go.disabled = true;
