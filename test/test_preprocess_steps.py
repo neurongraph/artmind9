@@ -322,3 +322,49 @@ def test_stamps_and_speaker_labels_are_not_numbers():
 def test_a_name_at_a_sentence_start_still_counts():
     assert check_fidelity("Teodor called. It rained.", "It rained.", {"keep_capitalised": True}) \
         == "capitalised words lost: 1"
+
+
+# ── fidelity tolerates corrections, connectives and spoken times ─────────────
+
+def test_a_name_respelled_closely_is_kept():
+    # The step fixed a mishearing the names step did not know: not a loss.
+    assert check_fidelity("Teodorra met Kestral.", "Teodora met Kestrel.", {"keep_capitalised": True}) is None
+
+
+def test_a_name_replaced_by_a_different_name_is_lost():
+    assert check_fidelity("Teodora met Brixton.", "Teodora met Quillan.", {"keep_capitalised": True}) \
+        == "capitalised words lost: 1"
+
+
+def test_a_short_name_must_match_exactly():
+    assert check_fidelity("Jonn left.", "Jann left.", {"keep_capitalised": True}) == "capitalised words lost: 1"
+
+
+def test_a_close_spelling_must_be_capitalised_in_the_answer():
+    assert check_fidelity("Teodorra left.", "then Teodora left.", {"keep_capitalised": True}) is None
+    assert check_fidelity("Teodorra left.", "then teodora left.", {"keep_capitalised": True}) \
+        == "capitalised words lost: 1"
+
+
+def test_sentence_opening_connectives_are_not_names():
+    raw = "It rained. Meanwhile the shop shut. Thankfully I'd left. Essentially done. I've gone."
+    assert check_fidelity(raw, "It rained and the shop shut after I left.", {"keep_capitalised": True}) is None
+
+
+def test_a_capitalised_word_also_written_lowercase_is_not_a_name():
+    raw = "Little was said. We had a little rain."
+    assert check_fidelity(raw, "Not much was said; it rained.", {"keep_capitalised": True}) is None
+
+
+def test_a_spoken_time_matches_its_written_form():
+    raw = "The flight at 5 30, sorry, 6.30. Back by 3 30."
+    assert check_fidelity(raw, "The 6:30 flight (I first said 5.30). Back by 3.30.", {"keep_numbers": True}) is None
+
+
+def test_a_spoken_time_still_has_to_appear():
+    assert check_fidelity("At 5 30 and then 7.", "At 5.30.", {"keep_numbers": True}) == "numbers lost: 1"
+
+
+def test_spoken_openers_are_not_names():
+    raw = "Looks like rain. Little did I know."
+    assert check_fidelity(raw, "Rain was coming; I had no idea.", {"keep_capitalised": True}) is None

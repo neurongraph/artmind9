@@ -48,7 +48,7 @@ steps:
 | `kind` | `names` or `llm` (`code` is reserved, refused until built) |
 | `mode` | `llm` only: `per_paragraph` (one call per blank-line paragraph, a leading `[HH:MM:SS] ` stamp held out and restored) or `whole` (one call; refused above 24,000 characters) |
 | `prompt` | `llm` only: a `.md` file in the folder |
-| `check` | `llm` only: `keep_numbers` (every distinct number of the input appears in the output), `keep_capitalised` (every capitalised word that could be a name appears, case-folded, possessive dropped; common words, fillers like "Um"/"Yeah" and spellings the `names` step corrected are exempt), `max_shrink` (0-1: the output keeps at least `1 - max_shrink` of the input's length; leave it out for a summarising step). Both checks ignore `[HH:MM:SS]` stamps and `**speaker:**` labels, so a summary can pass them. |
+| `check` | `llm` only: `keep_numbers` (every distinct number of the input appears in the output; a spoken time "5 30" matches "5.30" or "5:30"), `keep_capitalised` (every capitalised word that could be a name appears, case-folded, possessive dropped; common words, fillers like "Um"/"Yeah", connectives that only open sentences ("Meanwhile", "Looks like"), words the text also writes in lowercase, and spellings the `names` step corrected are exempt; a name of 5+ letters the output respells closely, capitalised, is kept: a corrected mishearing), `max_shrink` (0-1: the output keeps at least `1 - max_shrink` of the input's length; leave it out for a summarising step). Both checks ignore `[HH:MM:SS]` stamps and `**speaker:**` labels, so a summary can pass them. |
 | `saved` | written by `preprocess save` (`version`, `fingerprint`); do not edit |
 
 A failed check, an empty answer or a provider error keeps that call's input: in

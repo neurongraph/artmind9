@@ -34,8 +34,22 @@ _SCAFFOLD_RE = re.compile(r"\[\d{2,}:\d{2}:\d{2}\]|\*\*[^*\n]{1,40}:\*\*")
 # words the names step already ignores (`name_correction.COMMON_WORDS`).
 _FILLERS = frozenset("""
 um umm uh uhh er erm hmm hm mm mhm ah aah huh yeah yep yup nope okay ok alright like well
-right actually basically literally anyway anyways so oh hey sure cool
+right actually basically literally anyway anyways so oh hey sure cool i'm i've i'll i'd
 """.split())
+# Words a speaker opens a sentence with that a summary rightly drops; exempt only where every
+# capitalised use starts a sentence, so a name there still counts.
+_CONNECTIVES = frozenset("""
+meanwhile thankfully essentially therefore hopefully unfortunately fortunately finally eventually
+obviously apparently honestly overall besides otherwise instead afterwards afterward luckily sadly
+suddenly initially frankly anyhow generally usually also then later looks seems little
+""".split())
+# A spoken time ("5 30") as the model writes it ("5.30"); `:` and `.` count as one separator.
+_SPOKEN_TIME_RE = re.compile(r"\b(\d{1,2}) (\d{2})\b")
+_SENTENCE_START_RE = re.compile(r"(?:\A|[.!?]\s+|\n\s*)$")
+# A lost name of at least this many letters is kept when the answer has a capitalised word this
+# close to it (difflib ratio): the step corrected a mishearing the names step did not know.
+CLOSE_NAME_MIN_LEN = 5
+CLOSE_NAME_RATIO = 0.75
 
 
 @dataclass
@@ -144,20 +158,17 @@ def check_fidelity(inp: str, out: str, check: dict, corrected_from: set[str] = f
     summarises can pass: transcript stamps and speaker labels are ignored, each distinct number
     must appear (a merged repeat is not a loss), and the capitalised words that must survive are
     the ones that can be names -- not fillers or words capitalised only because a sentence
-    starts with them."""
+    starts with them. A spoken time ("5 30") matches its written form ("5.30", "5:30"), and a
+    name the answer respelled closely (a corrected mishearing) is not lost."""
     if not out.strip() and inp.strip():
         return "empty answer"
     inp_text, out_text = _SCAFFOLD_RE.sub(" ", inp), _SCAFFOLD_RE.sub(" ", out)
     if check.get("keep_numbers"):
-        lost = set(_NUMBER_RE.findall(inp_text)) - set(_NUMBER_RE.findall(out_text))
+        lost = _lost_numbers(inp_text, out_text)
         if lost:
             return f"numbers lost: {len(lost)}"
     if check.get("keep_capitalised"):
-        from artmind.name_correction import COMMON_WORDS
-
-        have = {_word_key(w) for w in _WORD_RE.findall(out_text)}
-        ignore = COMMON_WORDS | _FILLERS | {_word_key(w) for w in corrected_from}
-        lost_words = {_word_key(w) for w in _CAPITALISED_RE.findall(inp_text)} - have - ignore
+        lost_words = _lost_names(inp_text, out_text, corrected_from)
         if lost_words:
             return f"capitalised words lost: {len(lost_words)}"
     shrink = check.get("max_shrink")
@@ -165,6 +176,43 @@ def check_fidelity(inp: str, out: str, check: dict, corrected_from: set[str] = f
         return f"shrank by more than {int(float(shrink) * 100)}%"
     return None
 
+
+
+def _numbers(text: str) -> set[str]:
+    return {n.replace(":", ".") for n in _NUMBER_RE.findall(text)}
+
+
+def _lost_numbers(inp: str, out: str) -> set[str]:
+    """The input's distinct numbers the output lacks; a spoken "5 30" is the time 5.30 and is
+    also found when the output keeps both parts apart."""
+    have = _numbers(out)
+    lost = _numbers(_SPOKEN_TIME_RE.sub(r"\1.\2", inp)) - have
+    return {n for n in lost if not ("." in n and all(part in have for part in n.split(".")))}
+
+
+def _lost_names(inp: str, out: str, corrected_from) -> set[str]:
+    """The input's capitalised words that can be names and that the output lacks, case-folded."""
+    from difflib import SequenceMatcher
+
+    from artmind.name_correction import COMMON_WORDS
+
+    have = {_word_key(w) for w in _WORD_RE.findall(out)}
+    out_caps = {_word_key(w) for w in _CAPITALISED_RE.findall(out)}
+    lowercase = {_word_key(w) for w in _WORD_RE.findall(inp + " " + out) if w[:1].islower()}
+    ignore = COMMON_WORDS | _FILLERS | {_word_key(w) for w in corrected_from}
+    mid_sentence: set[str] = set()
+    for m in _CAPITALISED_RE.finditer(inp):
+        if not _SENTENCE_START_RE.search(inp[:m.start()]):
+            mid_sentence.add(_word_key(m.group(0)))
+    lost = set()
+    for word in {_word_key(w) for w in _CAPITALISED_RE.findall(inp)} - have - ignore:
+        if word not in mid_sentence and (word in _CONNECTIVES or word in lowercase):
+            continue  # capitalised only by position
+        if len(word) >= CLOSE_NAME_MIN_LEN and any(
+                SequenceMatcher(None, word, c).ratio() >= CLOSE_NAME_RATIO for c in out_caps):
+            continue  # respelled: a corrected mishearing
+        lost.add(word)
+    return lost
 
 def _call(text: str, step, template: str, *, recipe: str, version: int, model: str, proposals, names,
           stats: dict) -> str | None:
