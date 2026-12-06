@@ -145,6 +145,12 @@ else:
     ARTMIND_DATA_DIR = (Path.home() / "artmind_data").resolve()
 
 # ── archive root (docs archive's ONLY output; the only copy of archived content) ─
+# One layout for every mode (vault, env overrides, bare `~/.artmind`): the
+# constants below are projections of it, so a path is spelled out once, in
+# artmind/vault.py. Outside a vault `root` is a placeholder and only the
+# run-folder and data-dir properties are read.
+_RUN = VaultLayout(ARTMIND_VAULT_DIR or ARTMIND_HOME, home=ARTMIND_HOME, data=ARTMIND_DATA_DIR)
+
 # Deliberately its own root, NOT under ARTMIND_DATA_DIR: a data-dir wipe (a
 # routine, low-stakes reset per docs/stores-and-repos.md) must not destroy
 # archived documents, which have no other copy anywhere. Excluded from
@@ -185,53 +191,57 @@ PACKAGE_OBSIDIAN_PLUGIN_DIR = _SELF_DIR / "artmind" / "obsidian_plugin"
 PROJECT_ROOT = _SELF_DIR
 
 # ── config / query side (under ARTMIND_HOME) ───────────────────────────────────
-DOMAIN_SCHEMAS_DIR = ARTMIND_HOME / "domains" / "schemas"
-DOMAIN_META_PATH = ARTMIND_HOME / "domains" / "meta.yaml"
+DOMAIN_SCHEMAS_DIR = _RUN.schemas_dir
+DOMAIN_META_PATH = _RUN.meta_yaml
 # Declarative table -> graph mappings (`ingest table2graph`). A sibling of
 # schemas/, not inside it: every `*_schema.yaml` glob (and the snapshot's
 # `*.yaml` curation glob) would otherwise have to learn to skip them. Never
 # seeded by `init` -- a mapping names a specific table, so it is user data.
-TABLE_MAPPINGS_DIR = ARTMIND_HOME / "domains" / "table_mappings"
+TABLE_MAPPINGS_DIR = _RUN.table_mappings_dir
 # kg_views: saved queries, one folder each. User-authored and committed; never
 # seeded or overwritten by `init`/`setup`.
-DOMAIN_VIEWS_DIR = ARTMIND_HOME / "domains" / "views"
+DOMAIN_VIEWS_DIR = _RUN.views_dir
 # Topic plans (spec 2026-11-10 §5.1): one folder each, {plan.yaml, SKILL.md},
 # shaped like a saved view. Committed with the vault; never seeded.
-DOMAIN_TOPIC_PLANS_DIR = ARTMIND_HOME / "domains" / "topic_plans"
+DOMAIN_TOPIC_PLANS_DIR = _RUN.topic_plans_dir
 # Preprocess recipes (spec 2026-12-05 §4.1): one folder each, {preprocess.yaml, <step>.md},
 # shaped like a saved view. Committed with the vault; never seeded.
-DOMAIN_PREPROCESS_DIR = ARTMIND_HOME / "domains" / "preprocess"
+DOMAIN_PREPROCESS_DIR = _RUN.preprocess_dir
 # text2sql metadata (spec 2026-11-07 Feature 2), in sql-browser's sidecar format: one
 # <domain>.meta.yaml per domain, user-authored and committed; never seeded. Generated
 # files (e.g. the mart's <domain>.mart.meta.yaml) sit beside it and are merged per call.
-DOMAIN_METADATA_DIR = ARTMIND_HOME / "domains" / "metadata"
+DOMAIN_METADATA_DIR = _RUN.metadata_dir
 # The mart (spec 2026-11-10-mart-design §5): one <domain>.yaml declaration per domain,
 # versioned like views. Committed with the vault; never seeded.
-DOMAIN_MART_DIR = ARTMIND_HOME / "domains" / "mart"
+DOMAIN_MART_DIR = _RUN.mart_dir
 
 # Insights tuning (spec 2026-10-17 §4.3): one <domain>.yaml per domain. User
 # data like views -- never seeded -- and outside schemas/ so tuning a detector
 # never changes projection.schema_set_hash().
-DOMAIN_INSIGHTS_DIR = ARTMIND_HOME / "domains" / "insights"
+DOMAIN_INSIGHTS_DIR = _RUN.insights_config_dir
 # `query plan` per-domain config (spec 2026-10-22 §4.5): one <domain>.yaml each.
 # User data like views and insights tuning -- never seeded -- and outside
 # schemas/ so it never changes projection.schema_set_hash().
-DOMAIN_PLAN_DIR = ARTMIND_HOME / "domains" / "plan"
-LOGS_DIR = ARTMIND_HOME / "logs"
+DOMAIN_PLAN_DIR = _RUN.plan_dir
+LOGS_DIR = _RUN.logs_dir
+# Human curation and the data-model marker sit in the run folder, beside the
+# schemas (a vault's `.artmind/`). Same file either way; the layout names it.
+SAME_AS_FILE = _RUN.same_as
+DATA_MODEL_FILE = _RUN.data_model
 # Review dossiers (docs/superpowers/specs/2026-10-11-query-review-loop-design.md
 # §8.1): <vault>/.artmind/reviews/ in a vault -- committed with the vault's
 # private repo, never ingested (the note walk skips dot-dirs) -- else
 # ~/.artmind/reviews/. They hold private corpus evidence.
-REVIEWS_DIR = ARTMIND_HOME / "reviews"
+REVIEWS_DIR = _RUN.reviews_dir
 
 # Insights snapshots (spec 2026-10-17 §9.1): <vault>/.artmind/insights/<domain>/
 # in a vault, committed with its private repo; private corpus content.
-INSIGHTS_DIR = ARTMIND_HOME / "insights"
+INSIGHTS_DIR = _RUN.insights_dir
 
 # Topic pages (spec 2026-11-01 §3.5): <vault>/_Topics/<slug>.md, visible in
 # Obsidian, committed with the vault, never ingested (ingest.NEVER_INGESTED).
 # None outside a vault: `artmind topic build` then needs --out.
-TOPICS_DIR = (Path(ARTMIND_VAULT_DIR) / "_Topics") if ARTMIND_VAULT_DIR else None
+TOPICS_DIR = _RUN.topics_dir if ARTMIND_VAULT_DIR else None
 INGEST_LOG_FILE = LOGS_DIR / "artmind_ingestion.log"
 QUERY_LOG_FILE = LOGS_DIR / "artmind_query.log"
 LLM_CALLS_LOG_FILE = LOGS_DIR / "llm_calls.log"
@@ -239,14 +249,14 @@ WORKER_LOG = LOGS_DIR / "artmind_worker.log"
 
 # ── ingestion side (under ARTMIND_DATA_DIR) ────────────────────────────────────
 DATA_DIR = ARTMIND_DATA_DIR
-DOCUMENTS_DIR = DATA_DIR / "documents"
-ORIGINALS_DIR = DOCUMENTS_DIR / "originals"
-MARKDOWNS_DIR = DOCUMENTS_DIR / "markdowns"
-DB_PATH = DATA_DIR / "document_registry.db"
-JOBS_DIR = DATA_DIR / "ingestion_jobs"
-KG_DIR = DATA_DIR / "kg"
-REFINE_DIR = DATA_DIR / "refine"
-GRAPH_SNAPSHOT_DIR = DATA_DIR / "graph_snapshot"
+DOCUMENTS_DIR = _RUN.documents_dir
+ORIGINALS_DIR = _RUN.originals_dir
+MARKDOWNS_DIR = _RUN.markdowns_dir
+DB_PATH = _RUN.registry_db
+JOBS_DIR = _RUN.jobs_dir
+KG_DIR = _RUN.kg_dir
+REFINE_DIR = _RUN.refine_dir
+GRAPH_SNAPSHOT_DIR = _RUN.graph_snapshot_dir
 # Beside state.json under ARTMIND_HOME (a vault's `.artmind/`), not under
 # DATA_DIR (a vault's `.artmind/data/`): the gitignore block covers
 # `.artmind/worker.pid` but not `.artmind/data/worker.pid`, and since the
@@ -254,11 +264,11 @@ GRAPH_SNAPSHOT_DIR = DATA_DIR / "graph_snapshot"
 # untracked path here would be committed by Obsidian Git, conflict between
 # machines, and have its inode swapped out from under the flock liveness
 # check on every pull.
-WORKER_PID_FILE = ARTMIND_HOME / "worker.pid"
-STRUCTURED_DIR = DATA_DIR / "structured"   # DuckDB catalog + <domain>/<table>.parquet
-STRUCTURED_SNAPSHOT_DIR = DATA_DIR / "structured_snapshot"   # db backup/restore .tar.gz files
-STRUCTURED_TEXT_DIR = DATA_DIR / "structured_text"   # db export-text/reindex CSV + manifest.json
+WORKER_PID_FILE = _RUN.worker_pid
+STRUCTURED_DIR = _RUN.structured_dir   # DuckDB catalog + <domain>/<table>.parquet
+STRUCTURED_SNAPSHOT_DIR = _RUN.structured_snapshot_dir   # db backup/restore .tar.gz files
+STRUCTURED_TEXT_DIR = _RUN.structured_text_dir   # db export-text/reindex CSV + manifest.json
 # Graph-only curation made to travel (spec 2026-09-26 §7, D6): one JSON file
 # per record, `curation/<kind>/<id>.json` -- committed, so a machine with its
 # own Neo4j rebuilds the same curation from the vault (`artmind.curation_records`).
-CURATION_DIR = DATA_DIR / "curation"
+CURATION_DIR = _RUN.curation_dir

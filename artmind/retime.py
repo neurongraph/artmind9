@@ -37,6 +37,7 @@ from artmind import ingest
 from artmind.atomic_dir import is_scratch
 from artmind.document_identity import resolve_canonical_path
 from artmind.observations import normalize_property_keys, property_key_rules
+from artmind.vault import RELATIVE, vault_ref
 
 #: The fields a retime owns -- everything else in a staging folder is left
 #: byte-for-byte alone.
@@ -263,7 +264,7 @@ def _effect(
         llm_model=model if calls else None,
         reversible=False,
         travels=True,
-        records=[f".artmind/data/kg/{domain}"] if folders else [],
+        records=[vault_ref(RELATIVE.kg_dir / domain)] if folders else [],
     ).to_json()
 
 

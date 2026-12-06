@@ -67,6 +67,23 @@ class Manifest:
                 return mapping.domain
         return None
 
+    def domain_for_path(self, path: "Path | str", vault_root: "Path | str | None") -> str | None:
+        """The domain governing a file, from its filesystem path.
+
+        The one place a path becomes a vault-relative key: `None` when there is
+        no vault, or the file lies outside it (the manifest says nothing about
+        such a file), or no mapping covers it. Callers add their own fallback
+        (`--domain`, the job's domain); frontmatter and `--setDomain` are applied
+        later, in `ingest.ingest_file`.
+        """
+        if vault_root is None:
+            return None
+        try:
+            rel = Path(path).resolve().relative_to(Path(vault_root)).as_posix()
+        except ValueError:
+            return None
+        return self.domain_for(rel)
+
     def should_ingest(self, relpath: str) -> bool:
         """Whether `relpath` is ingested at all.
 

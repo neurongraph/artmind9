@@ -13,6 +13,7 @@ from loguru import logger
 
 from artmind.graph_query import expand_domain_family, neo4j_session
 from paths import DOMAIN_SCHEMAS_DIR, MARKDOWNS_DIR
+from artmind.vault import RELATIVE, vault_ref
 
 _MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July",
                 "August", "September", "October", "November", "December"]
@@ -777,7 +778,7 @@ def supersession_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docu
         "newer": names.get(newer_doc_id, newer_doc_id), "older": names.get(older_doc_id, older_doc_id),
         "scope": scope, "effective": effective,
     }])]
-    records = [f".artmind/data/curation/supersessions/{rid}.json"]
+    records = [vault_ref(RELATIVE.curation_record(supersession_records.NAME, rid))]
     keys: list = []
     observations = 0
     if scope == "document":
@@ -790,7 +791,7 @@ def supersession_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docu
         if observations or keys:
             from artmind import lifecycle_records
 
-            records.append(f".artmind/data/curation/lifecycle/{lifecycle_records.record_id(older_doc_id)}.json")
+            records.append(vault_ref(RELATIVE.curation_record(lifecycle_records.NAME, lifecycle_records.record_id(older_doc_id))))
         changes.append(Change("validity_closed", closing, [{"doc_id": older_doc_id, "valid_to": effective}]
                               if closing else []))
     older = names.get(older_doc_id, older_doc_id)
@@ -913,7 +914,7 @@ def unsupersede_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docum
     # already gone, so a rerun after a failed restore finishes the job.
     restores = state["retired"] and state["others"] == 0
     changes = [Change("document_unsupersede", 1 if state["edge"] else 0, [{"newer": newer, "older": older, "scope": scope}])]
-    records = [f".artmind/data/curation/supersessions/{rid}.json"]
+    records = [vault_ref(RELATIVE.curation_record(supersession_records.NAME, rid))]
     keys: list = []
     observations = 0
     if restores:
@@ -926,7 +927,7 @@ def unsupersede_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docum
         ]
         from artmind import lifecycle_records
 
-        records.append(f".artmind/data/curation/lifecycle/{lifecycle_records.record_id(older_doc_id)}.json")
+        records.append(vault_ref(RELATIVE.curation_record(lifecycle_records.NAME, lifecycle_records.record_id(older_doc_id))))
     # The ends this record wrote are removed unless another supersession still closes them.
     reopening = 0
     if scope == "document" and state["edge"] and state["others"] == 0:

@@ -95,11 +95,18 @@ class VaultLayout:
     """
 
     root: Path
+    # Overrides for a run folder that is not `<root>/.artmind` (`ARTMIND_HOME`)
+    # or a data dir that is not `<home>/data` (`ARTMIND_DATA_DIR`); `paths.py`
+    # passes them so one layout covers a vault, an env override and a bare
+    # `~/.artmind`. Outside a vault `root` is only a placeholder: do not read
+    # the vault-root properties (`inbox_dir`, `skills_dir`, ...) from it.
+    home: Path | None = None
+    data: Path | None = None
 
     # ── artmind-owned, mostly committed (exceptions: GITIGNORE_BLOCK) ─────────
     @property
     def artmind_dir(self) -> Path:
-        return self.root / MARKER
+        return self.home if self.home is not None else self.root / MARKER
 
     @property
     def vault_yaml(self) -> Path:
@@ -111,12 +118,46 @@ class VaultLayout:
         return self.artmind_dir / "same_as.yaml"
 
     @property
+    def data_model(self) -> Path:
+        """The committed data-model marker (`artmind/data_model.py`)."""
+        return self.artmind_dir / "data_model.yaml"
+
+    @property
     def domains_dir(self) -> Path:
         return self.artmind_dir / "domains"
 
     @property
     def schemas_dir(self) -> Path:
         return self.domains_dir / "schemas"
+
+    @property
+    def table_mappings_dir(self) -> Path:
+        return self.domains_dir / "table_mappings"
+
+    @property
+    def topic_plans_dir(self) -> Path:
+        return self.domains_dir / "topic_plans"
+
+    @property
+    def preprocess_dir(self) -> Path:
+        return self.domains_dir / "preprocess"
+
+    @property
+    def metadata_dir(self) -> Path:
+        return self.domains_dir / "metadata"
+
+    @property
+    def mart_dir(self) -> Path:
+        return self.domains_dir / "mart"
+
+    @property
+    def plan_dir(self) -> Path:
+        return self.domains_dir / "plan"
+
+    @property
+    def topics_dir(self) -> Path:
+        """Topic pages, visible in Obsidian (vault root, not `.artmind/`)."""
+        return self.root / "_Topics"
 
     @property
     def views_dir(self) -> Path:
@@ -208,21 +249,26 @@ class VaultLayout:
     # ── derived, committed (exceptions: registry_db, the kg embedding sidecar) ─
     @property
     def data_dir(self) -> Path:
-        return self.artmind_dir / "data"
+        return self.data if self.data is not None else self.artmind_dir / "data"
 
     @property
     def kg_dir(self) -> Path:
         return self.data_dir / "kg"
 
     @property
+    def documents_dir(self) -> Path:
+        return self.data_dir / "documents"
+
+    @property
+    def markdowns_dir(self) -> Path:
+        """Converted-document markdown and its `<key>_chunks/` folders."""
+        return self.documents_dir / "markdowns"
+
+    @property
     def originals_dir(self) -> Path:
         """Only sources ingested from OUTSIDE the vault. A binary already in the
         vault is never copied (docs/stores-and-repos.md)."""
-        return self.data_dir / "originals"
-
-    @property
-    def chunks_dir(self) -> Path:
-        return self.data_dir / "chunks"
+        return self.documents_dir / "originals"
 
     @property
     def registry_db(self) -> Path:
@@ -243,16 +289,40 @@ class VaultLayout:
         return self.data_dir / "structured_text"
 
     @property
-    def snapshots_dir(self) -> Path:
-        return self.data_dir / "snapshots"
+    def graph_snapshot_dir(self) -> Path:
+        return self.data_dir / "graph_snapshot"
+
+    @property
+    def structured_snapshot_dir(self) -> Path:
+        return self.data_dir / "structured_snapshot"
+
+    @property
+    def curation_dir(self) -> Path:
+        return self.data_dir / "curation"
 
     @property
     def jobs_dir(self) -> Path:
-        return self.data_dir / "jobs"
+        return self.data_dir / "ingestion_jobs"
 
     @property
     def refine_dir(self) -> Path:
         return self.data_dir / "refine"
+
+    def curation_record(self, kind: str, record_id: str) -> Path:
+        """`curation/<kind>/<id>.json`, the one-record-per-file shape every
+        curation kind uses (`artmind.curation_records`)."""
+        return self.curation_dir / kind / f"{record_id}.json"
+
+
+#: The layout rooted at ".": its paths are the vault-relative forms that
+#: `effect.records`, undo hints and messages show (`.artmind/data/kg/<domain>`),
+#: so those strings come from the same definition as the real paths.
+RELATIVE = VaultLayout(Path("."))
+
+
+def vault_ref(path: Path, *, folder: bool = False) -> str:
+    """A `RELATIVE` path as the posix string shown to the user."""
+    return path.as_posix() + ("/" if folder else "")
 
 
 def note_scratch_dir(vault_dir: Path | str | None) -> Path | None:

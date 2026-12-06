@@ -1152,13 +1152,9 @@ def ingest_sync(
     from paths import ARTMIND_VAULT_DIR
 
     def _mapped_domain(f: Path) -> str | None:
-        if vault_manifest is None or ARTMIND_VAULT_DIR is None:
+        if vault_manifest is None:
             return None
-        try:
-            rel = f.resolve().relative_to(ARTMIND_VAULT_DIR).as_posix()
-        except ValueError:
-            return None  # outside the vault; the manifest says nothing about it
-        return vault_manifest.domain_for(rel)
+        return vault_manifest.domain_for_path(f, ARTMIND_VAULT_DIR)
 
     # A single file with no domain source at all is worth an interactive
     # prompt; a directory batch is not (frontmatter is expected to carry
@@ -1383,13 +1379,9 @@ def ingest_async(
     from paths import ARTMIND_VAULT_DIR
 
     def _mapped_domain(f: Path) -> str | None:
-        if vault_manifest is None or ARTMIND_VAULT_DIR is None:
+        if vault_manifest is None:
             return None
-        try:
-            rel = f.resolve().relative_to(ARTMIND_VAULT_DIR).as_posix()
-        except ValueError:
-            return None  # outside the vault; the manifest says nothing about it
-        return vault_manifest.domain_for(rel)
+        return vault_manifest.domain_for_path(f, ARTMIND_VAULT_DIR)
 
     # Mirrors ingest_sync's rule exactly (cli.py, ingest_sync above): a single
     # file with no domain source at all is worth an interactive prompt; a

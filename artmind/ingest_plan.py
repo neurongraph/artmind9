@@ -23,6 +23,7 @@ error for that file.
 from __future__ import annotations
 
 import math
+from artmind.vault import RELATIVE, vault_ref
 from pathlib import Path
 
 TIERS = ("content", "metadata", "unchanged")
@@ -202,5 +203,5 @@ def effect_for(plan: dict, *, model: str, stage_only: bool, reextract: bool):
         llm_model=model if calls else None,
         reversible=False,
         travels=True,
-        records=[f".artmind/data/kg/{d}" for d in domains],
+        records=[vault_ref(RELATIVE.kg_dir / d) for d in domains],
     )

@@ -36,6 +36,7 @@ from artmind.ingest import (
     write_staging,
 )
 from paths import DOMAIN_SCHEMAS_DIR
+from artmind.vault import RELATIVE, vault_ref
 from utils.functions import load_env, resolve_llm_model
 
 
@@ -320,7 +321,7 @@ def _update_effect(summary: dict, observations: list[dict], session_id: str, dra
         reversible=True,
         undo=f"artmind update retract --session {session_id} --draft {draft_part}",
         travels=True,
-        records=[f".artmind/data/kg/{domain}/{UPDATE_FOLDER_PREFIX}{session_id}__{draft_part}"],
+        records=[vault_ref(RELATIVE.kg_dir / domain / f"{UPDATE_FOLDER_PREFIX}{session_id}__{draft_part}")],
     ).to_json()
 
 

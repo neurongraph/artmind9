@@ -130,3 +130,20 @@ def test_a_single_file_glob_matches_only_that_file():
 
     assert m.domain_for("structured/customers.csv") == "banking"
     assert m.domain_for("structured/agents.csv") is None
+
+
+def test_domain_for_path_is_the_one_path_to_domain_lookup(tmp_path):
+    from artmind.manifest import Manifest, Mapping
+
+    root = (tmp_path / "vault").resolve()
+    (root / "policies").mkdir(parents=True)
+    note = root / "policies" / "a.md"
+    note.write_text("x")
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("x")
+    m = Manifest(mappings=[Mapping("policies/**", "policy")])
+
+    assert m.domain_for_path(note, root) == "policy"
+    assert m.domain_for_path(root / "other.md", root) is None  # unmapped
+    assert m.domain_for_path(outside, root) is None            # outside the vault
+    assert m.domain_for_path(note, None) is None               # no vault
