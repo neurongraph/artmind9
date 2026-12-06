@@ -92,6 +92,17 @@ def test_options_pick_mlx_on_apple_silicon(monkeypatch):
     assert options.language == "en"
 
 
+@pytest.mark.parametrize("apple", [True, False])
+def test_options_do_not_condition_on_previous_text(monkeypatch, apple):
+    """Fed its own output as context, Whisper repeats a short phrase ("So.")
+    to the end of the recording and drops the rest; docling's single
+    temperature leaves it no fallback. Each 30 s window decodes on its own."""
+    monkeypatch.setattr(ac, "_apple_silicon", lambda: apple)
+    monkeypatch.setattr(ac, "_cached_model_path", lambda repo_id: None)
+    for model in ("large", "turbo"):
+        assert ac.asr_options(model, None).condition_on_previous_text is False
+
+
 def test_downloaded_model_is_loaded_from_its_local_path(monkeypatch):
     monkeypatch.setattr(ac, "_apple_silicon", lambda: True)
     monkeypatch.setattr(ac, "_cached_model_path", lambda repo_id: "/models/snap")

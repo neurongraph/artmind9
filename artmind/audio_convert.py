@@ -19,7 +19,9 @@ Transcript layout
 
 Quality
     Whisper's usual failures are checked and recorded, never hidden:
-    consecutive identical segments (a repetition loop) are collapsed and
+    each window is decoded without the previous window's text as context
+    (`condition_on_previous_text=False`, the main cause of repetition loops);
+    consecutive identical segments that still occur are collapsed and
     counted; `conversion.flagged` names a transcript that is empty, has long
     stretches with no speech, or is mostly repetition.
 
@@ -41,7 +43,9 @@ from loguru import logger
 
 AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac"})
 DEFAULT_MODEL = "large"
-ASR_VERSION = 1  # bump when the transcript layout changes (goes to conversion.json)
+# Bump when the transcript layout or the decoding settings change (goes to
+# conversion.json). 2: no conditioning on previous text.
+ASR_VERSION = 2
 
 PAUSE_S = 2.5
 MAX_PARAGRAPH_S = 75.0
@@ -148,6 +152,13 @@ def asr_options(model: str, language: str | None):
 
     preset = WHISPER_ASR_PRESETS[model]
     options = preset.to_options(InferenceAsrFramework.MLX_WHISPER) if _apple_silicon() else preset.to_options()
+    # Each 30 s window is decoded on its own, not fed the previous window's
+    # text: with that context Whisper falls into a loop on a short phrase
+    # ("So." to the end of the recording) and drops everything after it, and
+    # docling's single temperature leaves it no fallback. On a dozen journal
+    # recordings this removed every loop (large and turbo) at no loss of
+    # speech; punctuation and capitals are a little less consistent.
+    options = options.model_copy(update={"condition_on_previous_text": False})
     if language:
         options = options.model_copy(update={"language": language})
     cached = _cached_model_path(options.repo_id)

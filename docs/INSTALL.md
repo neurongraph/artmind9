@@ -336,8 +336,11 @@ use and then loaded from the local cache). Needs `ffmpeg` on `PATH`
 The transcript is markdown paragraphs that each open with the time they start
 at, `[00:01:12] ...`. Settings in `config.env`: `ARTMIND_ASR_MODEL`
 (`tiny|base|small|medium|large|turbo`) and `ARTMIND_ASR_LANGUAGE` (an ISO code;
-unset lets Whisper detect it). Whisper's usual failures are recorded in
-`conversion.json` (`flagged`: no speech, repetition loops, long silences).
+unset lets Whisper detect it). Each 30-second window is decoded without the previous
+window's text as context (`condition_on_previous_text=False`): with it, Whisper can
+repeat a short phrase to the end of a recording and drop the rest. Whisper's usual
+failures are recorded in `conversion.json` (`flagged`: no speech, repetition loops,
+long silences).
 
 **Optional: LibreOffice.** docling (not artmind) shells out to a headless
 `soffice` while converting Office files, to rasterize what it cannot read
