@@ -65,8 +65,9 @@ A retired document stays retired across re-ingest and on other machines.
 ## Archive
 
 `docs archive` is the only removal artmind has: it bundles the document (staged KG, vault markdown,
-original binary, manifest) under `ARTMIND_ARCHIVE_DIR`, removes it from the graph and **deletes its
-file from the vault**. Confirm with the user explicitly before running it, and show the `--dryRun`
+original binary, manifest) under `ARTMIND_ARCHIVE_DIR`, removes it from the graph and its staging
+folder and chunk cache from the data dir, and **deletes its file from the vault** -- together with
+the binary it was made from (a converted pdf's source, a voice note's recording), which is bundled. Confirm with the user explicitly before running it, and show the `--dryRun`
 effect first.
 
 ```bash

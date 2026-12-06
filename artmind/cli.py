@@ -6560,8 +6560,9 @@ def docs_archive(domain: str, document_name: str, yes: bool, dry_run: bool, comp
 
     Bundles the document (its staged KG JSON, vault markdown, original
     binary if it came from one, and a manifest) under `ARTMIND_ARCHIVE_DIR`,
-    then removes it from the graph AND deletes its file from the vault — the
-    one operation where artmind deletes human-authored content. The deletion
+    then removes it from the graph, its staging folder and chunk cache from
+    the data dir, AND deletes its file from the vault (with the binary it
+    was converted or written from, which is bundled too) — the one operation where artmind deletes human-authored content. The deletion
     is committed by Obsidian Git like any other change; artmind makes no
     commit. Reversible with `restore-from-archive` (which lands the
     document back as history, not latest); NOT reversible is deleting the

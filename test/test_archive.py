@@ -195,6 +195,72 @@ def test_archive_document_bundles_removes_and_indexes(env, monkeypatch):
     assert "git_committed" not in result
 
 
+def test_archive_document_removes_its_staging_folder_and_chunk_cache(env, monkeypatch, tmp_path):
+    """The bundle keeps the staging folder; the data dir must not. A staging
+    folder left behind is replayed by the next `vault sync`, which puts the
+    archived document's facts back into the graph."""
+    vault, archive_root, kg_dir, originals = env
+    import artmind.ingest as ing
+
+    markdowns = tmp_path / "data" / "documents" / "markdowns"
+    monkeypatch.setattr(ing, "MARKDOWNS_DIR", markdowns)
+
+    doc = vault / "notes" / "policy voice.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("---\n_artmind_id: doc-1\n---\n\nBody.\n", encoding="utf-8")
+    # Filed under its document key, not its bare stem (found by id).
+    staged = kg_dir / "general" / "policy voice~0123456789ab"
+    (staged / "chunks" / "sha").mkdir(parents=True)
+    (staged / "document.json").write_text(json.dumps({"id": "doc-1"}), encoding="utf-8")
+    (staged / "observations.json").write_text("[]", encoding="utf-8")
+    chunks = markdowns / "policy voice~0123456789ab_chunks"
+    chunks.mkdir(parents=True)
+    (chunks / "chunk_001.md").write_text("Body.", encoding="utf-8")
+    other = kg_dir / "general" / "other~ffffffffffff"
+    other.mkdir(parents=True)
+    (other / "document.json").write_text(json.dumps({"id": "doc-9"}), encoding="utf-8")
+    other_chunks = markdowns / "other~ffffffffffff_chunks"
+    other_chunks.mkdir()
+
+    _stub_archive_graph(monkeypatch, "doc-1", "notes/policy voice.md", "policy voice.md")
+
+    result = archive.archive_document("general", "policy voice")
+
+    bundle_kg = archive_root / "doc-1" / "kg" / "general" / "policy voice"
+    assert (bundle_kg / "observations.json").exists()
+    assert not staged.exists()
+    assert not chunks.exists()
+    assert other.exists() and other_chunks.exists()
+    assert set(result["removed"]) == {str(staged), str(chunks)}
+
+
+def test_archive_document_dry_run_names_the_staging_folder_and_removes_nothing(env, monkeypatch, tmp_path):
+    vault, archive_root, kg_dir, originals = env
+    import artmind.ingest as ing
+
+    markdowns = tmp_path / "data" / "documents" / "markdowns"
+    monkeypatch.setattr(ing, "MARKDOWNS_DIR", markdowns)
+    doc = vault / "notes" / "policy.md"
+    doc.parent.mkdir(parents=True)
+    doc.write_text("---\n_artmind_id: doc-1\n---\n\nBody.\n", encoding="utf-8")
+    staged = kg_dir / "general" / "policy"
+    staged.mkdir(parents=True)
+    (staged / "document.json").write_text(json.dumps({"id": "doc-1"}), encoding="utf-8")
+    chunks = markdowns / "policy_chunks"
+    chunks.mkdir(parents=True)
+
+    _stub_archive_graph(monkeypatch, "doc-1", "notes/policy.md", "policy.md")
+    monkeypatch.setattr(
+        archive, "read_session", lambda *a, **k: archive.neo4j_session())
+
+    result = archive.archive_document("general", "policy", dry_run=True)
+
+    assert staged.exists() and chunks.exists()
+    records = result["effect"]["records"]
+    assert "kg/general/policy" in records
+    assert "documents/markdowns/policy_chunks" in records
+
+
 def test_archive_document_includes_and_deletes_the_original_binary(env, monkeypatch):
     vault, archive_root, kg_dir, originals = env
 
@@ -285,6 +351,7 @@ def test_archive_document_ignores_a_staged_document_json_naming_another_id(env, 
     result = archive.archive_document("banking", "deck")
 
     assert result["manifest"]["source_type"] == "docx"
+    assert staged.exists()  # another document's folder is never removed
 
 
 def test_restore_under_a_new_id_rewrites_only_the_id_line(env, monkeypatch):
@@ -655,3 +722,149 @@ def test_archive_prefers_the_staged_source_type_over_the_legacy_frontmatter_one(
     result = archive.archive_document("banking", "deck")
 
     assert result["manifest"]["source_type"] == "pptx"
+
+
+# ── binaries: the source in the vault is archived with its document ──────────
+
+
+def _markdowns(monkeypatch, tmp_path):
+    import artmind.ingest as ing
+
+    markdowns = tmp_path / "data" / "documents" / "markdowns"
+    markdowns.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(ing, "MARKDOWNS_DIR", markdowns)
+    return markdowns
+
+
+def _staged(kg_dir, key, doc_id, domain="general"):
+    folder = kg_dir / domain / key
+    folder.mkdir(parents=True)
+    (folder / "document.json").write_text(json.dumps({"id": doc_id}), encoding="utf-8")
+    (folder / "observations.json").write_text("[]", encoding="utf-8")
+    return folder
+
+
+def _conversion(markdowns, key, record):
+    folder = markdowns / f"{key}_chunks"
+    folder.mkdir(parents=True)
+    (folder / "conversion.json").write_text(json.dumps(record), encoding="utf-8")
+    (folder / "raw.md").write_text("Raw text.", encoding="utf-8")
+    return folder
+
+
+def test_archive_a_converted_binary_bundles_and_deletes_its_vault_source(env, monkeypatch, tmp_path):
+    """Path 2: the graph records the converted markdown; the pdf in its mapped
+    folder is the source. Left there, the next ingest converts it again."""
+    vault, archive_root, kg_dir, originals = env
+    markdowns = _markdowns(monkeypatch, tmp_path)
+
+    source = vault / "Contracts" / "acme.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"%PDF fake")
+    key = "acme~0123456789ab"
+    derived_md = markdowns / f"{key}.md"
+    derived_md.write_text("---\n_artmind_id: doc-2\n---\n\nBody.\n", encoding="utf-8")
+    chunks = _conversion(markdowns, key, {"source_path": "Contracts/acme.pdf", "source_type": "pdf"})
+    artifacts = markdowns / f"{key}_artifacts"
+    artifacts.mkdir()
+    (artifacts / "img.png").write_bytes(b"png")
+    staged = _staged(kg_dir, key, "doc-2")
+
+    _stub_archive_graph(monkeypatch, "doc-2", str(derived_md), "acme.pdf")
+    result = archive.archive_document("general", "acme")
+
+    bundle = archive_root / "doc-2"
+    assert not source.exists()
+    assert (bundle / "source" / "acme.pdf").read_bytes() == b"%PDF fake"
+    assert result["manifest"]["source_binary"] == {"vault_path": "Contracts/acme.pdf", "file": "source/acme.pdf"}
+    for gone in (derived_md, chunks, artifacts, staged):
+        assert not gone.exists(), gone
+    assert (bundle / "data" / "documents" / "markdowns" / f"{key}_chunks" / "conversion.json").exists()
+    assert (bundle / "data" / "documents" / "markdowns" / f"{key}_artifacts" / "img.png").exists()
+
+
+def test_archive_a_path3_note_archives_its_recording_too(env, monkeypatch, tmp_path):
+    """Path 3: a note written from a recording. Left in its mapped folder, the
+    recording would have its note written again by the next ingest."""
+    vault, archive_root, kg_dir, originals = env
+    markdowns = _markdowns(monkeypatch, tmp_path)
+
+    folder = vault / "Journal"
+    folder.mkdir()
+    recording = folder / "2026-01-05.m4a"
+    recording.write_bytes(b"audio")
+    note = folder / "2026-01-05 voice.md"
+    note.write_text(
+        "---\n_artmind_id: doc-3\n_source: Journal/2026-01-05.m4a\n---\n![[2026-01-05.m4a]]\n\nText.\n",
+        encoding="utf-8",
+    )
+    binary_chunks = _conversion(markdowns, "2026-01-05~aaaaaaaaaaaa", {
+        "source_path": "Journal/2026-01-05.m4a", "source_type": "m4a",
+        "output": "note", "note": "Journal/2026-01-05 voice.md",
+    })
+    unrelated = _conversion(markdowns, "2026-01-06~bbbbbbbbbbbb", {
+        "source_path": "Journal/2026-01-06.m4a", "output": "note", "note": "Journal/2026-01-06 voice.md",
+    })
+    note_staged = _staged(kg_dir, "2026-01-05 voice~cccccccccccc", "doc-3")
+    note_chunks = markdowns / "2026-01-05 voice~cccccccccccc_chunks"
+    note_chunks.mkdir()
+
+    _stub_archive_graph(monkeypatch, "doc-3", "Journal/2026-01-05 voice.md", "2026-01-05 voice.md")
+    dry = archive.archive_document("general", "2026-01-05 voice", dry_run=True)
+    assert recording.exists() and binary_chunks.exists()
+    assert "Journal/2026-01-05.m4a" in dry["effect"]["records"]
+
+    result = archive.archive_document("general", "2026-01-05 voice")
+
+    bundle = archive_root / "doc-3"
+    assert not note.exists() and not recording.exists()
+    assert (bundle / "source" / "2026-01-05.m4a").read_bytes() == b"audio"
+    assert result["manifest"]["source_binary"]["vault_path"] == "Journal/2026-01-05.m4a"
+    for gone in (binary_chunks, note_staged, note_chunks):
+        assert not gone.exists(), gone
+    assert unrelated.exists()
+    assert (bundle / "data" / "documents" / "markdowns" / "2026-01-05~aaaaaaaaaaaa_chunks" / "raw.md").exists()
+
+
+def test_restore_puts_the_recording_and_its_conversion_back(env, monkeypatch, tmp_path):
+    vault, archive_root, kg_dir, originals = env
+    markdowns = _markdowns(monkeypatch, tmp_path)
+    folder = vault / "Journal"
+    folder.mkdir()
+    recording = folder / "2026-01-05.m4a"
+    recording.write_bytes(b"audio")
+    note = folder / "2026-01-05 voice.md"
+    note.write_text("---\n_artmind_id: doc-3\n_source: Journal/2026-01-05.m4a\n---\n\nText.\n", encoding="utf-8")
+    _conversion(markdowns, "2026-01-05~aaaaaaaaaaaa", {
+        "source_path": "Journal/2026-01-05.m4a", "output": "note", "note": "Journal/2026-01-05 voice.md",
+    })
+    _staged(kg_dir, "2026-01-05 voice~cccccccccccc", "doc-3")
+    _stub_archive_graph(monkeypatch, "doc-3", "Journal/2026-01-05 voice.md", "2026-01-05 voice.md")
+    archive.archive_document("general", "2026-01-05 voice")
+
+    _stub_commit(monkeypatch)
+    archive.restore_from_archive("doc-3")
+
+    assert note.exists()
+    assert recording.read_bytes() == b"audio"
+    assert (markdowns / "2026-01-05~aaaaaaaaaaaa_chunks" / "raw.md").read_text() == "Raw text."
+
+
+def test_restore_refuses_when_another_file_holds_the_recording_path(env, monkeypatch, tmp_path):
+    vault, archive_root, kg_dir, originals = env
+    markdowns = _markdowns(monkeypatch, tmp_path)
+    folder = vault / "Journal"
+    folder.mkdir()
+    recording = folder / "2026-01-05.m4a"
+    recording.write_bytes(b"audio")
+    note = folder / "2026-01-05 voice.md"
+    note.write_text("---\n_artmind_id: doc-3\n_source: Journal/2026-01-05.m4a\n---\n\nText.\n", encoding="utf-8")
+    _staged(kg_dir, "2026-01-05 voice~cccccccccccc", "doc-3")
+    _stub_archive_graph(monkeypatch, "doc-3", "Journal/2026-01-05 voice.md", "2026-01-05 voice.md")
+    archive.archive_document("general", "2026-01-05 voice")
+
+    recording.write_bytes(b"a different recording")
+    _stub_commit(monkeypatch)
+    with pytest.raises(archive.ArchiveCollision):
+        archive.restore_from_archive("doc-3")
+    assert not note.exists()  # nothing restored

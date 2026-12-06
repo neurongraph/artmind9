@@ -142,6 +142,9 @@ ingest the note by path 1. The binary is not versioned, chunked or extracted.
 - **Switching** a binding from document to note retires the binary's old document when the
   note is written (`artmind ingest preprocess` does it for binaries already ingested), so the
   graph never holds both.
+- **Archiving the note takes the binary too.** `docs archive` bundles and deletes the binary
+  and its conversion folders with the note; left in its folder, the binary would have its note
+  written again by the next ingest.
 - **Only from inside the vault**, and **never unprepared**: a binary from outside the vault,
   or one whose recipe cannot be loaded, writes no note and says why.
 

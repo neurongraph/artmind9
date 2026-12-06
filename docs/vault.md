@@ -481,11 +481,18 @@ every curation write is also a vault file:
 | a same-as group | `.artmind/same_as.yaml` | `sameas approve`, or you |
 
 `docs archive` bundles a document (its staging folder, the note, the original
-binary) into `ARTMIND_ARCHIVE_DIR` and then removes the note, the original and
-the graph/registry rows. It **copies** the `kg/<domain>/<doc>/` staging folder
-into the bundle but does **not** remove it: the folder stays in the vault, so
-it is still committed and synced until you delete it yourself (or `git rm` it).
-`docs restore-from-archive` rewrites it from the bundle.
+binary) into `ARTMIND_ARCHIVE_DIR` and then removes the note, the original,
+the graph/registry rows, the `kg/<domain>/<doc>/` staging folder and the chunk
+cache filed under the same key. A document made from a binary in the vault (a
+converted pdf, or a note written from a recording) takes that binary with it:
+it is bundled as `source/<name>` and deleted from its mapped folder, with its
+conversion folders (raw text, conversion record, images), since a binary left
+there is converted again by the next ingest. Obsidian Git commits the removals
+like the removed note, and `vault sync` on another machine retracts the document
+there. A staging folder left behind would be replayed by the next `vault sync`
+and bring the archived facts back. `docs restore-from-archive` rewrites the
+folder from the bundle and puts the binary and its conversion folders back,
+refusing when another file now sits at the binary's path.
 
 Curation records are **one file per record**, never one shared file: every
 path under `.artmind/data/` merges as a whole file, so a shared file would

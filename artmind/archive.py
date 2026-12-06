@@ -163,9 +163,11 @@ def _portable_vault_path(path_str: str) -> str:
 
 def plan_archive_effect(
     doc_id: str, domain: str, info: dict, vault_rel_path, vault_path: Path | None,
-    original_path: Path | None, bundle_dir: Path,
+    original_path: Path | None, bundle_dir: Path, derived: list[Path] = (),
+    source_binary: str | None = None,
 ) -> dict:
-    """The `effect` block of archiving `doc_id` -- read-only (counts observations, collects keys)."""
+    """The `effect` block of archiving `doc_id` -- read-only (counts observations, collects keys).
+    `derived` are the data-dir folders the archive removes (staging, chunk cache)."""
     from artmind import projection
     from artmind.cli_conventions import Change, Effect
     from artmind.effects import topics_touching
@@ -192,8 +194,78 @@ def plan_archive_effect(
             entity_keys=[key_string(tuple(k)) for k in keys], doc_ids=[doc_id], doc_names=[str(name)]),
         reversible=True,
         undo=f"artmind docs restore-from-archive --id {doc_id}",
-        travels=False, records=deleted_files + ([f"original.{original_path.suffix.lstrip('.')}"] if original_path else []),
+        travels=False,
+        records=deleted_files + ([f"original.{original_path.suffix.lstrip('.')}"] if original_path else [])
+        + ([source_binary] if source_binary else [])
+        + [_data_relative(p) for p in derived],
     ).to_json()
+
+
+def _data_relative(path: Path) -> str:
+    """`path` relative to the data dir (`kg/...`, `documents/markdowns/...`), else as given."""
+    try:
+        return Path(path).relative_to(KG_DIR.parent).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _source_binary(vault_path: Path | None, meta: dict) -> tuple[Path, str, list[Path]] | None:
+    """The binary in the vault a document was made from, its vault-relative
+    path and the data-dir paths derived from it, or None for a plain note.
+
+    Path 2: the graph records the converted markdown, and the conversion
+    sidecar under the same key names the source. Path 3: the note's `_source`
+    names it, and the conversion sidecar whose `source_path` matches holds the
+    binary's own key. Left in its mapped folder, either binary is converted
+    again by the next ingest and the archive is undone."""
+    from artmind.ingest import (
+        CONVERSION_SIDECAR,
+        MARKDOWNS_DIR,
+        _artifacts_dir,
+        _chunks_dir,
+        _is_derived_markdown,
+        _markdown_path,
+    )
+
+    def _record(folder: Path) -> dict:
+        try:
+            record = json.loads((folder / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return record if isinstance(record, dict) else {}
+
+    rel: str | None = None
+    derived: list[Path] = []
+    if vault_path is not None and _is_derived_markdown(vault_path):
+        key = vault_path.stem
+        rel = _record(_chunks_dir(key)).get("source_path")
+        derived = [_artifacts_dir(key)]
+    elif meta.get("_source"):
+        rel = str(meta["_source"])
+        for sidecar in sorted(Path(MARKDOWNS_DIR).glob(f"*_chunks/{CONVERSION_SIDECAR}")):
+            if _record(sidecar.parent).get("source_path") == rel:
+                key = sidecar.parent.name[: -len("_chunks")]
+                derived = [_chunks_dir(key), _artifacts_dir(key), _markdown_path(key)]
+                break
+    if not rel:
+        return None
+    try:
+        binary = resolve_canonical_path(rel)
+    except ValueError:
+        return None
+    if not binary.is_file():
+        return None
+    return binary, rel, [p for p in derived if p.exists()]
+
+
+def _bundle_data(bundle_dir: Path, path: Path) -> None:
+    """Copy a data-dir file or folder into the bundle under `data/<data-relative path>`."""
+    target = bundle_dir / "data" / _data_relative(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_dir():
+        shutil.copytree(path, target)
+    else:
+        shutil.copy2(path, target)
 
 
 def archive_document(domain: str, document_name: str, *, dry_run: bool = False) -> dict:
@@ -220,6 +292,7 @@ def archive_document(domain: str, document_name: str, *, dry_run: bool = False) 
             vault_path = Path(str(vault_rel_path))
 
     from artmind.ingest import (  # local: avoid a cycle
+        _chunks_dir,
         _locate_staged,
         _parse_md_frontmatter,
         _read_staged_document,
@@ -243,6 +316,15 @@ def archive_document(domain: str, document_name: str, *, dry_run: bool = False) 
         if located:
             kg_dir, staged = located[0], located[1]
             stems.append(kg_dir.name)
+    # Only a folder whose document.json names this id is this document's: its
+    # staging folder and the chunk cache filed under the same key are removed
+    # once bundled. Left behind, `vault sync` replays the staging folder and
+    # the archived facts come back into the graph.
+    derived = [kg_dir, _chunks_dir(kg_dir.name)] if staged is not None else []
+    derived = [p for p in derived if p.exists()]
+    source = _source_binary(vault_path, meta)
+    if source is not None:
+        derived += [p for p in source[2] if p not in derived]
     staged = staged or {}
     source_type = staged.get("source_type") or meta.get("_source_type", "md")
     original_path: Path | None = None
@@ -259,16 +341,27 @@ def archive_document(domain: str, document_name: str, *, dry_run: bool = False) 
             f"a bundle already exists at {bundle_dir} -- remove it by hand first "
             "if you mean to re-archive this id"
         )
-    plan = plan_archive_effect(doc_id, domain, info, vault_rel_path, vault_path, original_path, bundle_dir)
+    plan = plan_archive_effect(
+        doc_id, domain, info, vault_rel_path, vault_path, original_path, bundle_dir, derived,
+        source[1] if source else None,
+    )
     if dry_run:
         return {"artmind_id": doc_id, "bundle_dir": str(bundle_dir), "manifest": None, "graph": None,
-                "effect": plan}
+                "effect": plan, "removed": []}
     bundle_dir.mkdir(parents=True)
 
     if vault_path is not None and vault_path.exists():
         shutil.copy2(vault_path, bundle_dir / "document.md")
     if original_path is not None:
         shutil.copy2(original_path, bundle_dir / f"original.{source_type}")
+    source_binary = None
+    if source is not None:
+        (bundle_dir / "source").mkdir()
+        shutil.copy2(source[0], bundle_dir / "source" / source[0].name)
+        source_binary = {"vault_path": source[1], "file": f"source/{source[0].name}"}
+    for path in derived:
+        if path != kg_dir:  # the staging folder is bundled under kg/ below
+            _bundle_data(bundle_dir, path)
 
     if kg_dir.exists():
         shutil.copytree(kg_dir, bundle_dir / "kg" / domain / stem)
@@ -286,6 +379,7 @@ def archive_document(domain: str, document_name: str, *, dry_run: bool = False) 
         "original_vault_path": _portable_vault_path(str(vault_rel_path)) if vault_rel_path else None,
         "source_type": source_type,
         "has_original_binary": original_path is not None,
+        "source_binary": source_binary,
         "vault_commit": vault_git.current_commit(),
         "archived_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -305,6 +399,16 @@ def archive_document(domain: str, document_name: str, *, dry_run: bool = False) 
     if original_path is not None:
         original_path.unlink(missing_ok=True)
 
+    if source is not None:
+        # Deleted like the note: Obsidian Git commits it; the bundle (and git
+        # history) hold it.
+        source[0].unlink(missing_ok=True)
+    for path in derived:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+
     conn = _get_db()
     try:
         conn.execute("DELETE FROM documents WHERE artmind_id = ?", (doc_id,))
@@ -319,6 +423,7 @@ def archive_document(domain: str, document_name: str, *, dry_run: bool = False) 
         "manifest": manifest,
         "graph": graph_result,
         "effect": plan,
+        "removed": [str(p) for p in derived],
     }
 
 
@@ -374,6 +479,20 @@ def restore_from_archive(
             f"{target_path} already holds a different file -- "
             + ("pass a to_path= that is free" if to_path else "pass to_path= to restore elsewhere")
         )
+
+    source_binary = manifest.get("source_binary") or None
+    binary_target: Path | None = None
+    binary_bundled: Path | None = None
+    if source_binary:
+        binary_bundled = bundle_dir / source_binary["file"]
+        binary_target = resolve_canonical_path(source_binary["vault_path"])
+        if binary_target.exists() and (
+            not binary_bundled.exists() or binary_target.read_bytes() != binary_bundled.read_bytes()
+        ):
+            raise ArchiveCollision(
+                f"{binary_target} already holds a different file -- move it away to restore "
+                "the archived source there"
+            )
 
     # Everything that can fail is computed BEFORE anything is written, so a bad
     # bundle leaves no note, no parent directory, no staging folder and no
@@ -442,6 +561,21 @@ def restore_from_archive(
     if manifest.get("has_original_binary") and original_bundle_path.exists():
         ORIGINALS_DIR.mkdir(parents=True, exist_ok=True)
         shutil.copy2(original_bundle_path, ORIGINALS_DIR / f"{target_path.stem}.{source_type}")
+
+    if binary_target is not None and binary_bundled is not None and binary_bundled.exists() \
+            and not binary_target.exists():
+        binary_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(binary_bundled, binary_target)
+    bundle_data = bundle_dir / "data"
+    if bundle_data.is_dir():
+        # Conversion folders (raw text, conversion record, images): put back
+        # only where nothing is in the way.
+        for p in sorted(bundle_data.rglob("*")):
+            if p.is_file():
+                dest = KG_DIR.parent / p.relative_to(bundle_data)
+                if not dest.exists():
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(p, dest)
 
     restored_kg = False
     if files is not None:
