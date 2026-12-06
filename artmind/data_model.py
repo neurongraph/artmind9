@@ -233,10 +233,10 @@ def warn_if_behind() -> None:
 #: Commands exempt from the gate: a migration pack is how a vault gets current (none ships now).
 EXEMPT_PREFIX = "migrate"
 
-#: Commands that do not warn: `init` runs before the vault it names exists, so the paths
-#: here still point at the machine folder and would report its state, not the vault's; it
-#: stamps a fresh vault itself.
-NO_WARNING = frozenset({"init"})
+#: Commands that do not warn: `init` and `vault new` run before the vault they name exists, so
+#: the paths here still point at the machine folder and would report its state, not the
+#: vault's; both stamp a fresh vault themselves.
+NO_WARNING = frozenset({"init", "vault new"})
 
 
 def gate_commands(root: click.Group, write_paths) -> None:

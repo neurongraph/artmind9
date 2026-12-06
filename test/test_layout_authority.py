@@ -174,3 +174,41 @@ def test_init_on_a_fresh_vault_does_not_warn_about_its_own_unstamped_record(tmp_
     assert out.returncode == 0, out.stderr
     assert "data is at model" not in out.stderr
     assert json.loads(out.stdout.strip().splitlines()[-1])["warnings"] == []
+
+
+def test_vault_new_and_init_are_exempt_from_the_pre_check_warning(monkeypatch):
+    """Both run before the vault exists, so the pre-check would report the machine folder."""
+    import click
+    from click.testing import CliRunner
+    from artmind import data_model
+
+    calls = []
+    monkeypatch.setattr(data_model, "warn_if_behind", lambda: calls.append("warn"))
+
+    @click.group()
+    def root():
+        pass
+
+    @root.group()
+    def vault():
+        pass
+
+    @vault.command("new")
+    def new():
+        click.echo("new")
+
+    @vault.command("list")
+    def lst():
+        click.echo("list")
+
+    @root.command("init")
+    def init():
+        click.echo("init")
+
+    data_model.gate_commands(root, set())
+    runner = CliRunner()
+    for args in (["init"], ["vault", "new"]):
+        assert runner.invoke(root, args).exit_code == 0
+    assert calls == []
+    runner.invoke(root, ["vault", "list"])
+    assert calls == ["warn"]  # other commands still warn
