@@ -153,3 +153,24 @@ def test_relative_layout_gives_the_strings_effects_display():
     assert vault_ref(RELATIVE.state_json) == ".artmind/state.json"
     assert vault_ref(RELATIVE.curation_dir / "syntheses", folder=True) == ".artmind/data/curation/syntheses/"
     assert vault_ref(RELATIVE.curation_record("conflicts", "c1")) == ".artmind/data/curation/conflicts/c1.json"
+
+
+def test_init_on_a_fresh_vault_does_not_warn_about_its_own_unstamped_record(tmp_path):
+    """`init` stamps the data model itself, so it must not warn that the record is behind first."""
+    import json, os, subprocess, sys
+    vault = tmp_path / "v"
+    vault.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=vault, check=True)
+    # Before init writes vault.yaml the vault is not found, so the check reads the machine
+    # folder: give it a used one, as a developer's real ~/.artmind is.
+    home = tmp_path / "home"
+    (home / "artmind_data").mkdir(parents=True)
+    (home / "artmind_data" / "document_registry.db").write_bytes(b"x")
+    out = subprocess.run(
+        [sys.executable, "-c", "from artmind.cli import cli; cli()", "init", str(vault), "--compact"],
+        cwd=vault, capture_output=True, text=True, timeout=170,
+        env={**{k: v for k, v in os.environ.items() if not k.startswith(("ARTMIND_HOME", "ARTMIND_VAULT", "ARTMIND_DATA"))}, "HOME": str(home)},
+    )
+    assert out.returncode == 0, out.stderr
+    assert "data is at model" not in out.stderr
+    assert json.loads(out.stdout.strip().splitlines()[-1])["warnings"] == []
