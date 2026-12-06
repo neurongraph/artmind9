@@ -210,13 +210,9 @@ def _process_job(
 
     def _domain_for(f: Path) -> str:
         """The mapped domain, falling back to the job's own."""
-        if vault_manifest is None or ARTMIND_VAULT_DIR is None:
+        if vault_manifest is None:
             return domain
-        try:
-            rel = Path(f).resolve().relative_to(ARTMIND_VAULT_DIR).as_posix()
-        except ValueError:
-            return domain
-        return vault_manifest.domain_for(rel) or domain
+        return vault_manifest.domain_for_path(f, ARTMIND_VAULT_DIR) or domain
 
     for file_path_str in queued_files:
         file_path = Path(file_path_str)
