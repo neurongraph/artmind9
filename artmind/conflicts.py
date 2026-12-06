@@ -19,6 +19,14 @@ from artmind.catalogue import state as catalogue_state
 from artmind.graph_query import expand_domain_family, neo4j_session
 from artmind.ingest import _call_llm_text, _parse_json_response
 from artmind.temporal import apply_supersession
+from artmind.vault import RELATIVE, vault_ref
+
+
+def _record_ref(conflict_id: str) -> str:
+    """The vault-relative path of a conflict's record file, as shown to the user."""
+    from artmind import conflict_records
+
+    return vault_ref(RELATIVE.curation_record(conflict_records.NAME, conflict_id))
 
 
 def _slug(text: str) -> str:
@@ -460,10 +468,10 @@ def _resolve_effect(conflict_id: str, status: str, before: str | None, recorded:
         summary=f"Mark conflict {conflict_id} {status}.",
         changes=[Change(kind, 1, [{"id": conflict_id, "status_before": before, "status_after": status}])],
         reversible=recorded,
-        undo=(f"edit .artmind/data/curation/conflicts/{conflict_id}.json back to status 'open', then artmind vault sync"
+        undo=(f"edit {_record_ref(conflict_id)} back to status 'open', then artmind vault sync"
               if recorded else None),
         travels=recorded,
-        records=[f".artmind/data/curation/conflicts/{conflict_id}.json"] if recorded else [],
+        records=[_record_ref(conflict_id)] if recorded else [],
     ).to_json()
 
 

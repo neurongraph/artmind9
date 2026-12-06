@@ -38,6 +38,7 @@ from artmind.observations import (
     OBSERVATION_OWN_KEYS, flatten_domain_props, normalize_property_keys, property_key_rules,
 )
 from artmind.retime import _keep_dropped, _load_json, retime_observations, staging_folders
+from artmind.vault import RELATIVE, vault_ref
 
 
 def _ask(step: str, model: str, prompt: str, debug_dir: Path | None = None):
@@ -308,7 +309,7 @@ def _effect(domain: str, work: list[dict], targets: dict, model: str) -> dict:
         reversible=True,
         undo=("artmind ingest backfill-properties --undo RUN_ID (the run's run_id; restores each written "
               "observations.json and chunk-cache file from logs/backfill-stash/RUN_ID/, commits, rebuilds)"),
-        travels=True, records=[f".artmind/data/kg/{domain}"] if work else [],
+        travels=True, records=[vault_ref(RELATIVE.kg_dir / domain)] if work else [],
     ).to_json()
 
 
@@ -482,7 +483,7 @@ def _run_effect(manifest: dict, folders: list[str], summary: str) -> dict:
     return Effect(
         summary=summary,
         changes=[Change("property_backfill", len(folders), names)] if folders else [],
-        reversible=False, travels=True, records=[f".artmind/data/kg/{domain}"] if folders else [],
+        reversible=False, travels=True, records=[vault_ref(RELATIVE.kg_dir / domain)] if folders else [],
     ).to_json()
 
 

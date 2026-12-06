@@ -9,6 +9,7 @@ vault marker/config. Audit: 2026-12-05 session.
 - Steps 1-3 (same_as/data_model, source_links, paths.py derives from `VaultLayout`; `paths.py` builds `_RUN = VaultLayout(root, home=, data=)` so one layout serves vault, env override and bare `~/.artmind`). Step 3 also fixed `VaultLayout`'s stale `originals_dir`/`jobs_dir`/`snapshots_dir`/`chunks_dir` (nothing read them, but `init` created those dirs) and `init` now creates the real ones.
 
 - Step 5: `Manifest.domain_for_path(path, vault_root)` is the one path->domain lookup (cli x2, worker); frontmatter / `--setDomain` precedence was already single-sourced in `ingest.ingest_file`, so only the lookup was duplicated.
+- Step 4: `vault.RELATIVE` (layout rooted at ".") + `vault_ref()` give the vault-relative strings in `effect.records` / undo hints; 14 sites in 13 files moved; output strings unchanged.
 
 ## Done earlier (f5b44fe8)
 - `provenance.py` uses `VaultLayout`; `VaultLayout.documents_dir/markdowns_dir` added.

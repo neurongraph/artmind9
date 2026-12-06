@@ -8,6 +8,8 @@ from pathlib import Path
 
 from loguru import logger
 
+from artmind.vault import RELATIVE, vault_ref
+
 
 def _plan_one(doc) -> dict:
     """What a run would do with `doc`, read only: `{path, domain, recipe, raw, reason,
@@ -86,7 +88,7 @@ def _effect(rows: list[dict], model: str, stage_only: bool):
     return Effect(
         summary=summary, changes=changes, llm_calls=prep_calls + extract_calls,
         llm_model=model if todo else None, reversible=False, travels=True,
-        records=([".artmind/data/documents/markdowns"] if todo else []) + [f".artmind/data/kg/{d}" for d in domains],
+        records=([vault_ref(RELATIVE.markdowns_dir)] if todo else []) + [vault_ref(RELATIVE.kg_dir / d) for d in domains],
     )
 
 

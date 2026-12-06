@@ -39,7 +39,7 @@ from loguru import logger
 
 from utils.functions import run_command
 
-from artmind.vault import MARKER
+from artmind.vault import MARKER, RELATIVE, vault_ref
 
 #: The git object id of the canonical empty tree, present in every
 #: repository -- `git diff <this> HEAD` is the standard way to diff "against
@@ -1416,7 +1416,7 @@ def _sync_effect(*, stores: tuple[str, ...], domains: list[str] | None, replay: 
         stale_topics=topics_touching(doc_ids=[f"table:{d}:{t}" for d, t in tables]),
         reversible=False,
         travels=False,
-        records=[".artmind/state.json"] if advances and "structured" in stores else [],
+        records=[vault_ref(RELATIVE.state_json)] if advances and "structured" in stores else [],
     ).to_json()
 
 
@@ -1458,7 +1458,7 @@ def sync(
         stamp = {"summary": f"Stamp the {' and '.join(stores)} bookmark at {head[:12]} with no replay; no LLM call.",
                  "changes": [], "stale": {"topics": [], "views": []},
                  "llm": {"calls": 0, "model": None, "est_cost_usd": None}, "reversible": False, "undo": None,
-                 "travels": False, "records": [".artmind/state.json"] if "structured" in stores else []}
+                 "travels": False, "records": [vault_ref(RELATIVE.state_json)] if "structured" in stores else []}
         if dry_run:
             return {"bootstrap": "synced", "dry_run": True, "would_stamp": head, "stores": list(stores),
                     "effect": stamp}

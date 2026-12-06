@@ -27,6 +27,7 @@ from __future__ import annotations
 from loguru import logger
 
 from artmind.graph_query import neo4j_session
+from artmind.vault import RELATIVE, vault_ref
 
 
 # What a restore moves back (`_retired_by` of a History node): a `docs retire` or a
@@ -177,7 +178,7 @@ def transition_effect(plan: dict, *, to_history: bool, domain: str | None) -> di
 
     doc_id, name = plan["doc_id"], plan["name"]
     label = name or doc_id
-    record = f".artmind/data/curation/lifecycle/{lifecycle_records.record_id(doc_id)}.json"
+    record = vault_ref(RELATIVE.curation_record(lifecycle_records.NAME, lifecycle_records.record_id(doc_id)))
     scope = f" --domain {domain}" if domain else ""
     verb, inverse = ("Retire", "restore") if to_history else ("Restore", "retire")
     where = "history" if to_history else "latest"

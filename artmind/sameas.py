@@ -31,6 +31,7 @@ from artmind.cli_conventions import Change, Effect
 from artmind.effects import topics_touching
 from artmind.graph_query import neo4j_session
 from artmind.observations import key_string
+from artmind.vault import RELATIVE, vault_ref
 
 
 def _parse_key(value: str) -> tuple[str, str, str] | None:
@@ -257,7 +258,7 @@ def approval_effect(planned: list[dict]) -> Effect:
         reversible=True,
         undo="remove the group from same_as.yaml, then artmind projection rebuild"
              + (f" --domain {domains[0]}" if len(domains) == 1 else ""),
-        travels=True, records=[".artmind/same_as.yaml"],
+        travels=True, records=[vault_ref(RELATIVE.same_as)],
     )
 
 

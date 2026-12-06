@@ -37,6 +37,7 @@ from artmind.catalogue import state as catalogue_state
 from artmind.extraction import call_llm, embed_document, embed_key, parse_json_response
 from artmind.graph_query import neo4j_session, read_session
 from artmind.observations import entity_id, key_string
+from artmind.vault import RELATIVE, vault_ref
 from utils.functions import load_env, resolve_llm_model
 
 _SELECT_CYPHER = """
@@ -271,7 +272,7 @@ def _synthesis_effect(candidates: list[dict], model: str) -> dict:
         llm_model=model if calls else None,
         reversible=False,
         travels=True,
-        records=[".artmind/data/curation/syntheses/"] if calls else [],
+        records=[vault_ref(RELATIVE.curation_dir / "syntheses", folder=True)] if calls else [],
     ).to_json()
 
 

@@ -308,6 +308,22 @@ class VaultLayout:
     def refine_dir(self) -> Path:
         return self.data_dir / "refine"
 
+    def curation_record(self, kind: str, record_id: str) -> Path:
+        """`curation/<kind>/<id>.json`, the one-record-per-file shape every
+        curation kind uses (`artmind.curation_records`)."""
+        return self.curation_dir / kind / f"{record_id}.json"
+
+
+#: The layout rooted at ".": its paths are the vault-relative forms that
+#: `effect.records`, undo hints and messages show (`.artmind/data/kg/<domain>`),
+#: so those strings come from the same definition as the real paths.
+RELATIVE = VaultLayout(Path("."))
+
+
+def vault_ref(path: Path, *, folder: bool = False) -> str:
+    """A `RELATIVE` path as the posix string shown to the user."""
+    return path.as_posix() + ("/" if folder else "")
+
 
 def note_scratch_dir(vault_dir: Path | str | None) -> Path | None:
     """Where a note write's temp file goes: the vault's `.artmind/data/` when

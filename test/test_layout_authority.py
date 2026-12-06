@@ -142,3 +142,14 @@ def test_outside_a_vault_everything_hangs_off_the_machine_folders(tmp_path):
     home = (tmp_path / "home").resolve() / ".artmind"
     assert p["ARTMIND_HOME"] == home and p["SAME_AS_FILE"] == home / "same_as.yaml"
     assert p["DATA_DIR"] == (tmp_path / "home").resolve() / "artmind_data"
+
+
+def test_relative_layout_gives_the_strings_effects_display():
+    from artmind.vault import RELATIVE, vault_ref
+
+    assert vault_ref(RELATIVE.kg_dir / "journal") == ".artmind/data/kg/journal"
+    assert vault_ref(RELATIVE.markdowns_dir) == ".artmind/data/documents/markdowns"
+    assert vault_ref(RELATIVE.same_as) == ".artmind/same_as.yaml"
+    assert vault_ref(RELATIVE.state_json) == ".artmind/state.json"
+    assert vault_ref(RELATIVE.curation_dir / "syntheses", folder=True) == ".artmind/data/curation/syntheses/"
+    assert vault_ref(RELATIVE.curation_record("conflicts", "c1")) == ".artmind/data/curation/conflicts/c1.json"

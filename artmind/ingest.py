@@ -99,6 +99,7 @@ IMAGE_EXTENSIONS = {
 # missing from a hand-maintained copy of this list.
 DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"})
 from artmind.audio_convert import AUDIO_SUFFIXES  # noqa: E402  (stdlib-only module; docling loads on call)
+from artmind.vault import RELATIVE, vault_ref
 
 SUPPORTED_SUFFIXES = (
     frozenset({".md"})                  # vault-native markdown
@@ -3601,7 +3602,7 @@ def _summarise_effect(pending: list[dict], model: str) -> dict:
         llm_model=model if calls else None,
         reversible=False,
         travels=True,
-        records=[f".artmind/data/kg/{d}" for d in domains],
+        records=[vault_ref(RELATIVE.kg_dir / d) for d in domains],
     ).to_json()
 
 
