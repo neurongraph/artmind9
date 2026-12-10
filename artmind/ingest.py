@@ -4429,7 +4429,9 @@ def extract_kg(
     # behaviour, so a down embed service costs quality, not the ingest.
     vocabulary: list = []
     try:
-        if chunks_only:
+        from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
+
+        if chunks_only or _closed.enabled():
             raise _ChunksOnly
         from artmind.canonicalize import retrieve_vocabulary
         from artmind.graph_query import read_session
@@ -4600,13 +4602,28 @@ def extract_kg(
                 return [], False
 
         # ── entities ──────────────────────────────────────────────────────────
-        if entities_status != "ok":
+        from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
+
+        closed_rels = None
+        if entities_status != "ok" and _closed.enabled():
+            logger.info("  Chunk {} — closed task (experiment)", seq)
+            try:
+                raw_entities, closed_rels, cstats = _closed.extract(
+                    chunk_text, schema, call=lambda p: _call_llm_text(text_model, p),
+                )
+                logger.info("  Chunk {} — closed task: {}", seq, cstats)
+                ok = True
+            except Exception as e:
+                logger.error("  Chunk {} — closed task failed: {}", seq, e)
+                raw_entities, ok = [], False
+        elif entities_status != "ok":
             logger.info("  Chunk {} — entities", seq)
             raw_entities, ok = _step(
                 "entities",
                 lambda text: build_entities_prompt(text, schema, vocabulary=vocabulary),
                 _merge_entity_pieces,
             )
+        if entities_status != "ok":
             marks["entities"] = "ok" if ok else "failed"
             if ok:
                 raw_entities = _filter_valid_items(
@@ -4668,12 +4685,15 @@ def extract_kg(
         # ── relationships ─────────────────────────────────────────────────────
         relationships_status = status.get("relationships_status", "pending")
         if has_entities and entities_status == "ok" and relationships_status != "ok":
-            logger.info("  Chunk {} — relationships", seq)
-            raw_rels, ok = _step(
-                "relationships",
-                lambda text: build_relationships_prompt(text, data.get("raw_entities", []), schema),
-                _merge_relationship_pieces,
-            )
+            if closed_rels is not None:  # EXPERIMENT: facts came with the closed call
+                raw_rels, ok = closed_rels, True
+            else:
+                logger.info("  Chunk {} — relationships", seq)
+                raw_rels, ok = _step(
+                    "relationships",
+                    lambda text: build_relationships_prompt(text, data.get("raw_entities", []), schema),
+                    _merge_relationship_pieces,
+                )
             marks["relationships"] = "ok" if ok else "failed"
             if ok:
                 raw_rels = _filter_valid_items(raw_rels, seq, "relationship")
@@ -4912,7 +4932,9 @@ def extract_kg(
     # Intra-document drift control. Chunks extracted in parallel and could not
     # see each other, so the same thing may carry several names; this is the
     # first point at which anything can see the whole document's output.
-    if chunks_only:
+    from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
+
+    if chunks_only or _closed.enabled():
         canonical_names = {}
     else:
         canonical_names = canonicalize_document(
