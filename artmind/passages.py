@@ -268,19 +268,29 @@ PASSAGE_DATE_KEYS = ("_valid_from", "_valid_to", "_valid_to_by", "_valid_precisi
 _HEADER_SEP = re.compile(r"\s+>\s+")
 
 
-_MD_HEADING = re.compile(r"\s*(#{1,6})[ \t]")
+_MD_HEADING = re.compile(r"\s*#{1,6}[ \t]")
 
 
-def _header_prefix(chunk_text: str, header_path: str | None) -> list[str]:
-    """The breadcrumb elements above what the chunk's own structure paths already say, with no string
-    matching. `_split_markdown` packs header documents that each start at their own h1-h4 heading, so
-    a chunk opening with a heading of level L has its ancestors in header_path's first L-1 elements
-    (`Terms > 12 Liability` for an h2: `Terms`). A chunk that does not open with a heading is a
-    char-split piece of one header document (only h5/h6 or non-heading nodes can start inside it), so
-    the whole header_path is the section it continues."""
+def _norm_label(text: str | None) -> str:
+    """A heading label compared loosely: lowercase, markdown emphasis and every non-alphanumeric
+    character dropped (`12. Liability`, `**12 Liability**` and `12 Liability` agree)."""
+    return re.sub(r"[\W_]+", "", (text or "").casefold())
+
+
+def _header_prefix(chunk_text: str, header_path: str | None, nodes: list[structure.Node]) -> list[str]:
+    """The breadcrumb elements above what the chunk's own structure paths already say. header_path
+    joins only the h1-h4 headings present, so levels cannot index it; elements are matched to the
+    chunk's own headings by normalised label (number + title, or the title alone). The prefix is the
+    elements before the first one that names an in-chunk heading. With no match: a chunk that does
+    not open with a heading is a char-split piece of one header document, so the whole header_path is
+    the section it continues; one that opens with a heading starts at its deepest element, so all
+    but the last."""
     elements = [e for e in _HEADER_SEP.split(header_path or "") if e]
-    opening = _MD_HEADING.match(chunk_text)
-    return elements[:len(opening.group(1)) - 1] if opening else elements
+    names = {_norm_label(x) for n in nodes if n.kind in structure.PATH_KINDS for x in (n.label(), n.title)} - {""}
+    for i, element in enumerate(elements):
+        if _norm_label(element) in names:
+            return elements[:i]
+    return elements[:-1] if _MD_HEADING.match(chunk_text) else elements
 
 
 def _section_paths(nodes: list[structure.Node], p: Passage, prefix: list[str]) -> list[str]:
@@ -306,7 +316,7 @@ def passage_rows(chunk: dict, title: str | None) -> list[dict]:
     rows = []
     text = chunk.get("text") or ""
     nodes = structure.parse(text)
-    prefix = _header_prefix(text, chunk.get("header_path"))
+    prefix = _header_prefix(text, chunk.get("header_path"), nodes)
     for p in split(text):
         pid = passage_id(chunk["id"], p.seq)
         props = {

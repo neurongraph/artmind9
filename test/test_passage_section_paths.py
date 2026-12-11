@@ -75,6 +75,36 @@ def test_numbered_and_decorated_headings_do_not_pull_the_whole_header_path_in(h1
     assert all(_matches(p, "Terms") for p in props)           # the ancestor above the chunk's first heading
 
 
+def _chunk_rows(body):
+    out = []
+    for i, c in enumerate(ingest._split_markdown(body, 6000), 1):
+        c = {**c, "id": f"d_{i:03d}", "doc_id": "d"}
+        out.append((c, [r["props"] for r in passages.passage_rows(c, "T")]))
+    return out
+
+
+def test_a_document_with_no_h1_does_not_double_its_first_heading():
+    body = "## Liability\n\n" + "Cap text. " * 30 + "\n\n## Indemnity\n\n" + "Ind text. " * 30 + "\n"
+    props = [p for _, ps in _chunk_rows(body) for p in ps]
+    liability = [p for p in props if _matches(p, "Liability")]
+    assert liability and all("Cap text" in p["text"] for p in liability)
+    assert all("Ind text" not in p["text"] for p in liability)
+    assert not [x for p in props for x in p["section_paths"] if "Liability › Liability" in x]
+    assert [p for p in props if "Ind text" in p["text"]] and all(
+        _matches(p, "Indemnity") for p in props if "Ind text" in p["text"] and p["text"].lstrip().startswith("##"))
+
+
+def test_skipped_levels_keep_each_section_apart():
+    body = ("# Terms\n\n## Liability\n\n" + "Cap text. " * 30 + "\n\n#### Deep\n\n" + "Deep text. " * 30
+            + "\n\n## Indemnity\n\n" + "Ind text. " * 30 + "\n")
+    props = [p for _, ps in _chunk_rows(body) for p in ps]
+    assert all(_matches(p, "Terms") for p in props)
+    liability = [p for p in props if _matches(p, "Liability")]
+    assert liability and all("Ind text" not in p["text"] for p in liability)
+    assert any("Terms › Liability › Deep" in x for p in props for x in p["section_paths"])
+    assert not [x for p in props for x in p["section_paths"] if "Terms › Terms" in x or "Liability › Liability" in x]
+
+
 def test_every_chunk_of_a_long_section_carries_its_path():
     body = "# Terms\n\n## Cap on Liability\n\n" + ("Liability is capped at fees paid. " * 60 + "\n\n") * 3
     chunks = ingest._split_markdown(body, 800)
