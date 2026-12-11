@@ -186,3 +186,8 @@ def test_front_matter_is_skipped_and_offsets_stay():
     body = "---\ntitle: x\n- a\n---\n\n## Real\n"
     (node,) = S.parse(body)
     assert node.kind == S.SECTION and body[node.start:node.end] == "## Real"
+
+
+def test_unclosed_indented_fence_ends_with_its_list_item():
+    nodes = S.parse("- a\n  ```\n  unclosed\n\n## Next\n\ntext")
+    assert [n.kind for n in nodes] == [S.ITEM, S.SECTION]

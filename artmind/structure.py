@@ -36,7 +36,7 @@ _BOLD_TITLE = re.compile(r"^\*\*(.+?)\*\*[ \t]*[.:\-–—]?")
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _FRONT_MATTER_KEY = re.compile(r"^[A-Za-z_][\w-]*:")
 _BREAK = re.compile(r"^[ \t]*([-*_])([ \t]*\1){2,}[ \t]*$")
-#: A wholly bold paragraph is a title only when this short or ending in a full stop / colon.
+#: A wholly bold single line is a title when it has at most this many words, or ends in `:` or `?`.
 MAX_BARE_TITLE_WORDS = 8
 
 
@@ -113,12 +113,16 @@ def _bare_paragraph_title(text: str, single_line: bool) -> str | None:
 
 def _fence_end(lines: list["_Line"], i: int) -> int:
     """Index of the line closing the fence opened at line `i` (the last line when never closed):
-    the same character repeated at least as many times, nothing else."""
+    the same character repeated at least as many times, nothing else. An unclosed indented fence
+    ends before the first non-blank line indented less than it (it ends with its list item)."""
     run = _FENCE.match(lines[i].text).group(1)
+    opening_indent = _indent(lines[i].text)
     for j in range(i + 1, len(lines)):
         closing = lines[j].text.strip()
         if closing and set(closing) == {run[0]} and len(closing) >= len(run):
             return j
+        if opening_indent and closing and _indent(lines[j].text) < opening_indent:
+            return j - 1
     return len(lines) - 1
 
 
