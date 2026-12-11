@@ -2806,6 +2806,83 @@ def entity_history(
     }
 
 
+PART_MAX_PASSAGES = 50
+
+
+def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str]]:
+    """The live document named `name` (case-insensitive name, vault path or id), else a unique
+    document whose name is `name` plus a known extension; (None, warnings) when none fits."""
+    cypher = f"""
+    MATCH (d:Document)
+    WHERE {domain_predicate("d")}
+      AND (toLower(d.name) = toLower($documentName) OR d.path = $documentName OR d.id = $documentName)
+    RETURN d.id AS id, d.name AS name, d.title AS title, d._domain AS _domain
+    LIMIT 2
+    """
+    rows = _run_read_query(cypher, {"domains": domains, "documentName": name})
+    if len(rows) == 1:
+        return rows[0], []
+    if len(rows) > 1:
+        return None, [f"{name!r} names more than one document; pass its id"]
+    low = name.casefold()
+    if not low.endswith(DOCUMENT_NAME_SUFFIXES):
+        suffixed = _document_names_like(domains, names=[low + s for s in DOCUMENT_NAME_SUFFIXES])
+        if len(suffixed) == 1:
+            rows = _run_read_query(cypher, {"domains": domains, "documentName": suffixed[0]})
+            if len(rows) == 1:
+                return rows[0], [f"no document named {name!r}; matched {suffixed[0]!r}"]
+    return None, [f"no document named {name!r} in {', '.join(domains)}"]
+
+
+def part_passages(
+    domains: "str | Sequence[str]", document: str, *, number: str | None = None, path: str | None = None,
+) -> dict:
+    """A part's text by document and clause number or path fragment (spec 2026-12-10 §9.3): the
+    document's current passages whose `section_numbers` hold `number`, or whose `section_path`
+    contains `path` (case-insensitive), in document order. `text` joins them. Part identity
+    (class, type, members, citations, versions) is added when parts are extracted (plan P5)."""
+    domains = normalize_domains(domains)
+    document = (document or "").strip()
+    if not document:
+        raise ValueError("--document is required")
+    if (number is None) == (path is None):
+        raise ValueError("pass exactly one of --number or --path")
+    doc, warnings = _find_document(domains, document)
+    out = {
+        **_domain_output(domains),
+        "query_type": "graph",
+        "parameters": {"document": document, **({"number": number} if number else {"path": path})},
+        "document": doc,
+        "rows": [],
+        "text": "",
+        "warnings": warnings,
+    }
+    if doc is None:
+        return out
+    where = "$number IN p.section_numbers" if number else "toLower(p.section_path) CONTAINS toLower($path)"
+    # Chunk ids are `{doc_id}_{seq:03d}`, so ordering by chunk_id is document order.
+    rows = _run_read_query(
+        f"""
+        MATCH (p:DocPassage {{doc_id: $docId}})
+        WHERE {where}
+        RETURN p {{.id, .chunk_id, .seq, .section_path, .section_number, .section_numbers, .text}} AS passage
+        ORDER BY p.chunk_id, p.seq
+        LIMIT $limit
+        """,
+        {"docId": doc["id"], "limit": PART_MAX_PASSAGES + 1,
+         **({"number": number} if number else {"path": path})},
+    )
+    passages = [r["passage"] for r in rows[:PART_MAX_PASSAGES]]
+    out["rows"] = passages
+    out["text"] = "\n\n".join(p.get("text") or "" for p in passages)
+    if len(rows) > PART_MAX_PASSAGES:
+        out["truncated"] = True
+    if not passages:
+        out["warnings"].append("no passage of this document is in that section; passages cut before "
+                               "structure-aware splitting carry no section until `ingest embed-passages` re-cuts them")
+    return out
+
+
 #: Most documents a `document-history` name can match before it stops.
 DOCUMENT_HISTORY_MAX_DOCUMENTS = 10
 

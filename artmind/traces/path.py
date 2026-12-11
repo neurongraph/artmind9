@@ -28,6 +28,7 @@ _EXACT = {
     "query entity-history": "graph",
     "query happenings": "graph",
     "query document-history": "graph",
+    "query part": "provenance",   # a clause's source text fetched by document and number
     "query graph entity-listing": "graph",
     "query graph filing-listing": "graph",
     "query graph timeline": "graph",

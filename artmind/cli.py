@@ -461,6 +461,7 @@ click.rich_click.COMMAND_GROUPS = {
                 "entity-history",
                 "happenings",
                 "document-history",
+                "part",
                 "text2sql",
                 "resolve-key",
             ],
@@ -3350,7 +3351,8 @@ def query():
     `catalogue` says what the system knows about a domain
     (classes, relations, documents, stores, time, health) and `assets` what it
     already answers (views, topic plans, insights, summaries). `page` reads the rest of a result
-    that ARTMIND_OUTPUT_BUDGET cut (by its handle). The rest are lookup commands.
+    that ARTMIND_OUTPUT_BUDGET cut (by its handle). `part` returns a clause's passages by
+    document and number or path. The rest are lookup commands.
 
     `survey`, `vector-text`, `chunks` and `entity-context` take `--shape brief|full`
     (default full). Brief rows are short and question-aware (title, date, status, a
@@ -4468,6 +4470,27 @@ def query_document_history(domain: tuple, document_name: str, known_as_of: str |
     domains = _parse_domains(domain)
     try:
         result = graph_query.document_history(domains, document_name, known_as_of=known_as_of)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json(result, compact)
+
+
+@query.command("part")
+@click.option("--domain", "domain", required=True, multiple=True, help="Domain to query (repeatable; comma-splittable)")
+@click.option("--document", "document", required=True, help="Document name (case-insensitive; a missing extension is matched when exactly one document fits), vault path, or document id")
+@click.option("--number", "number", default=None, help="Clause or section number, e.g. 12.3")
+@click.option("--path", "path", default=None, help="Section path fragment, e.g. 'Cap on Liability' (case-insensitive)")
+@compact_option
+def query_part(domain: tuple, document: str, number: str | None, path: str | None, compact: bool) -> None:
+    """A clause, section, step or row of one document, by number or path.
+
+    Returns the document's passages in that section, in order, and their joined `text`.
+    Passages carry their section from the structure tree; passages cut before
+    structure-aware splitting carry none until `artmind ingest embed-passages` re-cuts them.
+    """
+    domains = _parse_domains(domain)
+    try:
+        result = graph_query.part_passages(domains, document, number=number, path=path)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     _echo_json(result, compact)
