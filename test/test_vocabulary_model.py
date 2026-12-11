@@ -118,3 +118,25 @@ def test_file_for_another_domain_is_refused(voc_dir):
     _write(voc_dir, {"format": 1, "domain": "banking", "entries": []})
     with pytest.raises(VocabularyError, match="domain"):
         model.load("journal")
+
+
+def test_new_id_skips_ids_listed_in_merged_ids():
+    taken = Vocabulary("journal", []).new_id("PERSON", "Ada Vale")
+    v = Vocabulary("journal", [Entry(id="v-k", name="Kept", entity_class="PERSON", merged_ids=[taken])])
+    assert v.new_id("PERSON", "Ada Vale") != taken
+
+
+def test_check_refuses_a_live_id_listed_in_merged_ids():
+    v = Vocabulary("journal", [
+        Entry(id="v-a", name="A", entity_class="PERSON", merged_ids=["v-b"]),
+        Entry(id="v-b", name="B", entity_class="PERSON"),
+    ])
+    with pytest.raises(VocabularyError, match="merged"):
+        model.check(v)
+
+
+def test_split_alias_round_trips(voc_dir):
+    v = Vocabulary("journal", [Entry(id="v-a", name="A", entity_class="PERSON", split_from="v-z",
+                                     split_alias="Ay")])
+    model.save(v)
+    assert model.load("journal").get("v-a").split_alias == "Ay"

@@ -78,6 +78,47 @@ def test_split_to_a_name_an_existing_entry_has_is_refused():
         review.split(voc(), "v-b", "Quill", name="Mara Quill")
 
 
+def test_split_after_merge_does_not_reuse_the_dropped_id():
+    base = Vocabulary("journal", [])
+    ida = base.new_id("PERSON", "Mara Quill")
+    idb = base.new_id("PERSON", "M. Quill")
+    base.entries = [Entry(id=ida, name="Mara Quill", entity_class="PERSON", aliases=["Mara"]),
+                    Entry(id=idb, name="M. Quill", entity_class="PERSON")]
+    v, _ = review.merge(base, ida, idb)
+    v2, _ = review.split(v, ida, "M. Quill", name="M. Quill")
+    assert v2.entries[-1].id not in {ida, idb}
+
+
+def test_split_records_the_exact_alias_form_moved():
+    v, _ = review.split(voc(), "v-b", "quill", name="Ada Quill")
+    assert v.entries[-1].split_alias == "Quill"
+
+
+def test_merge_refuses_exactly_one_rejected_side():
+    v, _ = review.reject(voc(), "v-a")
+    with pytest.raises(VocabularyError, match="rejected"):
+        review.merge(v, "v-a", "v-b")
+    with pytest.raises(VocabularyError, match="rejected"):
+        review.merge(v, "v-b", "v-a")
+
+
+def test_two_rejected_entries_merge_as_rejected():
+    v, _ = review.reject(voc(), "v-a")
+    v, _ = review.reject(v, "v-b")
+    v, _ = review.merge(v, "v-a", "v-b")
+    assert v.get("v-a").status == "rejected"
+
+
+def test_rename_to_a_proposed_alias_drops_it_from_proposed():
+    v, _ = review.rename(voc(), "v-a", "Mum")
+    assert v.get("v-a").proposed_aliases == []
+
+
+def test_accept_takes_a_single_string_alias_whole():
+    v, _ = review.accept(voc(), "v-a", aliases="Mum")
+    assert v.get("v-a").aliases == ["Mara", "Mum"]
+
+
 def test_operations_never_change_their_input():
     before = voc()
     review.merge(before, "v-a", "v-b")

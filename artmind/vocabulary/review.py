@@ -27,6 +27,8 @@ def _done(v: Vocabulary, line: str) -> tuple[Vocabulary, str]:
 
 
 def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = False) -> tuple[Vocabulary, str]:
+    if isinstance(aliases, str):
+        aliases = [aliases]
     v = vocab.copy()
     e = v.get(entry_id)
     e.status = "accepted"
@@ -58,6 +60,7 @@ def rename(vocab: Vocabulary, entry_id: str, new_name: str) -> tuple[Vocabulary,
     e.aliases = _add_unique([a for a in e.aliases if normalise(a) != normalise(new_name)], [old],
                             exclude=[new_name])
     e.name = new_name
+    e.proposed_aliases = [a for a in e.proposed_aliases if normalise(a) != normalise(new_name)]
     return _done(v, f"{e.id} {old} -> {new_name}")
 
 
@@ -69,6 +72,9 @@ def merge(vocab: Vocabulary, keep_id: str, drop_id: str) -> tuple[Vocabulary, st
     if keep.entity_class != drop.entity_class:
         raise VocabularyError(f"{keep_id} is {keep.entity_class} and {drop_id} is {drop.entity_class}: "
                               "only entries of one class merge")
+    if (keep.status == "rejected") != (drop.status == "rejected"):
+        bad, other = (keep, drop) if keep.status == "rejected" else (drop, keep)
+        raise VocabularyError(f"{bad.id} is rejected; accept it or reject {other.id} first")
     keep.aliases = _add_unique(keep.aliases, [drop.name, *drop.aliases], exclude=[keep.name])
     keep.proposed_aliases = _add_unique(keep.proposed_aliases, drop.proposed_aliases,
                                         exclude=[keep.name, *keep.aliases])
@@ -92,6 +98,7 @@ def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = No
     new_name = " ".join(str(name or match).split())
     new = Entry(id=v.new_id(e.entity_class, new_name), name=new_name, entity_class=e.entity_class,
                 status="pending", aliases=[match] if normalise(match) != normalise(new_name) else [],
-                source="user", disambiguator=" ".join(str(disambiguator or "").split()), split_from=e.id)
+                source="user", disambiguator=" ".join(str(disambiguator or "").split()), split_from=e.id,
+                split_alias=match)
     v.entries.append(new)
     return _done(v, f"{match} split from {e.id} {e.name} as {new.id} {new.name}")

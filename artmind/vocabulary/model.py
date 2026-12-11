@@ -20,7 +20,7 @@ FORMAT = 1
 STATUSES = ("accepted", "pending", "rejected")
 SOURCES = ("proposal", "user", "graph")
 _KEYS = ("id", "name", "class", "status", "aliases", "proposed_aliases", "documents", "source",
-         "disambiguator", "narrator", "merged_ids", "split_from")
+         "disambiguator", "narrator", "merged_ids", "split_from", "split_alias")
 
 
 class VocabularyError(ValueError):
@@ -41,6 +41,7 @@ class Entry:
     narrator: bool = False
     merged_ids: list[str] = field(default_factory=list)
     split_from: str = ""
+    split_alias: str = ""
 
     def forms(self) -> set[str]:
         """Normalised name and aliases: what a mention may match."""
@@ -61,6 +62,8 @@ class Entry:
             out["merged_ids"] = list(self.merged_ids)
         if self.split_from:
             out["split_from"] = self.split_from
+        if self.split_alias:
+            out["split_alias"] = self.split_alias
         return out
 
     def to_json(self) -> dict:
@@ -86,7 +89,7 @@ class Vocabulary:
 
     def new_id(self, entity_class: str, name: str) -> str:
         """`v-` + 8 hex of class and normalised name; a later salt when that id is taken."""
-        taken = {e.id for e in self.entries}
+        taken = {e.id for e in self.entries} | {m for e in self.entries for m in e.merged_ids}
         salt = 0
         while True:
             seed = f"{entity_class}|{normalise(name)}" + (f"|{salt}" if salt else "")
@@ -136,12 +139,14 @@ def _entry(raw, source: str) -> Entry:
         raise VocabularyError(f"{source}: entry {raw['id']}: documents must be a count")
     if not isinstance(raw.get("narrator", False), bool):
         raise VocabularyError(f"{source}: entry {raw['id']}: narrator must be true or false")
+    if not isinstance(raw.get("split_alias", ""), str):
+        raise VocabularyError(f"{source}: entry {raw['id']}: split_alias must be a string")
     return Entry(id=raw["id"].strip(), name=raw["name"].strip(), entity_class=raw["class"].strip(),
                  status=status, aliases=list(raw.get("aliases", [])),
                  proposed_aliases=list(raw.get("proposed_aliases", [])), documents=raw.get("documents", 0),
                  source=src, disambiguator=str(raw.get("disambiguator") or ""),
                  narrator=raw.get("narrator") is True, merged_ids=list(raw.get("merged_ids", [])),
-                 split_from=str(raw.get("split_from") or ""))
+                 split_from=str(raw.get("split_from") or ""), split_alias=raw.get("split_alias", ""))
 
 
 def check(vocab: Vocabulary, source: str = "") -> None:
@@ -149,7 +154,10 @@ def check(vocab: Vocabulary, source: str = "") -> None:
     normalised name unless their disambiguators differ."""
     source = source or vocab.domain
     ids, names = set(), set()
+    merged = {m for e in vocab.entries for m in e.merged_ids}
     for e in vocab.entries:
+        if e.id in merged:
+            raise VocabularyError(f"{source}: {e.id} is listed as merged away but is still an entry")
         if e.id in ids:
             raise VocabularyError(f"{source}: duplicate id {e.id}")
         ids.add(e.id)
