@@ -106,7 +106,9 @@ after P1 + P4; its part-specific bits wait for P5.
 ## Carried forward from P4a (built, 2026-12-11)
 
 - **P4b:** undated occasions with the same name share the key `name|CLASS|domain` and so merge across
-  documents. Decide whether an undated occasion is document-scoped.
+  documents. **Decided 2026-12-11 (user): an undated occasion is document-scoped** — its key carries a
+  document token instead of a date token, so same-named undated mentions are one occasion within a
+  document and never merge across documents (same-as review may link them); valid time stays undated.
 - **P6:** `catalogue/parts.py`' dated share and `date_audit.py` count only `_valid_time_source == 'property'`
   as dated, so occasion dates resolved from a `phrase` or a `model` value show as undated.
 - **P4b / P5:** `_label_of` (the label call 1 writes on the chunk-JSON entity, never staged on an observation)
