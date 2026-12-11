@@ -264,18 +264,22 @@ def relationship_pairs(entity_types: dict) -> list[tuple[str, str, list[str]]]:
     Declared from one side only by convention; a defensive dedupe collapses
     the rare case where both sides of a pair declare it (e.g. a harmonized
     child schema pulling in both parent classes independently), merging their
-    rel_type lists rather than emitting the pair twice.
+    rel_type lists rather than emitting the pair twice. Entries are read by
+    `schema_validate.relationship_entries`: a string entry verbatim, a map entry by name.
     """
+    from artmind.schema_validate import relationship_entries
+
     seen: dict[frozenset, tuple[str, str, list[str]]] = {}
     for cls, decl in entity_types.items():
         for target, rel_types in (decl.get("relates_to") or {}).items():
+            texts = [e.text for e in relationship_entries(rel_types)]
             key = frozenset((cls, target))
             if key in seen:
                 a, b, existing = seen[key]
-                merged = existing + [t for t in rel_types if t not in existing]
+                merged = existing + [t for t in texts if t not in existing]
                 seen[key] = (a, b, merged)
             else:
-                seen[key] = (cls, target, list(rel_types))
+                seen[key] = (cls, target, texts)
     return list(seen.values())
 
 

@@ -201,6 +201,20 @@ def test_validate_mapping_reports_errors_and_schema_drift():
     assert any("'admires' is not declared between PERSON and PERSON" in w for w in warnings)
 
 
+@pytest.mark.parametrize("declared, written", [
+    ("reports_to", "reports_to"), ("REPORTS_TO", "reports_to"), ("reports_to", "REPORTS_TO"),
+    ({"name": "reports_to", "role": "who"}, "reports_to"),
+])
+def test_declared_rel_type_check_ignores_case_and_entry_form(declared, written):
+    schema = {"name": "perf", "entity_types": {
+        **SCHEMA["entity_types"],
+        "PERSON": {**SCHEMA["entity_types"]["PERSON"], "relates_to": {"PERSON": [declared]}},
+    }}
+    mapping = _mapping(relationships=[{"source": "person", "rel_type": written, "target": "person"}])
+    _, warnings = t2g.validate_mapping(mapping, schema, COLUMNS)
+    assert not any("is not declared between" in w for w in warnings)
+
+
 def test_find_mappings_matches_table_globs_and_domain(tmp_path):
     (tmp_path / "hr.yaml").write_text(yaml.safe_dump(MAPPING, sort_keys=False))
     (tmp_path / "other.yaml").write_text(yaml.safe_dump({**MAPPING, "table": "sales_*"}, sort_keys=False))

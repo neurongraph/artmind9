@@ -118,14 +118,15 @@ def summarise_class(name: str, declared: str | None, rows: list[EntityRow], prop
 
 
 def declared_triples(schema: dict) -> set[tuple[str, str, str]]:
-    """{(REL_TYPE, SRC, DST)} from every class's `relates_to`; verbs may carry '(properties: ...)'."""
+    """{(REL_TYPE, SRC, DST)} from every class's `relates_to` (string or map entries)."""
+    from artmind.schema_validate import relationship_entries
+
     out: set[tuple[str, str, str]] = set()
     for src, decl in (schema.get("entity_types") or {}).items():
         for dst, verbs in ((decl or {}).get("relates_to") or {}).items():
-            if isinstance(verbs, str):
-                continue
-            for verb in verbs or []:
-                token = re.split(r"[\s(]", str(verb).strip(), maxsplit=1)[0]
+            for entry in relationship_entries(verbs):
+                # entry.text keeps a hyphenated name whole ('works-with' -> WORKS_WITH), as ingestion sanitises it
+                token = re.split(r"[\s(]", entry.text, maxsplit=1)[0]
                 if token:
                     out.add((re.sub(r"[^A-Za-z0-9_]", "_", token).upper(), src, dst))
     return out

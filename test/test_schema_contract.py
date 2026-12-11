@@ -74,3 +74,62 @@ def test_map_types_validate():
 def test_bad_map_types_are_errors(types, fragment):
     errors = sv.validate_schema(_schema(P={"kind": "recurrent", "types": types}), META)
     assert any(fragment in e for e in errors), errors
+
+
+# ── Task 4: relationship roles ───────────────────────────────────────────────
+
+ROLE_SCHEMA = _schema(
+    PERSON={"kind": "recurrent", "relates_to": {
+        "EVENT": [{"name": "PARTICIPATES_IN", "role": "who"}, "KNOWS_ABOUT (properties: since)"],
+        "PERSON": ["REPORTS_TO"],
+    }},
+    EVENT={"kind": "occurrent", "relates_to": {"LOCATION": [{"name": "OCCURS_AT", "role": "where"}]}},
+    LOCATION={"kind": "recurrent"},
+)
+
+
+def test_relationship_entries_read_both_forms():
+    entries = sv.relationship_entries(ROLE_SCHEMA["entity_types"]["PERSON"]["relates_to"]["EVENT"])
+    assert [(e.name, e.role) for e in entries] == [("PARTICIPATES_IN", "who"), ("KNOWS_ABOUT", None)]
+
+
+def test_relationship_role():
+    assert sv.relationship_role(ROLE_SCHEMA, "PERSON", "EVENT", "PARTICIPATES_IN") == "who"
+    assert sv.relationship_role(ROLE_SCHEMA, "EVENT", "PERSON", "participates_in") == "who"  # either side
+    assert sv.relationship_role(ROLE_SCHEMA, "PERSON", "PERSON", "REPORTS_TO") is None
+    assert sv.relationship_role(ROLE_SCHEMA, "PERSON", "EVENT", "UNKNOWN") is None
+
+
+def test_role_schema_validates():
+    assert sv.validate_schema(ROLE_SCHEMA, META) == []
+
+
+@pytest.mark.parametrize("entry, fragment", [
+    ({"name": "X", "role": "when"}, "role"),
+    ({"role": "who"}, "name"),
+    ({"name": "X", "colour": "red"}, "unknown key"),
+    (42, "string or a map"),
+])
+def test_bad_relationship_entries_are_errors(entry, fragment):
+    schema = _schema(A={"kind": "recurrent", "relates_to": {"B": [entry]}}, B={"kind": "recurrent"})
+    assert any(fragment in e for e in sv.validate_schema(schema, META))
+
+
+def test_relationship_pairs_lists_names_only():
+    from artmind.prompt_builder import relationship_pairs
+    pairs = {(a, b): names for a, b, names in relationship_pairs(ROLE_SCHEMA["entity_types"])}
+    assert pairs[("PERSON", "EVENT")] == ["PARTICIPATES_IN", "KNOWS_ABOUT (properties: since)"]
+    assert pairs[("EVENT", "LOCATION")] == ["OCCURS_AT"]
+
+
+def test_table2graph_and_insights_read_map_entries():
+    from artmind.insights.profile import declared_triples
+    from artmind.table2graph import _declared_rel_types
+    assert _declared_rel_types(ROLE_SCHEMA, "PERSON", "EVENT") == {"PARTICIPATES_IN", "KNOWS_ABOUT"}
+    assert ("OCCURS_AT", "EVENT", "LOCATION") in declared_triples(ROLE_SCHEMA)
+
+
+def test_reserved_name_in_a_map_entry_warns():
+    schema = _schema(A={"kind": "recurrent", "relates_to": {"B": [{"name": "SUPERSEDES", "role": "about"}]}},
+                     B={"kind": "recurrent"})
+    assert sv.reserved_relationship_warnings(schema, "s")

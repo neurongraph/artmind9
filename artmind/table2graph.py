@@ -663,12 +663,12 @@ def pending_projections(tables: list[dict] | None = None, mappings_dir: Path | N
 
 def _declared_rel_types(schema: dict, class_a: str, class_b: str) -> set[str]:
     """rel_types either class declares for the pair (relates_to is one-sided)."""
+    from artmind.schema_validate import relationship_entries
+
     types = schema.get("entity_types") or {}
     declared: set[str] = set()
     for src, dst in ((class_a, class_b), (class_b, class_a)):
-        for entry in ((types.get(src) or {}).get("relates_to") or {}).get(dst) or []:
-            # An entry may carry an inline hint: 'of (properties: {...})'.
-            declared.add(str(entry).split("(", 1)[0].strip())
+        declared |= {e.name for e in relationship_entries(((types.get(src) or {}).get("relates_to") or {}).get(dst))}
     return declared
 
 
@@ -792,7 +792,7 @@ def validate_mapping(mapping: TableMapping, schema: dict, columns: list[str]) ->
         if rel.source in mapping.entities and rel.target in mapping.entities:
             src_cls = mapping.entities[rel.source].entity_class
             dst_cls = mapping.entities[rel.target].entity_class
-            if src_cls in classes and dst_cls in classes and rel.rel_type not in _declared_rel_types(schema, src_cls, dst_cls):
+            if src_cls in classes and dst_cls in classes and rel.rel_type.upper() not in _declared_rel_types(schema, src_cls, dst_cls):
                 warnings.append(f"{where}: rel_type {rel.rel_type!r} is not declared between {src_cls} and {dst_cls} in the schema")
 
     return errors, warnings

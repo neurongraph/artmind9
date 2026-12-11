@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 import yaml
 
@@ -369,6 +370,7 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
             errors.append(f"{where}: identity={identity!r} is not one of {list(IDENTITIES)}")
 
         errors.extend(_types_errors(decl, where))
+        errors.extend(_relates_to_errors(decl, where))
 
         props = decl.get("properties") or {}
         for prop in props:
@@ -616,11 +618,79 @@ def _property_alias_errors(schema: dict, entity_types: dict, prefix: str, label:
 
 
 def _rel_type_name(entry) -> str:
-    """The rel_type a `relates_to` entry names, as the write path sees it: its
-    leading word (an inline `(properties: ...)` hint is not part of the name),
-    sanitized and upper-cased."""
+    """The rel_type a `relates_to` entry names, as the write path sees it: a map entry's
+    `name`, else the string's leading word (an inline `(properties: ...)` hint is not part
+    of the name), sanitized and upper-cased."""
+    if isinstance(entry, dict):
+        entry = entry.get("name") or ""
     match = re.match(r"\s*([A-Za-z0-9_]+)", str(entry))
     return match.group(1).upper() if match else ""
+
+
+#: The closed list of roles an occasion relationship plays (spec 2026-12-10 §7.4, decision B1).
+ROLES = ("who", "where", "about", "why")
+#: Keys a `relates_to` map entry may carry.
+REL_ENTRY_KEYS = ("name", "role")
+
+
+class RelEntry(NamedTuple):
+    name: str          # upper-cased relationship name, inline hint stripped
+    role: str | None   # one of ROLES, or None
+    text: str          # the entry as the prompt shows it (a string entry verbatim, else the name)
+
+
+def relationship_entries(entries) -> list[RelEntry]:
+    """The one reader of a `relates_to` target's list (spec 2026-12-10 §11.2): each entry a
+    string (`'REL'`, `'REL (properties: ...)'`) or a map `{name: REL, role: ROLE}`. Malformed
+    entries are skipped here; `validate_schema` reports them."""
+    out: list[RelEntry] = []
+    for entry in entries if isinstance(entries, list) else []:
+        if isinstance(entry, dict):
+            name = _rel_type_name(entry.get("name") or "")
+            if name:
+                role = entry.get("role")
+                out.append(RelEntry(name, role if role in ROLES else None, name))
+        elif isinstance(entry, str) and _rel_type_name(entry):
+            out.append(RelEntry(_rel_type_name(entry), None, entry.strip()))
+    return out
+
+
+def relationship_role(schema: dict, class_a: str, class_b: str, name: str) -> str | None:
+    """The role the schema declares for relationship `name` between `class_a` and `class_b`,
+    declared on either side (relates_to is one-sided); None when undeclared or role-less."""
+    types = schema.get("entity_types") if isinstance(schema, dict) else None
+    types = types if isinstance(types, dict) else {}
+    wanted = _rel_type_name(name)
+    for src, dst in ((class_a, class_b), (class_b, class_a)):
+        decl = types.get(src)
+        targets = decl.get("relates_to") if isinstance(decl, dict) else None
+        for entry in relationship_entries((targets or {}).get(dst) if isinstance(targets, dict) else None):
+            if entry.name == wanted and entry.role:
+                return entry.role
+    return None
+
+
+def _relates_to_errors(decl: dict, where: str) -> list[str]:
+    errors = []
+    targets = decl.get("relates_to")
+    if not isinstance(targets, dict):
+        return errors
+    for target, entries in targets.items():
+        for entry in entries if isinstance(entries, list) else []:
+            at = f"{where}.relates_to.{target}"
+            if isinstance(entry, str):
+                continue
+            if not isinstance(entry, dict):
+                errors.append(f"{at}: {entry!r} must be a string or a map {{name: REL, role: ROLE}}")
+                continue
+            for key in entry:
+                if key not in REL_ENTRY_KEYS:
+                    errors.append(f"{at}: unknown key {key!r}; expected one of {list(REL_ENTRY_KEYS)}")
+            if not _rel_type_name(entry.get("name") or ""):
+                errors.append(f"{at}: a map entry needs a `name`")
+            if "role" in entry and entry["role"] not in ROLES:
+                errors.append(f"{at}: role={entry['role']!r} is not one of {list(ROLES)}")
+    return errors
 
 
 def reserved_relationship_warnings(schema: dict, schema_name: str = "") -> list[str]:
@@ -642,13 +712,14 @@ def reserved_relationship_warnings(schema: dict, schema_name: str = "") -> list[
                 name = _rel_type_name(entry)
                 if name not in RESERVED_REL_TYPES:
                     continue
+                shown = str(entry.get("name") or "").strip() if isinstance(entry, dict) else str(entry).strip()
                 template = _REL_SUGGESTIONS.get(name)
                 suggestion = (
                     f"e.g. {template.format(target=str(target).lower())!r}" if template
                     else "a name that says what the relationship is"
                 )
                 warnings.append(
-                    f"{label}.entity_types.{cls}.relates_to.{target}: {str(entry).strip()!r} is a "
+                    f"{label}.entity_types.{cls}.relates_to.{target}: {shown!r} is a "
                     f"reserved relationship name -- artmind drops every extracted relationship of "
                     f"that type at write time, so this edge is never created. Use {suggestion}. "
                     f"Reserved: {reserved_list}."
