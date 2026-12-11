@@ -789,6 +789,9 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
         ident = class_identity(schema, cls)
         if "identity" not in decl:
             out.append(f"{where}: no explicit `identity:` (one of {list(IDENTITIES)}); defaulting to {ident}")
+        if ident == "part":
+            out.append(f"{where}: identity part is declared, but part keys arrive with plan P5; until then "
+                       "its entities are keyed by name and skipped by twins, same-as and conflicts")
         if ident in ("occasion", "part") and "type_examples" in decl and "types" not in decl:
             out.append(f"{where}: uses `type_examples`; an {ident} class needs a closed `types:` list")
         if ident == "part":

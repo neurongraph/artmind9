@@ -242,4 +242,15 @@ def test_a_fully_declared_schema_has_no_contract_warnings():
                "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}},
         PERSON={"kind": "recurrent", "identity": "name"},
     )
-    assert sv.contract_warnings(schema, "s") == []
+    # The one thing still flagged is that part keys are not built yet (plan P5).
+    warnings = sv.contract_warnings(schema, "s")
+    assert len(warnings) == 1
+    assert "PROVISION: identity part is declared, but part keys arrive with plan P5" in warnings[0]
+
+
+def test_a_part_class_warns_that_its_keys_arrive_with_p5():
+    schema = _schema(PROVISION={"kind": "recurrent", "identity": "part", "types": ["rule"]})
+    assert any("part keys arrive with plan P5" in w and "s.entity_types.PROVISION" in w
+               for w in sv.contract_warnings(schema, "s"))
+    other = _schema(PERSON={"kind": "recurrent", "identity": "name"})
+    assert not any("P5" in w for w in sv.contract_warnings(other, "s"))
