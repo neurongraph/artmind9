@@ -16,8 +16,8 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 
-#: Bump whenever the recognition rules change; a staged `structure.json` under another version is
-#: rebuilt from the body.
+#: Bump whenever the recognition rules change; a reader (plans P3/P5) must rebuild a
+#: `structure.json` staged under another version.
 STRUCTURE_VERSION = 1
 
 #: The staging file holding a document's tree, beside `chunks.json` (spec 2026-12-10 §6.2).
@@ -332,5 +332,5 @@ def _add_list(raw: list[dict], lines: list[_Line], first: int, last: int) -> Non
 
 
 def to_json(nodes: list[Node]) -> dict:
-    """The tree as staged in `structure.json`: versioned, spans and labels only, no text."""
+    """The tree as staged in `structure.json`: versioned, spans and labels, no body text."""
     return {"structure_version": STRUCTURE_VERSION, "nodes": [asdict(n) for n in nodes]}

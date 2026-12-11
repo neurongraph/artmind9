@@ -5038,7 +5038,7 @@ def extract_kg(
     }
     staged_files[summary_tree.SUMMARIES_FILE] = summaries
     if current_body is not None:
-        # The document's structure tree (spec 2026-12-10 §6.2): positions only, no text.
+        # The document's structure tree (spec 2026-12-10 §6.2): spans and labels, no body text.
         from artmind import structure
 
         staged_files[structure.STRUCTURE_FILE] = structure.to_json(structure.parse(current_body))

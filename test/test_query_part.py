@@ -93,6 +93,14 @@ def test_reattached_table_header_is_trimmed_with_the_overlap(calls):
     assert "".join(r["text"] for r in out["rows"]) == chunk[0:150]
 
 
+def test_a_gap_between_passages_of_a_chunk_keeps_a_section_break(calls):
+    p1 = {**P1, "char_start": 0, "char_end": 10, "text": "0123456789"}
+    p2 = {**P2, "char_start": 14, "char_end": 20, "text": "abcdef"}
+    calls.state["passages"] = [p1, p2]
+    rows = gq.part_passages(["contracts"], "msa.md", number="12")["rows"]
+    assert [r["text"] for r in rows] == ["0123456789", "\n\nabcdef"]
+
+
 def test_reattached_header_is_kept_on_the_first_passage_of_a_chunk(calls):
     p1 = {**P1, "char_start": 10, "char_end": 16, "text": "|h|\n|-|\nabcdef"}
     p2 = {**P2, "chunk_id": "doc1_002", "char_start": 0, "char_end": 4, "text": "wxyz"}

@@ -7,7 +7,8 @@ Every `artmind query` payload is a dict whose main list is `rows` (exceptions:
 a chunk is a dict with `doc_id` plus `chunk_id`, or plus `id` and `name` (and
 no `key`, which Observation nodes carry); a
 document is a dict with `id` and `path`/`source_path` but no `doc_id`; an
-entity is any `_id` string.
+entity is any `_id` string. Exception: `query part` is matched by command (its one `document`
+and rows of passages with a bare `chunk_id`), not by shape.
 """
 
 from typing import Any

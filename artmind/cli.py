@@ -4486,7 +4486,9 @@ def query_part(domain: tuple, document: str, number: str | None, path: str | Non
 
     Returns the document's passages in that section as `rows`, in order. Each row's `text` has
     the overlap with the previous one removed, so concatenating the rows' text gives the section.
-    `--number 12` also returns passages starting inside 12.1, 12.3.1 ... A section that
+    `--number 12` returns passages that start in 12 (or in 12.1, 12.3.1 ...) or contain its
+    start, so it may include the tail of clause 11. A superseded or retired document is still
+    read (`document.status`). A section that
     continues into a later chunk is found by `--path` (it also matches the chunk's header
     path), but `--number` only sees passages that carry the number (until parts, plan P5).
     Passages carry their section from the structure tree; passages cut before

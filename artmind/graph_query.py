@@ -2874,6 +2874,8 @@ def _trim_part_texts(passages: list[dict]) -> list[str]:
         if p.get("chunk_id") == prev_chunk and isinstance(prev_end, int) and isinstance(start, int):
             prefix = max(len(text) - (end - start), 0) if isinstance(end, int) else 0
             text = text[prefix + max(prev_end - start, 0):]
+            if start > prev_end:
+                text = "\n\n" + text      # the source had a break here (trimmed whitespace)
         texts.append(text)
         prev_chunk = p.get("chunk_id")
         prev_end = end if isinstance(end, int) else None
@@ -2927,7 +2929,10 @@ def part_passages(
     fragment of the chunk's `header_path` joined to the passage's `section_path`, so it also finds
     a section continuing into a later chunk. Rows are the passages in document order; each row's
     `text` has what the previous passage of its chunk already showed removed (overlap and a
-    re-attached table header), so concatenating the rows' text gives the section; the payload has
+    re-attached table header; a gap in the source opens with a blank line), so concatenating the
+    rows' text gives the section. `number` returns passages that start in the clause or contain
+    its start, so it may include the tail of the previous clause. `document.status` is `current`,
+    `superseded` or `retired`; a retired document is read from its history passages. The payload has
     no top-level `text`, so the output budget cuts and pages whole rows. Part identity
     (class, type, members, citations, versions) is added when parts are extracted (plan P5)."""
     from artmind import passages as passage_module
