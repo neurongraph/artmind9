@@ -3,18 +3,21 @@
 A DocChunk (~6000 chars) is the extraction and provenance unit; its passages
 (~1200 chars) carry every text-retrieval vector. `split` is a pure function of
 the chunk text and `split_key()`, so every machine derives identical passages.
-No I/O, no Neo4j, no embedding calls.
+Passages follow the chunk's structure tree when it has one (`artmind.structure`),
+else the plain cut. No I/O, no Neo4j, no embedding calls.
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
 
+from artmind import structure
 from artmind.md_tables import reattach_table_headers
 
 #: Bump whenever the splitting rules change; passages cut under another
 #: version are rebuilt by the sweep (`_split_key` on each passage).
-SPLIT_VERSION = 1
+#: 2: cuts follow the structure tree (spec 2026-12-10 §6.2)
+SPLIT_VERSION = 2
 DEFAULT_CHARS = 1200
 OVERLAP_CHARS = 150
 
@@ -27,6 +30,9 @@ class Passage:
     char_start: int   # offset in the parent chunk's text
     char_end: int
     text: str         # chunk_text[char_start:char_end], with a table header reattached when cut mid-table
+    path: str | None = None        # the structure path (within the chunk) of the node it starts in
+    number: str | None = None      # the number of the innermost numbered section it starts in
+    numbers: tuple[str, ...] = ()  # that number, then every numbered section starting inside it
 
 
 def passage_chars() -> int:
@@ -91,8 +97,8 @@ def _next_start(text: str, start: int, end: int) -> int:
     return s
 
 
-def split(chunk_text: str, chars: int | None = None) -> list[Passage]:
-    target = chars or passage_chars()
+def _plain_spans(chunk_text: str, target: int) -> list[tuple[int, int]]:
+    """The plain cut: windows of `target` ending at a paragraph, line, sentence or word, with overlap."""
     n = len(chunk_text)
     spans: list[tuple[int, int]] = []
     start = 0
@@ -105,8 +111,71 @@ def split(chunk_text: str, chars: int | None = None) -> list[Passage]:
         if end >= n:
             break
         start = _next_start(chunk_text, start, end)
+    return spans
+
+
+#: Node kinds a passage may start at (spec 2026-12-10 §6.2); items and rows stay inside their list
+#: or table, and `_cut` already prefers line breaks there.
+_BOUNDARY_KINDS = (structure.SECTION, structure.NUMBERED, structure.TITLED_LIST, structure.TITLED_ITEM,
+                   structure.TABLE)
+
+
+def _structured_spans(chunk_text: str, target: int, nodes) -> list[tuple[int, int]]:
+    """Cut at node starts; pack consecutive pieces while they fit `target`; split a piece longer
+    than `target` the plain way."""
+    starts = sorted({n.start for n in nodes if n.kind in _BOUNDARY_KINDS} | {0})
+    bounds = starts + [len(chunk_text)]
+    pieces = [(a, b) for a, b in zip(bounds, bounds[1:]) if chunk_text[a:b].strip()]
+    spans: list[tuple[int, int]] = []
+    current: tuple[int, int] | None = None
+    for a, b in pieces:
+        if _trim(chunk_text, a, b)[1] - _trim(chunk_text, a, b)[0] > target:
+            if current:
+                spans.append(current)
+                current = None
+            spans.extend((a + s, a + e) for s, e in _plain_spans(chunk_text[a:b], target))
+            continue
+        if current and _trim(chunk_text, current[0], b)[1] - _trim(chunk_text, current[0], b)[0] <= target:
+            current = (current[0], b)
+        else:
+            if current:
+                spans.append(current)
+            current = (a, b)
+    if current:
+        spans.append(current)
+    trimmed = (_trim(chunk_text, s, e) for s, e in spans)
+    return [(s, e) for s, e in trimmed if e > s]
+
+
+def _section_of(nodes, start: int, end: int) -> tuple[str | None, str | None, tuple[str, ...]]:
+    """(path, number, numbers) of a passage spanning [start, end)."""
+    enclosing = [n for n in nodes if n.start <= start < n.end]
+    path = next((n.path for n in reversed(enclosing) if n.path), None)
+    numbered = [n for n in enclosing if n.kind == structure.NUMBERED]
+    number = numbered[-1].number if numbered else None
+    numbers = [number] if number else []
+    numbers += [n.number for n in nodes
+                if n.kind == structure.NUMBERED and start <= n.start < end and n.number not in numbers]
+    return path, number, tuple(numbers)
+
+
+def _split_plain(chunk_text: str, target: int) -> list[Passage]:
+    spans = _plain_spans(chunk_text, target)
     texts = reattach_table_headers([chunk_text[s:e] for s, e in spans])
     return [Passage(i, s, e, t) for i, ((s, e), t) in enumerate(zip(spans, texts), start=1)]
+
+
+def split(chunk_text: str, chars: int | None = None) -> list[Passage]:
+    """The chunk's passages: along its structure tree when it has one (spec 2026-12-10 §6.2),
+    else the plain cut."""
+    target = chars or passage_chars()
+    nodes = structure.parse(chunk_text)
+    if not any(n.kind in _BOUNDARY_KINDS for n in nodes):
+        return _split_plain(chunk_text, target)
+    spans = _structured_spans(chunk_text, target, nodes)
+    texts = reattach_table_headers([chunk_text[s:e] for s, e in spans])
+    return [Passage(i, s, e, t, *_section_of(nodes, s, e))
+            for i, ((s, e), t) in enumerate(zip(spans, texts), start=1)]
 
 
 def embedding_text(text: str) -> str:
@@ -140,5 +209,11 @@ def passage_rows(chunk: dict, title: str | None) -> list[dict]:
         for field in PASSAGE_DATE_KEYS:
             if chunk.get(field) is not None:
                 props[field] = chunk[field]
+        if p.path:
+            props["section_path"] = p.path
+        if p.number:
+            props["section_number"] = p.number
+        if p.numbers:
+            props["section_numbers"] = list(p.numbers)
         rows.append({"id": pid, "chunk_id": chunk["id"], "props": props})
     return rows

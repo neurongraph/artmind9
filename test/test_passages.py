@@ -94,3 +94,79 @@ def test_passages_copy_the_chunks_prefixed_dates():
     assert (props["_valid_from"], props["_doc_valid_from"], props["_valid_precision"]) == (
         "2026-01-14", "2026-01-01", "day")
     assert "valid_from" not in props and "_doc_valid_to" not in props
+
+
+# ── structure-aware split (spec 2026-12-10 §6.2) ─────────────────────────────
+
+CONTRACT = """## 12 Liability
+
+12.1 Neither party limits liability for death or personal injury caused by negligence.
+
+12.2 The Supplier's total liability in each contract year is capped at the charges paid.
+
+### 12.3 Cap on Liability
+
+""" + para(60, "cap") + """
+
+## 13 Termination
+
+13.1 Either party may terminate on ninety days' written notice to the other party.
+"""
+
+
+def test_structured_passages_start_at_nodes_and_carry_their_section():
+    out = P.split(CONTRACT, 400)
+    for p in out:
+        assert CONTRACT[p.char_start:p.char_end] == p.text
+        assert len(p.text) <= 400
+    starts = [p.text.split("\n", 1)[0] for p in out]
+    assert starts[0] == "## 12 Liability"
+    assert any(s.startswith("### 12.3 Cap on Liability") for s in starts)
+    first = out[0]
+    assert first.path == "12 Liability" and first.number == "12"
+    assert {"12", "12.1", "12.2"} <= set(first.numbers)
+
+
+def test_a_long_node_is_split_and_every_piece_keeps_its_number():
+    out = P.split(CONTRACT, 200)
+    cap = [p for p in out if p.number == "12.3"]
+    assert len(cap) >= 2                              # the 12.3 body is longer than one passage
+    assert cap[0].text.startswith("### 12.3 Cap on Liability")
+    assert all(p.path == "12 Liability › 12.3 Cap on Liability" for p in cap)
+
+
+def test_unstructured_text_splits_as_before():
+    text = "\n\n".join(para(40, w) for w in ("alpha", "beta", "gamma", "delta"))
+    out = P.split(text, 500)
+    assert all(p.path is None and p.number is None and p.numbers == () for p in out)
+    assert [p.text for p in out] == [p.text for p in P._split_plain(text, 500)]
+
+
+def test_passage_rows_carry_section_fields_and_the_new_split_version():
+    assert P.SPLIT_VERSION == 2
+    chunk = {"id": "d_001", "doc_id": "d", "_domain": "x", "text": CONTRACT, "header_path": "Agreement"}
+    rows = P.passage_rows(chunk, "MSA")
+    props = rows[0]["props"]
+    assert props["section_path"] == "12 Liability"
+    assert props["section_number"] == "12"
+    assert "12.1" in props["section_numbers"]
+    assert props["_split_key"].startswith("2:")
+
+
+def test_unstructured_rows_have_no_section_fields():
+    rows = P.passage_rows({"id": "d_001", "doc_id": "d", "text": "Plain text."}, None)
+    assert not {"section_path", "section_number", "section_numbers"} & set(rows[0]["props"])
+
+
+def test_structured_passages_never_exceed_the_size_or_come_out_empty():
+    doc = "# Title\n\n" + "\n\n".join(
+        f"## {i} Part {i}\n\n{para(30 + 17 * i, 'w')}\n\n{i}.1 Clause text here for part {i}.\n\n"
+        "| a | b |\n|---|---|\n" + "\n".join(f"| r{j} | {para(5)} |" for j in range(30))
+        for i in range(1, 6))
+    for size in (300, 500, 1200):
+        out = P.split(doc, size)
+        assert out
+        for p in out:
+            assert p.text.strip()
+            assert doc[p.char_start:p.char_end].strip()
+            assert p.char_end - p.char_start <= size
