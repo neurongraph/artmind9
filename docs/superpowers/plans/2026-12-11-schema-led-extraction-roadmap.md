@@ -49,6 +49,28 @@ after P1 + P4; its part-specific bits wait for P5.
   left open: a non-list `relates_to` target value, undeclared `relates_to` targets, and empty or
   non-string `types:` map keys are not reported.
 
+## Carried forward from P2 (final review, 2026-12-11)
+
+- **P9 rollout, passages.** The first `ingest embed-passages` / `vault sync` after upgrade re-cuts every live
+  chunk's passages on every machine (`SPLIT_VERSION` 2, key `2.1:<size>`); every passage loses its vector and is
+  re-embedded. The embedding cache helps only where text is unchanged (unstructured chunks yes, structured mostly
+  no): estimate embedding time per vault. Restart `serve`, chat-ui and admin-ui after upgrading.
+- **P9, passage ids.** `{chunk}_pNN` now names different text: stored trace evidence and old `result_store`
+  handles point at re-cut or history passages (call historical traces approximate). Chunk ids, offsets and
+  retrieval labels (chunk-based) stay valid.
+- **P9, history.** Re-cut leaves `resplit` passages in `DocPassageHistory`; `query find` excludes them (fixed in
+  P2). Passages of retired/superseded documents keep the v1 cut with no section fields; nothing re-cuts them.
+- **P9, measurement.** Run `retrieval eval --compare` (vector-text and survey, plus `--compareShapes`) and the
+  benchmark before and after on banking; boundaries and sizes change. The plan deferred "stop packing at
+  higher-level headings" to this eval.
+- **P3/P5, `structure.json`.** It exists only for documents extracted after P2; `--reextract`, or a reader that
+  rebuilds from the body, is needed before P3/P5 rely on it. Add it to `sync_state.OPTIONAL_FINGERPRINTED_FILES`
+  when the graph first reads it. Changing `STRUCTURE_VERSION` changes the split key, so it triggers the same full
+  re-cut and re-embed.
+- **P5, `query part`.** `--number` sees only passages carrying the number; a clause continuing into a later chunk
+  is fully found only once parts carry spans. `result_store.cut` replaces `rows_total` with the kept count and
+  replaces a successor `next` with its page command (warnings still name the successor).
+
 ## Cross-plan rules
 
 - Every write command a plan adds goes in `cli_conventions.WRITE_COMMANDS` with a tier-1 `--dryRun`
