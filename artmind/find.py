@@ -33,6 +33,7 @@ MATCH (p:DocPassage) WHERE p.doc_id IN $docIds AND p._domain IN $domains
 RETURN p.id AS id, p.chunk_id AS chunk_id, p.doc_id AS doc_id, p.text AS text, p.embedding AS embedding
 UNION ALL
 MATCH (p:DocPassageHistory) WHERE p.doc_id IN $docIds AND p._domain IN $domains
+  AND coalesce(p._retired_by, '') <> 'resplit'
 RETURN p.id AS id, p.chunk_id AS chunk_id, p.doc_id AS doc_id, p.text AS text, p.embedding AS embedding
 """
 

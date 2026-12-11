@@ -57,6 +57,28 @@ def test_the_read_is_scoped_to_the_surveys_documents_and_domains(session):
     assert "DocPassageHistory" in cypher
 
 
+def test_a_resplit_history_passage_is_not_searched():
+    stale = _passage("D1_009_p1", "D1", "Complaint escalation old cut of the same text.", (1.0, 0.0))
+
+    def respond(cypher, params):
+        if "DocPassage" in cypher:
+            rows = [p for p in PASSAGES if p["doc_id"] in params["docIds"]]
+            # What the history leg's filter does in Neo4j: the stale cut is a `resplit` DocPassageHistory node.
+            if "coalesce(p._retired_by, '') <> 'resplit'" not in cypher.split("UNION ALL")[1]:
+                rows.append(stale)
+            return rows
+        return _respond()(cypher, params)
+
+    s = Recorder(respond)
+    out = find.find(STORED, "abc123abc123", "complaint escalation", session_factory=lambda: s,
+                    embed=lambda q: [1.0, 0.0])
+    cypher = s.queries_containing("DocPassage")[0][0]
+    live, history = cypher.split("UNION ALL")
+    assert "_retired_by" not in live
+    assert "MATCH (p:DocPassageHistory)" in history and "<> 'resplit'" in history
+    assert all(r.get("passage_id") != "D1_009_p1" for r in out["rows"])
+
+
 def test_a_passage_with_the_parts_code_ranks_above_one_closer_by_meaning(session):
     out = _run(session, "escalation deadline COM-POL-006")
     assert out["rows"][0]["chunk_id"] == "D1_002"
