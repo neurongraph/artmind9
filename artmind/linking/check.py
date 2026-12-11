@@ -18,8 +18,8 @@ DERIVATIONS = ("stated", "inferred", "interpreted")
 #: A "stated" claim must quote at least this many words of the chunk.
 MIN_QUOTE_WORDS = 4
 #: Words that end in a full stop without ending the sentence.
-ABBREVIATIONS = frozenset({"dr", "mr", "mrs", "ms", "prof", "st", "mt", "jr", "sr", "vs", "etc",
-                           "eg", "ie", "no", "fig", "approx"})
+ABBREVIATIONS = frozenset({"dr", "mr", "mrs", "ms", "prof", "st", "mt", "jr", "sr", "vs",
+                           "eg", "ie", "fig", "approx"})
 _STOP = re.compile(r"[.!?]+(?=\s+[A-Z]|\s*$)|\n")
 
 
@@ -83,12 +83,14 @@ def declared_direction(schema: dict, class_a: str, class_b: str, name: str) -> t
     return None
 
 
-def _derivation(item: dict, text_n: str, interpreted: bool, drops: Drops, what: str) -> str:
+def _derivation(item: dict, chunk_text: str, text_n: str, interpreted: bool, drops: Drops, what: str) -> str:
     said = item.get("derivation")
     value = said if said in ("stated", "inferred") else "inferred"
     if value == "stated":
         quote = normalise(item.get("context") or "")
-        if len(quote.split()) < MIN_QUOTE_WORDS or not occurs(quote, text_n):
+        whole = bool(quote) and normalise(sentence(chunk_text, item.get("context") or "")) == quote
+        short_ok = len(quote.split()) >= MIN_QUOTE_WORDS or whole
+        if not quote or not short_ok or not occurs(quote, text_n):
             drops.add("downgraded", item=what)
             value = "inferred"
     if value == "stated" and interpreted:
@@ -163,11 +165,16 @@ def check_links(answers: list, chunk_text: str, schema: dict, candidates, *, anc
             pending_roles.append((raw, occ))
         described_ids = {e["id"] for e in described.values()}
         used_described: set[str] = set()
+        seen_edges: set[tuple] = set()
         for raw, occ in pending_roles:
             for role in ("who", "where", "about", "why"):
                 for ref in _list(raw.get(role), drops):
                     edge = _role_edge(ref, role, occ, mentions, described, occasions, schema, drops)
                     if edge is not None:
+                        triple = (edge["source_id"], edge["rel_type"], edge["target_id"])
+                        if triple in seen_edges:
+                            continue
+                        seen_edges.add(triple)
                         edges.append(edge)
                         if role == "who":
                             used_described.update({edge["source_id"], edge["target_id"]} & described_ids)
@@ -281,7 +288,7 @@ def _occasion(raw, schema, chunk_text, text_n, anchor, words, interpreted, drops
     context = str(raw.get("context") or "")
     return {"name": what, "entity_class": cls, "type": typ, "aliases": [],
             "context": [context] if context else [],
-            "_derivation": _derivation(raw, text_n, interpreted, drops, what),
+            "_derivation": _derivation(raw, chunk_text, text_n, interpreted, drops, what),
             "_when": when.to_json(), "_interpreted": interpreted}
 
 
@@ -355,6 +362,6 @@ def check_relationships(answers: list, chunk_text: str, schema: dict, entities: 
                 continue
             seen.add(key)
             role = relationship_role(schema, a["entity_class"], b["entity_class"], rel)
-            derivation = _derivation(raw, text_n, interpreted, drops, f"{a['name']} {rel} {b['name']}")
+            derivation = _derivation(raw, chunk_text, text_n, interpreted, drops, f"{a['name']} {rel} {b['name']}")
             rels.append(_edge(a, b, rel, role, derivation, str(raw.get("context") or "")))
     return rels, drops

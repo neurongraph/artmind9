@@ -256,6 +256,28 @@ def test_stated_needs_whole_words_and_four_words():
     assert ents[0]["_derivation"] == "stated" and d.counts == {}
 
 
+def test_short_quote_stays_stated_when_it_is_a_whole_sentence():
+    text = "I met Mara. Then we left for the harbour."
+    base = {"o": 1, "class": "EVENT", "what": "x", "type": "meeting", "derivation": "stated"}
+    ents, _, d = run({"occasions": [{**base, "context": "I met Mara."}]}, text=text)
+    assert ents[0]["_derivation"] == "stated" and d.counts == {}
+    ents, _, d = run({"occasions": [{**base, "context": "met Mara"}]}, text=text)
+    assert ents[0]["_derivation"] == "inferred" and d.counts == {"downgraded": 1}
+
+
+def test_no_and_etc_do_not_hide_a_sentence_end():
+    assert sentence("I said no. Then Tobin left.", "Tobin") == "Then Tobin left."
+    assert sentence("Tea, etc. Then Tobin left.", "Tobin") == "Then Tobin left."
+
+
+def test_role_edges_are_deduplicated():
+    answer = {"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}],
+              "occasions": [{"o": 1, "class": "EVENT", "what": "harbour meeting", "type": "meeting",
+                             "who": [{"ref": 1, "rel": "PARTICIPATES_IN"}, {"ref": "M01", "rel": "PARTICIPATES_IN"}]}]}
+    _, edges, _ = run(answer)
+    assert len(edges) == 1
+
+
 def test_label_of_resolves_to_a_mention_entity():
     answer = {"mentions": [{"m": 1, "span": "I", "link": "@Ash Ren"}],
               "labels": [{"class": "EMOTION", "value": "anxiety", "of": "M1"},
