@@ -25,6 +25,30 @@ commit series on its own branch, merged to master only when its plan is done.
 P2 and P3 can be built in parallel after P1 (different files). P6's role and family readers can start
 after P1 + P4; its part-specific bits wait for P5.
 
+## Carried forward from P1 (final review, 2026-12-11)
+
+- **P3:** the vocabulary reads `class_admit` (default `recurring`) and selects classes through
+  `identity_tools_apply`, replacing `canonicalize.named_classes`' name/category allow-list.
+- **P4:** roles never reach the prompt (`RelEntry.text` is the name only); call-2 output is matched to
+  declared roles after the same sanitising as `_rel_type_name`. `unit:` / `values:` are not rendered in
+  the properties prompt yet, and `hint` options overlap `values:`: pick one source for closed values.
+- **P4 / P8:** a `relates_to` map entry has no slot for a relationship-property hint
+  (`REL_ENTRY_KEYS = ("name", "role")`), while personal_journal, fiction and contracts declare
+  `'participates_in (properties: {role: ...})'`. Decide a `properties:` key (and rename the relationship
+  property `role`, which collides with the schema-level `role:`) before P8 converts them.
+- **P5:** `class_identifier` returns only the property name; §7.2's normalisation of identifier values
+  is still to build. Until P5, a `part` class is keyed by name (`contract_warnings` says so).
+- **P6:** readers import `type_family` / `class_types`; none re-reads `types:`.
+- **P8:** `contract_warnings` is WARN-only; P8 moves its rules into `validate_schema`, and
+  `test_shipped_schemas_validate` becomes the gate. Uncovered §11.5 / §7.5 checks to add there:
+  closed `types:` on category classes, families named where a mart or view reads them, `type_examples`
+  on classes with a mart role. Consider a separate JSON key or summary count for contract warnings
+  (~470 on the packaged schemas today), so older actionable warnings are not buried.
+- **Any plan adding callers:** reader signatures are mixed (`class_types(decl)`, `type_family(decl, v)`
+  vs `class_identifier(schema, cls)` …); settle one shape before many callers exist. Validation gaps
+  left open: a non-list `relates_to` target value, undeclared `relates_to` targets, and empty or
+  non-string `types:` map keys are not reported.
+
 ## Cross-plan rules
 
 - Every write command a plan adds goes in `cli_conventions.WRITE_COMMANDS` with a tier-1 `--dryRun`
