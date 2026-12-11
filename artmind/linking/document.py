@@ -20,15 +20,18 @@ def _strip_title(name: str, titles: tuple[str, ...]) -> str:
 
 
 def _rank(name: str):
-    """Longest first: most words, most characters, then alphabetical."""
-    return (-len(name.split()), -len(name), name)
+    """Longest first: most words, most characters, a mixed-case spelling over an all-caps or
+    all-lowercase one, then alphabetical."""
+    return (-len(name.split()), -len(name), name.isupper() or name.islower(), name)
 
 
 def fold_variants(entities: list[dict], schema: dict | None) -> tuple[dict[str, str], list[dict]]:
     """Fold the document-scoped, unlinked, non-described entities' name variants class by class.
-    Returns (raw name -> fold target, omitting names that map to themselves; ambiguous one-word
+    Surname folding (a one-word name onto the full name ending in it) applies only to the schema's
+    `surname_classes`. Returns (raw name -> fold target, omitting names that map to themselves; ambiguous one-word
     names whose surname matches two or more longer names)."""
     titles = title_words(schema)
+    surname_classes = set((schema or {}).get("surname_classes") or ())
     by_class: dict[str, list[str]] = {}
     for e in entities:
         if e.get("_scope") != "document" or e.get("_described") or e.get("_vocabulary_id"):
@@ -45,14 +48,16 @@ def fold_variants(entities: list[dict], schema: dict | None) -> tuple[dict[str, 
         rep = {k: min((_strip_title(r, titles) for r in members), key=_rank)
                for k, members in groups.items()}
         final = dict(rep)
-        for key, name in rep.items():
-            if len(key.split()) != 1:
+        for key, name in rep.items() if cls in surname_classes else ():
+            if len(name.split()) != 1:
                 continue
-            longer = sorted({rep[k] for k in rep if len(k.split()) > 1 and k.split()[-1] == key})
-            if len(longer) == 1:
-                final[key] = longer[0]
-            elif len(longer) > 1:
-                ambiguous.append({"name": name, "class": cls, "options": longer})
+            last = {r for r in rep.values() if len(r.split()) > 1 and normalise(r.split()[-1]) == key}
+            first = {r for r in rep.values() if len(r.split()) > 1 and normalise(r.split()[0]) == key}
+            options = sorted(last | first)
+            if len(last) == 1 and not first:
+                final[key] = options[0]
+            elif last and len(options) > 1:
+                ambiguous.append({"name": name, "class": cls, "options": options})
         for key, members in groups.items():
             for raw in members:
                 if final[key] != raw:

@@ -187,15 +187,18 @@ that `merge_observations` of two scoped observations keeps the scoped key.
 
 ### Task 2: Variant folding by code within a document
 
-**Files:** Create `artmind/linking/document.py`; modify `artmind/schema_validate.py` (`name_titles:`).
+**Files:** Create `artmind/linking/document.py`; modify `artmind/schema_validate.py` (`name_titles:`, `surname_classes:`).
 Test: `test/test_linking_document_fold.py`.
 
 Rules (spec §6.7), applied only to document-scoped entities (`_scope == "document"`, not `_described`) of
 one class within one document:
 1. Names equal after `normalise` (case, spacing) and after dropping leading title words are one name.
-2. A one-word name equal to the **last** word of exactly one longer name of the same class folds onto it
-   ("Fowler" → "Edward Fowler"); equal to the last word of two or more → ambiguous (left for the call).
-3. The fold target is the longest variant (most words, then most characters, then alphabetical); a
+2. Only for classes the schema lists in top-level `surname_classes: [PERSON, ...]` (default none; `domains
+   validate` errors on a non-list or an undeclared class): a one-word name equal to the **last** whitespace
+   word of exactly one longer name of the same class folds onto it ("Fowler" → "Edward Fowler";
+   "O'Neil" → "Sean O'Neil", bare "Neil" does not); equal to the last word of two or more, or also the
+   first word of another name → ambiguous (left for the call). PLACE/ORG names never fold this way.
+3. The fold target is the longest variant (most words, then most characters, then a mixed-case spelling over all-caps/all-lowercase, then alphabetical); a
    title-only difference keeps the variant with the title dropped ("Mr Fowler" + "Fowler" → "Fowler"
    unless a longer full name exists).
 4. A name equal to a linked entity's name or alias (a candidate) is not touched here (P4a already links it).

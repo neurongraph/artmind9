@@ -329,6 +329,15 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
     if "name_titles" in schema and not (isinstance(schema["name_titles"], list)
                                         and all(isinstance(t, str) for t in schema["name_titles"])):
         errors.append(f"{label}.name_titles: must be a list of title words, not {schema['name_titles']!r}")
+    if "surname_classes" in schema:
+        sc = schema["surname_classes"]
+        if not (isinstance(sc, list) and all(isinstance(c, str) for c in sc)):
+            errors.append(f"{label}.surname_classes: must be a list of class names, not {sc!r}")
+        else:
+            declared = schema.get("entity_types") if isinstance(schema.get("entity_types"), dict) else {}
+            for c in sc:
+                if c not in declared:
+                    errors.append(f"{label}.surname_classes: {c!r} is not a declared entity class")
     if "preprocess" in schema:
         binding = schema["preprocess"]
         if not isinstance(binding, dict):
