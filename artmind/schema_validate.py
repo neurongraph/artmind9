@@ -807,6 +807,8 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
                            "values (`values:`) only; its text is read from the document")
         targets = decl.get("relates_to") if isinstance(decl.get("relates_to"), dict) else {}
         for target, entries in targets.items():
+            if target not in types:
+                continue  # an undeclared target has no identity to judge
             touches_occasion = ident == "occasion" or class_identity(schema, target) == "occasion"
             if not touches_occasion:
                 continue
