@@ -268,32 +268,32 @@ PASSAGE_DATE_KEYS = ("_valid_from", "_valid_to", "_valid_to_by", "_valid_precisi
 _HEADER_SEP = re.compile(r"\s+>\s+")
 
 
-def _header_prefix(chunk_text: str, header_path: str | None, nodes: list[structure.Node]) -> list[str]:
-    """The breadcrumb elements above what the chunk's own structure paths already say. A chunk whose
-    text opens with a heading starts its paths at that heading, so its header_path elements before
-    that heading are the prefix (the elements after it are the first section's, which the paths
-    carry themselves); otherwise the chunk continues a section and the whole header_path is the prefix."""
+_MD_HEADING = re.compile(r"\s*(#{1,6})[ \t]")
+
+
+def _header_prefix(chunk_text: str, header_path: str | None) -> list[str]:
+    """The breadcrumb elements above what the chunk's own structure paths already say, with no string
+    matching. `_split_markdown` packs header documents that each start at their own h1-h4 heading, so
+    a chunk opening with a heading of level L has its ancestors in header_path's first L-1 elements
+    (`Terms > 12 Liability` for an h2: `Terms`). A chunk that does not open with a heading is a
+    char-split piece of one header document (only h5/h6 or non-heading nodes can start inside it), so
+    the whole header_path is the section it continues."""
     elements = [e for e in _HEADER_SEP.split(header_path or "") if e]
-    first = next((n for n in nodes if n.kind in structure.PATH_KINDS), None)
-    if first is None or chunk_text[:first.start].strip() or not first.title:
-        return elements
-    wanted = first.title.casefold()
-    for i, element in enumerate(elements):
-        if element.casefold() == wanted:
-            return elements[:i]
-    return elements
+    opening = _MD_HEADING.match(chunk_text)
+    return elements[:len(opening.group(1)) - 1] if opening else elements
 
 
 def _section_paths(nodes: list[structure.Node], p: Passage, prefix: list[str]) -> list[str]:
     """The path the passage starts in and that of every heading-type node starting inside it, each
     behind the chunk's header prefix, joined by one separator (so `--path` finds a section packed
     into a passage with others without every passage of the chunk matching the first one)."""
-    paths = [p.path] if p.path else []
+    # A passage before the chunk's first heading continues the section the header_path names.
+    paths = [p.path] if p.path else ([structure.PATH_SEP.join(prefix)] if prefix else [])
     paths += [n.path for n in nodes
               if n.kind in structure.PATH_KINDS and n.path and p.char_start <= n.start < p.char_end]
     out: list[str] = []
-    for path in paths:
-        full = structure.PATH_SEP.join([*prefix, path])
+    for i, path in enumerate(paths):
+        full = path if (i == 0 and not p.path) else structure.PATH_SEP.join([*prefix, path])
         if full not in out:
             out.append(full)
     return out
@@ -306,7 +306,7 @@ def passage_rows(chunk: dict, title: str | None) -> list[dict]:
     rows = []
     text = chunk.get("text") or ""
     nodes = structure.parse(text)
-    prefix = _header_prefix(text, chunk.get("header_path"), nodes)
+    prefix = _header_prefix(text, chunk.get("header_path"))
     for p in split(text):
         pid = passage_id(chunk["id"], p.seq)
         props = {

@@ -185,7 +185,7 @@ def test_superseded_document_warns_and_names_the_successor(calls):
     assert out["document"]["status"] == "superseded" and out["document"]["path"] == "contracts/msa.md"
     assert any("superseded" in w for w in out["warnings"])
     assert out["next"] == "artmind query part --domain contracts --document doc2 --number 12 --compact"
-    assert "EXISTS { MATCH (:Document)-[:SUPERSEDES]->(d) }" in calls[0][0]
+    assert "EXISTS { MATCH (n)-[:SUPERSEDES]->(d) WHERE (n:Document OR n:DocumentHistory) }" in calls[0][0]
 
 
 def test_a_document_superseded_at_document_scope_still_returns_its_passages(calls):
@@ -225,6 +225,48 @@ def test_closest_never_names_the_requested_document(calls):
     calls.state["like"] = [{"name": "NOPE.md"}]
     out = gq.part_passages(["contracts"], "nope.md", number="1")
     assert out["closest"] == [] and "next" not in out
+
+
+def test_a_supersession_chain_steps_through_retired_middle_links(monkeypatch):
+    """A <- B <- C: C replaced B, B replaced A; A and B are retired (history), C is live."""
+    replaced_by = {"A": "B", "B": "C"}
+    names = {"A": "a.md", "B": "b.md", "C": "c.md"}
+    asked = []
+
+    def fake(cypher, params):
+        asked.append(cypher)
+        if "RETURN d.id AS id" in cypher:
+            i = {"a.md": "A", "b.md": "B", "c.md": "C"}.get(params["documentName"], params["documentName"])
+            # The status the query computes: a SUPERSEDES edge from a live OR retired document counts.
+            assert "(n:Document OR n:DocumentHistory)" in cypher.split("EXISTS")[1].split("}")[0]
+            status = "superseded" if i in replaced_by else "current"
+            return [{"id": i, "name": names[i], "title": None, "path": names[i], "_domain": "c",
+                     "retired": i != "C", "status": status}]
+        if "RETURN n.id AS id" in cypher:
+            assert "(n:Document OR n:DocumentHistory)" in cypher
+            nxt = replaced_by.get(params["docId"])
+            return [{"id": nxt, "name": names[nxt]}] if nxt else []
+        if "DocPassage" in cypher:
+            return [{"passage": P1, "total": 1}]
+        return []
+
+    monkeypatch.setattr(gq, "_run_read_query", fake)
+    a = gq.part_passages(["c"], "a.md", number="1")
+    assert a["document"]["status"] == "superseded" and a["next"].endswith("--document B --number 1 --compact")
+    b = gq.part_passages(["c"], "B", number="1")
+    assert b["document"]["status"] == "superseded" and b["next"].endswith("--document C --number 1 --compact")
+    c = gq.part_passages(["c"], "C", number="1")
+    assert c["document"]["status"] == "current" and "next" not in c
+
+
+def test_empty_retired_document_does_not_advise_re_embedding(calls):
+    calls.state["docs"] = [{**DOC, "status": "retired", "retired": True}]
+    calls.state["passages"] = []
+    calls.state["status_row"] = {"total": 4, "current": 0, "sections": ["1"]}
+    out = gq.part_passages(["contracts"], "msa.md", number="9")
+    assert not any("embed-passages" in w for w in out["warnings"])
+    assert any("keep the cut they had when it was retired" in w for w in out["warnings"])
+    assert any("no section 9" in w and "sections present: 1" in w for w in out["warnings"])
 
 
 def test_empty_result_on_stale_passages_says_to_re_embed(calls):

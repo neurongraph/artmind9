@@ -80,7 +80,8 @@ def test_passage_rows_carry_chunk_fields(monkeypatch):
         "props": {"id": "d1_001_p01", "chunk_id": "d1_001", "doc_id": "d1", "_domain": "papers",
                   "seq": 1, "char_start": 0, "char_end": 10, "text": "Some text.",
                   "context": "My Paper > Intro", "_split_key": f"{P.SPLIT_VERSION}.{structure.STRUCTURE_VERSION}:1200",
-                  "_valid_from": "2026-01-01"},
+                  "_valid_from": "2026-01-01",
+                  "section_paths": ["Intro"]},      # a passage before any heading continues header_path's section
     }]
 
 

@@ -2825,7 +2825,7 @@ def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str
     MATCH (d)
     WHERE (d:Document OR d:DocumentHistory) AND {domain_predicate("d")}
       AND (toLower(d.name) = toLower($documentName) OR d.path = $documentName OR d.id = $documentName)
-    WITH d, d:DocumentHistory AS retired, EXISTS {{ MATCH (:Document)-[:SUPERSEDES]->(d) }} AS replaced
+    WITH d, d:DocumentHistory AS retired, EXISTS {{ MATCH (n)-[:SUPERSEDES]->(d) WHERE (n:Document OR n:DocumentHistory) }} AS replaced
     RETURN d.id AS id, d.name AS name, d.title AS title, d.path AS path, d._domain AS _domain, retired,
            CASE WHEN replaced THEN 'superseded' WHEN retired THEN 'retired' ELSE 'current' END AS status
     ORDER BY retired, d.path
@@ -2886,9 +2886,12 @@ def _section_sort_key(value) -> tuple:
     return tuple(int(n) for n in re.findall(r"\d+", str(value))), str(value)
 
 
-#: A retired document's passages are `:DocPassageHistory`; only those its retirement or supersession
-#: moved there (`lifecycle.retire_document`) are its text; `resplit` and `version:<n>` ones are not.
-_RETIRED_WITH_DOCUMENT = "(p._retired_by = 'retire' OR p._retired_by STARTS WITH 'supersede:')"
+def _retired_with_document() -> str:
+    """A retired document's passages are `:DocPassageHistory`; only those its retirement or supersession
+    moved there (`lifecycle.REVIVABLE`) are its text; `resplit` and `version:<n>` ones are not."""
+    from artmind.lifecycle import REVIVABLE        # lifecycle imports this module
+
+    return REVIVABLE.format(v="p")
 
 
 def _part_passage_rows(doc_id: str, *, number: str | None, path: str | None, history: bool = False) -> list[dict]:
@@ -2901,7 +2904,7 @@ def _part_passage_rows(doc_id: str, *, number: str | None, path: str | None, his
         where = "any(x IN coalesce(p.section_paths, []) WHERE toLower(x) CONTAINS toLower($path))"
         params = {"path": path}
     label = "DocPassageHistory" if history else "DocPassage"
-    retired_filter = f" AND {_RETIRED_WITH_DOCUMENT}" if history else ""
+    retired_filter = f" AND {_retired_with_document()}" if history else ""
     # Chunk ids are `{doc_id}_{seq:03d}`; the integer suffix puts document order ahead of the id text.
     return _run_read_query(
         f"""
@@ -2966,7 +2969,8 @@ def part_passages(
     if doc.get("status") in ("superseded", "retired"):
         successor = _run_read_query(
             """
-            MATCH (n:Document)-[:SUPERSEDES]->(d {id: $docId})
+            MATCH (n)-[:SUPERSEDES]->(d {id: $docId})
+            WHERE (n:Document OR n:DocumentHistory)
             RETURN n.id AS id, n.name AS name
             ORDER BY n._valid_from DESC, n.id
             LIMIT 1
@@ -2994,19 +2998,21 @@ def part_passages(
                    sum(CASE WHEN p._split_key = $splitKey THEN 1 ELSE 0 END) AS current,
                    [x IN collect(DISTINCT p.section_number) WHERE x IS NOT NULL][..$shown] AS sections
             """ % ("DocPassageHistory" if history else "DocPassage",
-                   f" WHERE {_RETIRED_WITH_DOCUMENT}" if history else ""),
+                   f" WHERE {_retired_with_document()}" if history else ""),
             {"docId": doc["id"], "splitKey": passage_module.split_key(), "shown": PART_SECTIONS_SHOWN},
         )
         row = state[0] if state else {}
         total, current = row.get("total") or 0, row.get("current") or 0
         out["passages_current"] = total > 0 and current == total
-        if total and current < total:
+        if total and current < total and not history:
             out["warnings"].append(
                 "passages predate structure-aware splitting; run `artmind ingest embed-passages`")
         else:
             sections = ", ".join(str(s) for s in sorted(row.get("sections") or [], key=_section_sort_key))
             out["warnings"].append(
                 f"{what} in this document" + (f"; sections present: {sections}" if sections else ""))
+            if history:
+                out["warnings"].append("a retired document's passages keep the cut they had when it was retired")
     return out
 
 

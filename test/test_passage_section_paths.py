@@ -58,6 +58,33 @@ def test_a_chunk_opening_with_a_heading_prefixes_the_header_path_above_it():
     assert props[0]["section_paths"] == ["Terms › Notices"]
 
 
+@pytest.mark.parametrize("h12, h13", [("## 12 Liability", "## 13 Indemnity"),
+                                       ("## 12. Liability", "## 13. Indemnity"),
+                                       ("## **Liability**", "## **Indemnity**"),
+                                       ("## Liability", "## Indemnity")])
+def test_numbered_and_decorated_headings_do_not_pull_the_whole_header_path_in(h12, h13):
+    pre = "# Terms\n\n" + "Preamble words here. " * 300 + "\n\n"        # pushes the clauses into a later chunk
+    body = (pre + h12 + "\n\n" + "Liability is capped at fees. " * 10 + "\n\n"
+            + h13 + "\n\n" + "Each party indemnifies. " * 10 + "\n")
+    chunk = {**ingest._split_markdown(body, 6000)[-1], "id": "d_002", "doc_id": "d"}
+    assert chunk["text"].lstrip().startswith("## ")
+    props = [r["props"] for r in passages.passage_rows(chunk, "T")]
+    hits = [p for p in props if _matches(p, "Liability")]
+    assert hits and all("capped" in p["text"] for p in hits)
+    assert all(_matches(p, "Indemnity") for p in props if "indemnifies" in p["text"])
+    assert all(_matches(p, "Terms") for p in props)           # the ancestor above the chunk's first heading
+
+
+def test_every_chunk_of_a_long_section_carries_its_path():
+    body = "# Terms\n\n## Cap on Liability\n\n" + ("Liability is capped at fees paid. " * 60 + "\n\n") * 3
+    chunks = ingest._split_markdown(body, 800)
+    assert len(chunks) >= 3
+    for i, c in enumerate(chunks, 1):
+        c = {**c, "id": f"d_{i:03d}", "doc_id": "d"}
+        props = [r["props"] for r in passages.passage_rows(c, "T")]
+        assert props and all(_matches(p, "Cap on Liability") for p in props), (i, c["header_path"])
+
+
 def test_query_matches_section_paths(monkeypatch):
     sent = []
     monkeypatch.setattr(gq, "_run_read_query", lambda c, p: sent.append((c, p)) or [])
