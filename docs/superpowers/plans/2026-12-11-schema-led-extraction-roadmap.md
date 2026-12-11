@@ -109,7 +109,12 @@ after P1 + P4; its part-specific bits wait for P5.
   documents. Decide whether an undated occasion is document-scoped.
 - **P6:** `catalogue/parts.py`' dated share and `date_audit.py` count only `_valid_time_source == 'property'`
   as dated, so occasion dates resolved from a `phrase` or a `model` value show as undated.
-- **P4b / P5:** `_label_of` (the label call 1 writes on an observation) has no reader yet.
+- **P4b / P5:** `_label_of` (the label call 1 writes on the chunk-JSON entity, never staged on an observation)
+  has no reader yet.
+- **P4b (dotted children):** a dotted child linking domain reads only its own vocabulary file; an empty
+  vocabulary only warns (log line, no `file_result` warning channel exists).
+- **P4b (known gap):** `drops.json` under `logs/extraction-debug/` is left behind when a domain switches
+  from linking back to open; nothing removes it.
 
 ## Cross-plan rules
 

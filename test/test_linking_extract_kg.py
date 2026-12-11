@@ -421,3 +421,65 @@ def test_open_schema_is_unchanged(open_ingest_prompts):
     assert _golden(open_ingest_prompts.result) == GOLDEN_OPEN
     assert open_ingest_prompts.result.drops_file_exists is False
     assert "drops" not in open_ingest_prompts.result.file_result
+
+
+# ── role edges resolve by observation id (final review) ──────────────────────
+
+def _same_what_call1(text):
+    return {
+        "mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"},
+                     {"m": 2, "span": "Tobin Vale", "link": "@Tobin Vale"}],
+        "occasions": [
+            {"o": 1, "class": "EVENT", "what": "harbour meeting", "type": "meeting",
+             "context": "On Friday Mara had lunch.", "derivation": "stated", "when": "On Friday",
+             "who": [{"ref": "m1", "rel": "PARTICIPATES_IN"}]},
+            {"o": 2, "class": "EVENT", "what": "harbour meeting", "type": "meeting",
+             "context": "Tobin Vale came by last Monday.", "derivation": "stated", "when": "last Monday",
+             "who": [{"ref": "m2", "rel": "PARTICIPATES_IN"}]},
+        ],
+    }
+
+
+_SAME_WHAT_TEXT = "On Friday Mara had lunch. Tobin Vale came by last Monday."
+
+
+def _committed_asserts(result):
+    calls = []
+
+    class TX:
+        def run(self, q, **p):
+            calls.append(p)
+
+    document = {"id": result.file_result["artmind_id"]}
+    ing._write_relation_observations(TX(), result.relationships, document, result.observations, recorded_at="t")
+    key_of = {o["id"]: str(o["key"]) for o in result.observations}
+    return [(key_of[c["src"]], key_of[c["tgt"]], c["rel_type"]) for c in calls]
+
+
+def test_role_edges_commit_to_their_own_occasion(run_extract):
+    result = run_extract(_SAME_WHAT_TEXT, call1_for=_same_what_call1, document_date="2025-03-12")
+    assert result.staged is not None
+    assert len([o for o in result.observations if o["entity_class"] == "EVENT"]) == 2
+    asserts = _committed_asserts(result)
+    by_person = {src: tgt for src, tgt, rel in asserts if rel == "PARTICIPATES_IN"}
+    assert by_person, asserts
+    mara = next(k for k in by_person if "mara" in k.lower())
+    tobin = next(k for k in by_person if "tobin" in k.lower())
+    assert "2025-03-07" in by_person[mara]
+    assert "2025-03-10" in by_person[tobin]
+    roles = [r for r in result.relationships if r["rel_type"] == "PARTICIPATES_IN"]
+    assert roles and all(r.get("source_observation_id") and r.get("target_observation_id") for r in roles)
+
+
+def test_a_linking_document_with_an_empty_vocabulary_warns_once(run_extract, monkeypatch):
+    from loguru import logger
+
+    seen: list[str] = []
+    sink = logger.add(lambda m: seen.append(str(m)), level="WARNING")
+    monkeypatch.setattr(vocab_model, "load", lambda domain: vocab_model.Vocabulary(domain, []))
+    try:
+        run_extract("We met at the harbour.", call1={"occasions": []}, document_date="2025-03-12")
+    finally:
+        logger.remove(sink)
+    hits = [m for m in seen if "vocabulary" in m.lower() and "journal" in m]
+    assert len(hits) == 1

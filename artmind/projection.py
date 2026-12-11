@@ -929,7 +929,7 @@ def _edge_agg(agg: dict) -> dict:
     `role` / `_derivation` / `stated_count` / `inferred_count`."""
     if agg.get("_derivation"):
         return agg
-    return {**agg, "stated_count": None, "inferred_count": None}
+    return {**agg, "role": None, "stated_count": None, "inferred_count": None}
 
 
 def _relation_groups_batch(tx, keys: list[tuple[str, str, str]]) -> tuple[list[dict], list[dict]]:

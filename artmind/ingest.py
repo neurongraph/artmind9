@@ -4141,8 +4141,13 @@ def _build_observations(
     schema: dict,
     document: dict,
     counts: dict | None = None,
+    entity_observation_ids: dict[tuple[str, str], str] | None = None,
 ) -> tuple[list[dict], dict[str, dict[str, int]]]:
     """Turn this document version's extraction output into Observation props.
+
+    `entity_observation_ids`, when given, is filled with (chunk id, staged entity id) -> the
+    id of the observation that entity became (one observation may serve several entities
+    when a repeat folds), so a relationship can name its endpoints outright.
 
     Returns (observations, dropped): a property key the entity's class does not declare is
     dropped (spec 2026-11-15 §2.2), counted in `dropped` as {class: {key: count}} (never values).
@@ -4245,6 +4250,8 @@ def _build_observations(
         # Two chunks asserting the same identity produce the same id only when
         # they ARE the same chunk; within one chunk, a repeated entity is one
         # observation, not several.
+        if entity_observation_ids is not None and entity.get("id"):
+            entity_observation_ids[(chunk_id, entity["id"])] = observation["id"]
         if observation["id"] in seen:
             continue
         seen.add(observation["id"])
@@ -4525,7 +4532,13 @@ def extract_kg(
             logger.error("{}", file_result["kg_error"])
             _restore_extraction_cache(stash, chunk_data_dir, doc_sha256)
             return None
-    interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
+        if not linking_vocab.entries:
+            logger.warning(
+                "{}: domain {!r} has an empty vocabulary ({}); linking proposes every name. "
+                "Run `artmind vocabulary propose --domain {}` first.",
+                registered_path.name, domain, vocab_model.vocabulary_file(domain), domain,
+            )
+    interpreted =(_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
     try:
         if chunks_only or linking:
             raise _ChunksOnly
@@ -5130,9 +5143,19 @@ def extract_kg(
                 logger.info("Document entity: {} {!r} {} = {} (from the document)", cls, name, prop, own_date)
 
     date_counts: dict = {}
+    entity_obs_ids: dict[tuple[str, str], str] = {}
     all_observations, dropped_props = _build_observations(
         all_entities, all_properties, canonical_names, schema, document, counts=date_counts,
+        entity_observation_ids=entity_obs_ids if linking else None,
     )
+    if linking:
+        # Two occasions of one chunk can share a name: a linked edge names its endpoints by
+        # observation id, never by (chunk, name) (the commit would pick the first).
+        for rel in all_relationships:
+            cid = rel.get("chunk_id")
+            src, tgt = entity_obs_ids.get((cid, rel.get("source_id"))), entity_obs_ids.get((cid, rel.get("target_id")))
+            if src and tgt:
+                rel["source_observation_id"], rel["target_observation_id"] = src, tgt
     if dropped_props:
         file_result["dropped_property_values"] = dropped_props
 

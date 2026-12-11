@@ -70,6 +70,13 @@ def test_batch_write_sends_and_sets_role_and_derivation():
     assert "interpreted_count" not in cypher
 
 
+def test_open_mode_per_instance_role_never_reaches_the_edge():
+    tx = Recorder()
+    agg = _group_relations([{"rel_type": "X", "other_key": "k", "role": "boss", "doc_id": "d", "chunk_id": "c"}])[("X", "k")]
+    projection._write_relates_to_batch(tx, [{"src": "a", "tgt": "b", "rel_type": "X", **projection._edge_agg(agg)}])
+    assert tx.calls[0][1]["rows"][0]["role"] is None
+
+
 def test_open_mode_edge_sends_no_role_or_derivation():
     tx = Recorder()
     agg = _group_relations([{"rel_type": "X", "other_key": "k", "doc_id": "d", "chunk_id": "c"}])[("X", "k")]
