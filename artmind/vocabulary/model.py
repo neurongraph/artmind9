@@ -170,7 +170,9 @@ def load(domain: str) -> Vocabulary:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise VocabularyError(f"{path}: cannot be read -- {exc}") from exc
-    entries = data.get("entries") or [] if isinstance(data, dict) else None
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if isinstance(data, dict) and entries is None:
+        entries = []
     if not isinstance(data, dict) or data.get("format") != FORMAT or not isinstance(entries, list):
         raise VocabularyError(f"{path}: expected format {FORMAT} with an entries list")
     if data.get("domain") != domain:

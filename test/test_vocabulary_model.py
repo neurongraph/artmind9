@@ -107,6 +107,13 @@ def test_bad_scalar_values_are_refused(voc_dir, extra, message):
         model.load("journal")
 
 
+@pytest.mark.parametrize("entries", [{}, 0])
+def test_non_list_entries_are_refused(voc_dir, entries):
+    _write(voc_dir, {"format": 1, "domain": "journal", "entries": entries})
+    with pytest.raises(VocabularyError, match="entries list"):
+        model.load("journal")
+
+
 def test_file_for_another_domain_is_refused(voc_dir):
     _write(voc_dir, {"format": 1, "domain": "banking", "entries": []})
     with pytest.raises(VocabularyError, match="domain"):
