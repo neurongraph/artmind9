@@ -55,9 +55,9 @@ def test_by_number_includes_sub_clauses(calls):
     assert "ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq" in cypher
     assert out["document"]["id"] == "doc1"
     assert [r["id"] for r in out["rows"]] == ["doc1_001_p01"]
-    assert all("text" not in r for r in out["rows"])
+    assert "text" not in out
     assert out["rows"][0]["char_start"] == 0 and out["rows"][0]["char_end"] == 10
-    assert out["text"] == "0123456789"
+    assert out["rows"][0]["text"] == "0123456789"
     assert out["truncated"] is False and out["rows_total"] == 1
 
 
@@ -82,14 +82,63 @@ def test_by_path_fragment_also_searches_the_chunk_header_path(calls):
 def test_overlapping_passages_are_joined_without_repeating_text(calls):
     calls.state["passages"] = [P1, P2]
     out = gq.part_passages(["contracts"], "msa.md", number="12")
-    assert out["text"] == "0123456789\n\nabcdef"
+    assert [r["text"] for r in out["rows"]] == ["0123456789", "abcdef"]
     assert [r["id"] for r in out["rows"]] == ["doc1_001_p01", "doc1_001_p02"]
+
+
+def test_reattached_table_header_is_trimmed_with_the_overlap(calls):
+    chunk = "".join(chr(97 + i % 26) for i in range(150))
+    p1 = {**P1, "char_start": 0, "char_end": 100, "text": chunk[0:100]}
+    p2 = {**P2, "char_start": 80, "char_end": 150, "text": "|h|\n|-|\n" + chunk[80:150]}
+    calls.state["passages"] = [p1, p2]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert "".join(r["text"] for r in out["rows"]) == chunk[0:150]
+
+
+def test_reattached_header_is_kept_on_the_first_passage_of_a_chunk(calls):
+    p1 = {**P1, "char_start": 10, "char_end": 16, "text": "|h|\n|-|\nabcdef"}
+    p2 = {**P2, "chunk_id": "doc1_002", "char_start": 0, "char_end": 4, "text": "wxyz"}
+    calls.state["passages"] = [p1, p2]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert [r["text"] for r in out["rows"]] == ["|h|\n|-|\nabcdef", "wxyz"]
+
+
+def test_reattached_header_is_dropped_after_an_earlier_passage_of_the_chunk(calls):
+    p1 = {**P1, "char_start": 0, "char_end": 10, "text": "0123456789"}
+    p2 = {**P2, "char_start": 10, "char_end": 16, "text": "|h|\n|-|\nabcdef"}
+    calls.state["passages"] = [p1, p2]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert out["rows"][1]["text"] == "abcdef"
+
+
+def test_a_part_payload_cut_by_the_output_budget_keeps_row_text(calls, tmp_path):
+    import json as _json
+
+    from artmind import result_store
+
+    ps = [{**P1, "id": f"doc1_001_p{i:02d}", "seq": i, "char_start": i * 100, "char_end": i * 100 + 100,
+           "text": "x" * 100} for i in range(1, 11)]
+    calls.state["passages"] = ps
+    payload = gq.part_passages(["contracts"], "msa.md", number="12")
+    out, n, shown, handle = result_store.fit(payload, 2500, lambda v: _json.dumps(v), "rows", tmp_path)
+    assert handle and 0 < len(out["rows"]) < 10
+    assert all(r["text"] == "x" * 100 for r in out["rows"])
+    assert out["next"] == f"artmind query page {handle} --from {len(out['rows'])}"
+    assert result_store.load(tmp_path, handle)["rows"][-1]["text"] == "x" * 100
+
+
+def test_sections_present_are_sorted(calls):
+    calls.state["passages"] = []
+    calls.state["status_row"] = {"total": 4, "current": 4, "sections": ["2", "12", "1"]}
+    out = gq.part_passages(["contracts"], "msa.md", number="9")
+    assert any("sections present: 1, 2, 12" in w for w in out["warnings"])
 
 
 def test_passages_of_different_chunks_are_not_trimmed(calls):
     other = {**P2, "chunk_id": "doc1_002", "id": "doc1_002_p01"}
     calls.state["passages"] = [P1, other]
-    assert gq.part_passages(["contracts"], "msa.md", number="12")["text"] == "0123456789\n\n6789abcdef"
+    rows = gq.part_passages(["contracts"], "msa.md", number="12")["rows"]
+    assert [r["text"] for r in rows] == ["0123456789", "6789abcdef"]
 
 
 def test_needs_exactly_one_of_number_or_path(calls):

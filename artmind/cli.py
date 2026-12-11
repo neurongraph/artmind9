@@ -4484,8 +4484,8 @@ def query_document_history(domain: tuple, document_name: str, known_as_of: str |
 def query_part(domain: tuple, document: str, number: str | None, path: str | None, compact: bool) -> None:
     """A clause, section, step or row of one document, by number or path.
 
-    Returns the document's passages in that section, in order, and their joined `text`
-    (overlap between passages trimmed; `rows` carry ids, offsets and sections, no text).
+    Returns the document's passages in that section as `rows`, in order. Each row's `text` has
+    the overlap with the previous one removed, so concatenating the rows' text gives the section.
     `--number 12` also returns passages starting inside 12.1, 12.3.1 ... A section that
     continues into a later chunk is found by `--path` (it also matches the chunk's header
     path), but `--number` only sees passages that carry the number (until parts, plan P5).

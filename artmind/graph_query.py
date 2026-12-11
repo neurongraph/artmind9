@@ -2852,22 +2852,28 @@ def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str
     return None, [f"no document named {name!r} in {', '.join(domains)}"], {"closest": closest}
 
 
-def _join_part_text(passages: list[dict]) -> str:
-    """The passages' texts in order. Within one chunk, a passage that starts before the previous
-    one ended (a plain-cut overlap, a reattached table header) drops the repeated leading chars."""
-    pieces: list[str] = []
+def _trim_part_texts(passages: list[dict]) -> list[str]:
+    """Each passage's text with what an earlier passage of the same chunk already showed removed.
+    A passage's text is its source span `[char_start, char_end)` plus, when it starts mid-table, the
+    table header re-attached in front (`ingest.reattach_table_headers`), so `prefix` is the header's
+    length; a later passage of the chunk drops the header and the span's overlap with the previous
+    one. The first passage of a chunk keeps its header."""
+    texts: list[str] = []
     prev_chunk, prev_end = None, None
     for p in passages:
         text = p.get("text") or ""
         start, end = p.get("char_start"), p.get("char_end")
-        if (p.get("chunk_id") == prev_chunk and isinstance(start, int) and isinstance(prev_end, int)
-                and start < prev_end):
-            text = text[prev_end - start:]
-        if text:
-            pieces.append(text)
+        if p.get("chunk_id") == prev_chunk and isinstance(prev_end, int) and isinstance(start, int):
+            prefix = max(len(text) - (end - start), 0) if isinstance(end, int) else 0
+            text = text[prefix + max(prev_end - start, 0):]
+        texts.append(text)
         prev_chunk = p.get("chunk_id")
         prev_end = end if isinstance(end, int) else None
-    return "\n\n".join(pieces)
+    return texts
+
+
+def _section_sort_key(value) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", str(value))), str(value)
 
 
 def part_passages(
@@ -2879,8 +2885,10 @@ def part_passages(
     its sub-clauses (`12` holds `12.1`, `12.3.1`); a clause that continues into a later chunk is
     only seen by `number` where a passage there carries the number. `path` is a case-insensitive
     fragment of the chunk's `header_path` joined to the passage's `section_path`, so it also finds
-    a section continuing into a later chunk. Passages come in document order; `text` joins them
-    (overlap trimmed) and the rows carry ids, offsets and sections but no text. Part identity
+    a section continuing into a later chunk. Rows are the passages in document order; each row's
+    `text` has what the previous passage of its chunk already showed removed (overlap and a
+    re-attached table header), so concatenating the rows' text gives the section; the payload has
+    no top-level `text`, so the output budget cuts and pages whole rows. Part identity
     (class, type, members, citations, versions) is added when parts are extracted (plan P5)."""
     from artmind import passages as passage_module
 
@@ -2901,7 +2909,6 @@ def part_passages(
         "rows": [],
         "rows_total": 0,
         "truncated": False,
-        "text": "",
         "warnings": warnings,
         **extra,
     }
@@ -2949,10 +2956,10 @@ def part_passages(
         {"docId": doc["id"], "limit": PART_MAX_PASSAGES, **params},
     )
     found = [r["passage"] for r in rows]
-    out["rows"] = [{k: v for k, v in p.items() if k != "text"} for p in found]
+    out["rows"] = [{**{k: v for k, v in p.items() if k != "text"}, "text": text}
+                   for p, text in zip(found, _trim_part_texts(found))]
     out["rows_total"] = rows[0].get("total", len(found)) if rows else 0
     out["truncated"] = out["rows_total"] > len(found)
-    out["text"] = _join_part_text(found)
     if not found:
         what = f"no section {number}" if number else f"no section matching {path!r}"
         state = _run_read_query(
@@ -2971,7 +2978,7 @@ def part_passages(
             out["warnings"].append(
                 "passages predate structure-aware splitting; run `artmind ingest embed-passages`")
         else:
-            sections = ", ".join(str(s) for s in row.get("sections") or [])
+            sections = ", ".join(str(s) for s in sorted(row.get("sections") or [], key=_section_sort_key))
             out["warnings"].append(
                 f"{what} in this document" + (f"; sections present: {sections}" if sections else ""))
     return out
