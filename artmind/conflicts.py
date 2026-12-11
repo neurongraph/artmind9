@@ -62,14 +62,16 @@ def candidate_pairs(
     # expand_domain_family), so a parent like `banking` reaches its concrete
     # children here and cross-child pairing works as intended.
     #
-    # Identity (spec 2026-11-15 §5.3): a `category` class is never a candidate on either
+    # Identity (spec 2026-11-15 §5.3): a `category` or `part` class is never a candidate on either
     # side (`$categories`: domain -> its category classes), and two occasions pair only on
     # the same day (`sameas.identity_refusal`, the rule `sameas.propose` applies).
     from artmind import sameas
-    from artmind.schema_validate import classes_with_identity
+    from artmind.schema_validate import classes_with_identity, classes_without_identity_tools
 
     schemas = {d: sameas._schema_for(d) for d in domains}
-    categories = {d: sorted(classes_with_identity(schemas[d], "category")) for d in domains}
+    # Never paired: categories (shared labels) and parts (keyed by place, spec 2026-12-10 §7.1).
+    categories = {d: sorted(classes_with_identity(schemas[d], "category")
+                            | classes_without_identity_tools(schemas[d])) for d in domains}
     categories = {d: c for d, c in categories.items() if c}
     seen: set[tuple[str, str]] = set()
     scored: list[tuple[float, float, dict]] = []

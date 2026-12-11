@@ -94,6 +94,8 @@ def identity_refusal(
         if domain not in schemas:
             schemas[domain] = load(domain) or {}
         ident = class_identity(schemas[domain], cls)
+        if ident == "part":
+            return f"identity:part ({cls})"
         if ident == "category":
             return f"identity:category ({cls})"
         if ident == "occasion":

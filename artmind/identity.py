@@ -57,9 +57,9 @@ def twin_groups(rows: list[dict], schema: dict | None = None) -> list[dict]:
     does not declare, or a domain without a schema, still twins: a warning is cheap, a
     missed duplicate is not."""
     if schema is not None:
-        from artmind.schema_validate import classes_with_identity
+        from artmind.schema_validate import classes_with_identity, classes_without_identity_tools
 
-        gated = classes_with_identity(schema, "occasion", "category")
+        gated = classes_with_identity(schema, "occasion", "category") | classes_without_identity_tools(schema)
         rows = [r for r in rows if (r.get("entity") or {}).get("entity_class") not in gated]
     groups: dict[tuple, dict] = {}
     for row in rows:

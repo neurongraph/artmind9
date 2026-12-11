@@ -285,3 +285,29 @@ def test_schema_for_parses_a_schema_once_until_it_changes(tmp_path, monkeypatch)
     os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 10**9))
     assert sameas.identity_refusal(("a", "PERSON", "pj"), [("b", "PERSON", "pj")]) == "identity:category (PERSON)"
     assert reads == ["pj", "pj"]
+
+
+# ── identity: part (spec 2026-12-10 §7.1) ────────────────────────────────────
+
+PART_SCHEMA = {"entity_types": {
+    "PERSON": {"kind": "recurrent"},
+    "PROVISION": {"kind": "recurrent", "identity": "part", "types": ["rule"]},
+}}
+
+
+def test_twins_skip_part_classes():
+    rows = [
+        {"entity": {"_id": "a", "name": "Escalation", "entity_class": "PROVISION"}},
+        {"entity": {"_id": "b", "name": "Escalation", "entity_class": "PROVISION"}},
+    ]
+    assert identity.twin_groups(rows, schema=PART_SCHEMA) == []
+
+
+def test_sameas_refuses_parts():
+    refusal = sameas.identity_refusal(("Escalation", "PROVISION", "d"), [("Escalation", "PROVISION", "d")],
+                                      schema_for=lambda d: PART_SCHEMA)
+    assert refusal == "identity:part (PROVISION)"
+
+
+def test_vocabulary_classes_exclude_parts():
+    assert canonicalize.named_classes(PART_SCHEMA) == {"PERSON"}
