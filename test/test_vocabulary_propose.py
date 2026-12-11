@@ -69,7 +69,7 @@ def test_existing_entries_are_updated_not_duplicated_and_rejections_stick():
         Entry(id="v-m", name="Mara Quill", entity_class="PERSON", status="accepted"),
         Entry(id="v-t", name="Tobin Vale", entity_class="PERSON", status="rejected"),
     ])
-    res, _ = run([(answer(("Mara Quill", "PERSON", ["Mara"]), ("Tobin Vale", "PERSON", ["Tobin"])), DOCS[:1]),
+    res, _ = run([(answer(("Mara Quill", "PERSON", ["Mara"]), ("Tobin Vale", "PERSON", [])), DOCS[:1]),
                   (answer(("Mara Q", "PERSON", []), ("Tobin", "PERSON", [])), DOCS[1:2])], vocab)
     m = res.vocabulary.get("v-m")
     assert m.status == "accepted" and m.aliases == [] and set(m.proposed_aliases) == {"Mara", "Mara Q"}
@@ -100,3 +100,148 @@ def test_admit_result_passes_check_and_does_not_change_the_input():
                  vocab)
     model.check(res.vocabulary)
     assert [e.id for e in vocab.entries] == ["v-x"]
+
+
+def _groups(things_by_doc, docs):
+    cands = []
+    for things, window in things_by_doc:
+        c, _ = propose.candidates_from_answer(answer(*things), classes=["PERSON"], documents=window, stems=[])
+        cands += c
+    return propose.group(cands, docs)
+
+
+def test_a_shared_surname_or_first_name_does_not_chain_two_people():
+    docs = [Document("a", "a", "Mara Quill and Jon Quill came. Mara Lee too."),
+            Document("b", "b", "Quill spoke. Mara Lee left. Jon Quill and Mara Quill sat.")]
+    groups = _groups([([("Mara Quill", "PERSON", ["Quill"]), ("Jon Quill", "PERSON", ["Quill"]),
+                        ("Mara Lee", "PERSON", ["Mara"])], docs)], docs)
+    assert sorted(g.name for g in groups) == ["Jon Quill", "Mara Lee", "Mara Quill"]
+
+
+def test_a_bare_name_joins_its_only_owner_and_ambiguous_bare_names_stay_apart():
+    docs = [Document("a", "a", "Mara Quill and Mara Lee and Tobin Vale. Tobin and Mara spoke."),
+            Document("b", "b", "Tobin Vale. Mara. Tobin.")]
+    groups = _groups([([("Mara Quill", "PERSON", []), ("Mara Lee", "PERSON", []), ("Tobin Vale", "PERSON", [])],
+                       docs[:1]),
+                      ([("Mara", "PERSON", []), ("Tobin", "PERSON", [])], docs[1:])], docs)
+    by = {g.name: g for g in groups}
+    assert sorted(by) == ["Mara", "Mara Lee", "Mara Quill", "Tobin Vale"]
+    assert set(by["Tobin Vale"].forms) == {"tobin vale", "tobin"}
+
+
+def test_bare_names_from_several_windows_with_no_owner_form_one_group():
+    docs = [Document("a", "a", "Tobin came."), Document("b", "b", "Tobin left.")]
+    groups = _groups([([("Tobin", "PERSON", [])], docs[:1]), ([("Tobin", "PERSON", [])], docs[1:])], docs)
+    assert [g.name for g in groups] == ["Tobin"]
+
+
+def test_a_common_word_form_counts_only_where_written_as_given():
+    docs = [Document("a", "a", "Will Rees came. He will go."), Document("b", "b", "We will see. Will Rees left."),
+            Document("c", "c", "Nothing will happen.")]
+    res = propose.admit(_groups([([("Will Rees", "PERSON", ["Will"])], docs)], docs), docs, SCHEMA,
+                        Vocabulary("journal", []))
+    assert res.vocabulary.entries[0].documents == 2
+    docs2 = [Document("a", "a", "Will Rees came. He will go."), Document("c", "c", "Nothing will happen.")]
+    res = propose.admit(_groups([([("Will Rees", "PERSON", ["Will"])], docs2)], docs2), docs2, SCHEMA,
+                        Vocabulary("journal", []))
+    assert res.stats["document_scoped"] == 1
+
+
+def test_documents_are_normalised_once(monkeypatch):
+    calls = []
+    real = propose.normalise
+    monkeypatch.setattr(propose, "normalise", lambda t: calls.append(1) or real(t))
+    docs = [Document(str(i), "s", f"Tobin Vale {i}") for i in range(5)]
+    before = len(calls)
+    for _ in range(3):
+        [d.normalised for d in docs]
+    assert len(calls) - before <= 5
+
+
+def test_a_group_matching_two_entries_prefers_equal_name_and_adds_no_owned_form():
+    vocab = Vocabulary("journal", [
+        Entry(id="v-a", name="Tobin", entity_class="PERSON", status="pending", aliases=["Tobin Vale"]),
+        Entry(id="v-z", name="Tobin Vale", entity_class="PERSON", status="pending"),
+        Entry(id="v-b", name="Tobe", entity_class="PERSON", status="accepted", proposed_aliases=["Tobi"]),
+    ])
+    docs = [Document("t", "t", "Tobi Tobin Vale")]
+    c, _ = propose.candidates_from_answer(answer(("Tobin Vale", "PERSON", ["Tobin", "Tobi", "Toby"])),
+                                          classes=["PERSON"], documents=docs + [Document("u", "u", "Toby")], stems=[])
+    res = propose.admit(propose.group(c, docs), docs, SCHEMA, vocab)
+    z = res.vocabulary.get("v-z")
+    assert z.documents == 1
+    assert "Tobin" not in z.aliases and "Tobi" not in z.aliases and "Tobin Vale" not in z.aliases
+    assert [e.id for e in res.vocabulary.entries] == ["v-a", "v-z", "v-b"]
+    model.check(res.vocabulary)
+
+
+def test_a_group_prefers_an_accepted_entry_over_a_pending_one_when_no_name_is_equal():
+    vocab = Vocabulary("journal", [
+        Entry(id="v-1", name="Tobin V", entity_class="PERSON", status="pending", aliases=["Tobin"]),
+        Entry(id="v-2", name="Toby Vale", entity_class="PERSON", status="accepted", aliases=["Tobin"]),
+    ])
+    docs = [Document("a", "a", "Tobin came."), Document("b", "b", "Tobin left.")]
+    c, _ = propose.candidates_from_answer(answer(("Tobin", "PERSON", [])), classes=["PERSON"], documents=docs,
+                                          stems=[])
+    res = propose.admit(propose.group(c, docs), docs, SCHEMA, vocab)
+    assert res.vocabulary.get("v-2").documents == 2 and res.vocabulary.get("v-1").documents == 0
+
+
+def test_a_group_matches_an_accepted_entrys_proposed_alias():
+    vocab = Vocabulary("journal", [Entry(id="v-m", name="Mara Quill", entity_class="PERSON", status="accepted",
+                                         proposed_aliases=["Mara"])])
+    docs = [Document("a", "a", "Mara came."), Document("b", "b", "Mara left.")]
+    c, _ = propose.candidates_from_answer(answer(("Mara", "PERSON", [])), classes=["PERSON"], documents=docs,
+                                          stems=[])
+    res = propose.admit(propose.group(c, docs), docs, SCHEMA, vocab)
+    assert [e.id for e in res.vocabulary.entries] == ["v-m"] and res.stats["updated"] == 1
+
+
+def test_a_form_listed_by_two_groups_neither_matches_nor_joins_an_entry():
+    docs = [Document("a", "a", "Mara Quill and Mara Lee."), Document("b", "b", "Mara Quill met Mara Lee.")]
+    groups = _groups([([("Mara Quill", "PERSON", ["Mara"]), ("Mara Lee", "PERSON", ["Mara"])], docs)], docs)
+    res = propose.admit(groups, docs, SCHEMA, Vocabulary("journal", []))
+    by = {e.name: e for e in res.vocabulary.entries}
+    assert set(by) == {"Mara Quill", "Mara Lee"} and res.stats["added"] == 2
+    assert all(e.aliases == [] for e in by.values())
+
+
+def test_a_prefixed_kin_word_is_kin_and_never_joins_two_names():
+    docs = [Document("a", "a", "My dad and Rex Lane went out."), Document("b", "b", "My dad met Ola Finch.")]
+    c1, _ = propose.candidates_from_answer(answer(("Rex Lane", "PERSON", ["my dad"])), classes=["PERSON"],
+                                           documents=docs[:1], stems=[])
+    c2, _ = propose.candidates_from_answer(answer(("Ola Finch", "PERSON", ["my dad"])), classes=["PERSON"],
+                                           documents=docs[1:], stems=[])
+    assert c1[0].kin_forms == ["my dad"]
+    assert sorted(g.name for g in propose.group(c1 + c2, docs)) == ["Ola Finch", "Rex Lane"]
+
+
+def test_malformed_answers_are_counted():
+    docs = [Document("a", "a", "Mara Quill came. Mum too.")]
+    kw = dict(classes=["PERSON"], documents=docs, stems=[])
+    c, d = propose.candidates_from_answer(answer(("Mara Quill", "PERSON", "Mara")), **kw)
+    assert [x.forms for x in c] == [["Mara Quill"]] and d == {"malformed": 1}
+    c, d = propose.candidates_from_answer({"things": "Mara Quill"}, **kw)
+    assert c == [] and d == {"malformed": 1}
+    c, d = propose.candidates_from_answer(answer(("  ", "PERSON", [])), **kw)
+    assert c == [] and d == {"malformed": 1}
+    c, d = propose.candidates_from_answer(answer(("Mum", "PERSON", [])), **kw)
+    assert c == [] and d == {"kin_only": 1}
+
+
+def test_name_and_spelling_do_not_depend_on_order():
+    import random
+
+    docs = [Document("a", "a", "tobin vale and Tobin Vale and TOBIN VALE.")]
+    cands = []
+    for raw in ["Tobin Vale", "tobin vale", "Tobin Vale", "TOBIN VALE", "tobin vale"]:
+        c, _ = propose.candidates_from_answer(answer((raw, "PERSON", [])), classes=["PERSON"], documents=docs,
+                                              stems=[])
+        cands += c
+    outs = set()
+    for seed in range(6):
+        shuffled = cands[:]
+        random.Random(seed).shuffle(shuffled)
+        outs.add(repr([(g.name, sorted(g.forms.items())) for g in propose.group(shuffled, docs)]))
+    assert len(outs) == 1
+    assert propose.group(cands, docs)[0].name == "Tobin Vale"
