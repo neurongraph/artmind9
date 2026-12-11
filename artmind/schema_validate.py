@@ -387,10 +387,18 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
     return errors
 
 
+#: Keys a `types:` map entry may carry (spec 2026-12-10 §7.5).
+TYPE_ENTRY_KEYS = ("family",)
+
+
 def class_types(decl: dict | None) -> list[str]:
-    """The class's declared `type` values (spec 2026-11-15 §5.3): the closed `types:` list, else
-    the illustrative `type_examples:`. The one reader; empty when neither is a list."""
+    """The class's declared `type` values (spec 2026-11-15 §5.3, 2026-12-10 §7.5): the closed
+    `types:` (a list, or a map of type -> {family}), else the illustrative `type_examples:`.
+    The one reader; empty when neither is declared."""
     decl = decl if isinstance(decl, dict) else {}
+    types = decl.get("types")
+    if isinstance(types, dict) and types:
+        return [str(t) for t in types]
     for key in ("types", "type_examples"):
         value = decl.get(key)
         if isinstance(value, list) and value:
@@ -404,12 +412,41 @@ def type_key(value) -> str:
     return re.sub(r"[\s-]+", "_", str(value).strip().lower())
 
 
+def type_family(decl: dict | None, value) -> str | None:
+    """The family a declared type names (spec 2026-12-10 §7.5), matched by `type_key`; None
+    when the type is undeclared, declared in a list, or declares no family."""
+    types = decl.get("types") if isinstance(decl, dict) else None
+    if not isinstance(types, dict):
+        return None
+    wanted = type_key(value)
+    for name, entry in types.items():
+        if type_key(name) == wanted and isinstance(entry, dict):
+            family = entry.get("family")
+            return str(family) if family else None
+    return None
+
+
 def _types_errors(decl: dict, where: str) -> list[str]:
-    """`types:` is a closed list: non-empty, of names, and not beside `type_examples:`."""
+    """`types:` is a closed list, or a map of type -> {family: NAME}; non-empty, and not
+    beside `type_examples:`."""
     errors = []
     if "types" in decl:
         value = decl["types"]
-        if not isinstance(value, list) or not value or not all(isinstance(v, str) and v.strip() for v in value):
+        if isinstance(value, dict):
+            if not value:
+                errors.append(f"{where}.types: must be a non-empty list or map of type names")
+            for name, entry in value.items():
+                if entry is None:
+                    continue
+                if not isinstance(entry, dict):
+                    errors.append(f"{where}.types.{name}: must be a map of {{family: NAME}}, not {entry!r}")
+                    continue
+                for key in entry:
+                    if key not in TYPE_ENTRY_KEYS:
+                        errors.append(f"{where}.types.{name}: unknown key {key!r}; expected one of {list(TYPE_ENTRY_KEYS)}")
+                if "family" in entry and not (isinstance(entry["family"], str) and entry["family"].strip()):
+                    errors.append(f"{where}.types.{name}.family: must be a non-empty name")
+        elif not isinstance(value, list) or not value or not all(isinstance(v, str) and v.strip() for v in value):
             errors.append(f"{where}.types: must be a non-empty list of type names, e.g. [device, food]")
         if "type_examples" in decl:
             errors.append(f"{where}: declares both `types` and `type_examples`; keep `types` (the closed list)")

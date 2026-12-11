@@ -35,3 +35,42 @@ def test_identity_tools_apply_to_every_kind_but_part():
 def test_meta_describes_every_identity():
     meta = sv.load_meta()
     assert set(meta["identities"]) == set(sv.IDENTITIES)
+
+
+# ── Task 3: types with families ──────────────────────────────────────────────
+
+MAP_TYPES = {"kind": "recurrent", "identity": "part",
+             "types": {"approval_threshold": {"family": "authority"},
+                       "operational_limit": {"family": "limit"},
+                       "reminder": {}}}
+
+
+def test_class_types_reads_the_map_form():
+    assert sv.class_types(MAP_TYPES) == ["approval_threshold", "operational_limit", "reminder"]
+
+
+def test_class_types_still_reads_lists():
+    assert sv.class_types({"types": ["a", "b"]}) == ["a", "b"]
+    assert sv.class_types({"type_examples": ["x"]}) == ["x"]
+
+
+def test_type_family():
+    assert sv.type_family(MAP_TYPES, "Approval Threshold") == "authority"
+    assert sv.type_family(MAP_TYPES, "reminder") is None
+    assert sv.type_family(MAP_TYPES, "unknown") is None
+    assert sv.type_family({"types": ["a"]}, "a") is None
+
+
+def test_map_types_validate():
+    assert sv.validate_schema(_schema(P=MAP_TYPES), META) == []
+
+
+@pytest.mark.parametrize("types, fragment", [
+    ({}, "non-empty"),
+    ({"a": "authority"}, "map of {family: NAME}"),
+    ({"a": {"family": ""}}, "family"),
+    ({"a": {"colour": "red"}}, "unknown key"),
+])
+def test_bad_map_types_are_errors(types, fragment):
+    errors = sv.validate_schema(_schema(P={"kind": "recurrent", "types": types}), META)
+    assert any(fragment in e for e in errors), errors

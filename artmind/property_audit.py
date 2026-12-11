@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 from artmind.atomic_dir import is_scratch
-from artmind.schema_validate import type_key
+from artmind.schema_validate import class_types, type_key
 from artmind.observations import OBSERVATION_OWN_KEYS, RESERVED_PREFIX, declared_property_keys
 
 REQUIRED_FILL = 0.95
@@ -208,8 +208,7 @@ def _type_rows(schema: dict, tally: _Tally) -> list[dict]:
     types = schema.get("entity_types") if isinstance(schema, dict) else None
     out = []
     for cls, decl in (types.items() if isinstance(types, dict) else []):
-        listed = {type_key(t) for t in (decl.get("types") or [])} if isinstance(decl, dict) \
-            and isinstance(decl.get("types"), list) else set()
+        listed = {type_key(t) for t in class_types(decl)} if isinstance(decl, dict) and decl.get("types") else set()
         if not listed or not tally.per_class.get(cls):
             continue
         values = tally.type_values.get(cls, Counter())
