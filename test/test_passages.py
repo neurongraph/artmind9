@@ -1,6 +1,6 @@
 import pytest
 
-from artmind import passages as P
+from artmind import passages as P, structure
 
 
 def para(n, word="alpha"):
@@ -62,7 +62,7 @@ def test_deterministic():
 
 def test_split_key_and_ids(monkeypatch):
     monkeypatch.setattr(P, "passage_chars", lambda: 900)
-    assert P.split_key() == f"{P.SPLIT_VERSION}:900"
+    assert P.split_key() == f"{P.SPLIT_VERSION}.{structure.STRUCTURE_VERSION}:900"
     assert P.passage_id("doc_003", 2) == "doc_003_p02"
 
 
@@ -79,7 +79,7 @@ def test_passage_rows_carry_chunk_fields(monkeypatch):
         "id": "d1_001_p01", "chunk_id": "d1_001",
         "props": {"id": "d1_001_p01", "chunk_id": "d1_001", "doc_id": "d1", "_domain": "papers",
                   "seq": 1, "char_start": 0, "char_end": 10, "text": "Some text.",
-                  "context": "My Paper > Intro", "_split_key": f"{P.SPLIT_VERSION}:1200",
+                  "context": "My Paper > Intro", "_split_key": f"{P.SPLIT_VERSION}.{structure.STRUCTURE_VERSION}:1200",
                   "_valid_from": "2026-01-01"},
     }]
 
@@ -150,7 +150,7 @@ def test_passage_rows_carry_section_fields_and_the_new_split_version():
     assert props["section_path"] == "12 Liability"
     assert props["section_number"] == "12"
     assert "12.1" in props["section_numbers"]
-    assert props["_split_key"].startswith("2:")
+    assert props["_split_key"].startswith("2.")
 
 
 def test_unstructured_rows_have_no_section_fields():
@@ -170,3 +170,21 @@ def test_structured_passages_never_exceed_the_size_or_come_out_empty():
             assert p.text.strip()
             assert doc[p.char_start:p.char_end].strip()
             assert p.char_end - p.char_start <= size
+
+
+def test_a_section_that_fits_stays_whole_when_a_previous_sibling_is_packed():
+    doc = ("## 9 Intro\n\n" + para(40, "intro") + "\n\n## 10 Staff\n\n"
+           "**Department Head:** " + para(20, "head") + "\n\n**Deputy:** " + para(20, "dep") + "\n")
+    out = P.split(doc, 400)
+    start = doc.index("## 10 Staff")
+    holder = [p for p in out if p.char_start <= start < p.char_end][0]
+    assert holder.char_end == len(doc.rstrip())          # all of section 10 is in one passage
+    assert all(len(p.text) <= 400 for p in out)
+
+
+def test_a_heading_never_stands_alone_before_a_long_piece():
+    doc = "## 1 Scope\n\n### 1.1 Detail\n\n" + para(120, "long")
+    out = P.split(doc, 300)
+    assert len(out) >= 2
+    assert out[0].text.startswith("## 1 Scope")
+    assert "### 1.1 Detail" in out[0].text

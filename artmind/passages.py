@@ -16,7 +16,8 @@ from artmind.md_tables import reattach_table_headers
 
 #: Bump whenever the splitting rules change; passages cut under another
 #: version are rebuilt by the sweep (`_split_key` on each passage).
-#: 2: cuts follow the structure tree (spec 2026-12-10 §6.2)
+#: 2: cuts follow the structure tree (spec 2026-12-10 §6.2). Part of `split_key()` beside
+#: `structure.STRUCTURE_VERSION`.
 SPLIT_VERSION = 2
 DEFAULT_CHARS = 1200
 OVERLAP_CHARS = 150
@@ -46,8 +47,9 @@ def passage_chars() -> int:
 
 
 def split_key() -> str:
-    """What a passage was cut under: the rules' version and the target size."""
-    return f"{SPLIT_VERSION}:{passage_chars()}"
+    """What a passage was cut under: the splitting rules' and the structure parser's versions, and
+    the target size (a parser change moves node boundaries, so it re-cuts too)."""
+    return f"{SPLIT_VERSION}.{structure.STRUCTURE_VERSION}:{passage_chars()}"
 
 
 def passage_id(chunk_id: str, seq: int) -> str:
@@ -120,35 +122,80 @@ _BOUNDARY_KINDS = (structure.SECTION, structure.NUMBERED, structure.TITLED_LIST,
                    structure.TABLE)
 
 
-def _structured_spans(chunk_text: str, target: int, nodes) -> list[tuple[int, int]]:
-    """Cut at node starts; pack consecutive pieces while they fit `target`; split a piece longer
-    than `target` the plain way."""
-    starts = sorted({n.start for n in nodes if n.kind in _BOUNDARY_KINDS} | {0})
-    bounds = starts + [len(chunk_text)]
-    pieces = [(a, b) for a, b in zip(bounds, bounds[1:]) if chunk_text[a:b].strip()]
+def _trimmed_len(text: str, start: int, end: int) -> int:
+    s, e = _trim(text, start, end)
+    return e - s
+
+
+def _structured_spans(chunk_text: str, target: int, nodes: list[structure.Node]) -> list[tuple[int, int]]:
+    """Cut at node starts and pack by node: the widest boundary node starting at a piece, when it
+    fits `target`, is one unit that is never split (it starts a new passage when it does not fit
+    beside the passage being built). A piece longer than `target` is split the plain way, from
+    the start of the passage being built when that began at a node enclosing it (so a heading
+    leads the first plain passage); its last fragment may take following small pieces."""
+    text = chunk_text
+    bnodes = [n for n in nodes if n.kind in _BOUNDARY_KINDS]
+    widest: dict[int, int] = {}
+    for n in bnodes:
+        widest[n.start] = max(widest.get(n.start, 0), n.end)
+    bounds = sorted(set(widest) | {0}) + [len(text)]
+    pieces = [(a, b) for a, b in zip(bounds, bounds[1:]) if text[a:b].strip()]
     spans: list[tuple[int, int]] = []
     current: tuple[int, int] | None = None
+    lead: int | None = None                  # start of current's last piece when it only opens a node too big to fit
+    skip_to = 0
+
     for a, b in pieces:
-        if _trim(chunk_text, a, b)[1] - _trim(chunk_text, a, b)[0] > target:
-            if current:
-                spans.append(current)
-                current = None
-            spans.extend((a + s, a + e) for s, e in _plain_spans(chunk_text[a:b], target))
+        if a < skip_to:                      # inside a unit already taken whole
             continue
-        if current and _trim(chunk_text, current[0], b)[1] - _trim(chunk_text, current[0], b)[0] <= target:
-            current = (current[0], b)
+        end = b
+        node_end = widest.get(a, 0)
+        if node_end > b and _trimmed_len(text, a, node_end) <= target:
+            end = node_end                   # the whole node fits: one unit
+            skip_to = node_end
+        opens = node_end > end               # a node too big to fit begins here
+        if _trimmed_len(text, a, end) > target:
+            start = a
+            if current:
+                if widest.get(current[0], 0) >= end:
+                    start = current[0]       # the heading travels with the long piece
+                    current, lead = None, None
+                elif lead is not None and lead > current[0] and widest.get(lead, 0) >= end:
+                    start = lead
+                    spans.append((current[0], lead))
+                    current, lead = None, None
+                else:
+                    spans.append(current)
+                    current, lead = None, None
+            plain = [(start + s, start + e) for s, e in _plain_spans(text[start:end], target)]
+            spans.extend(plain[:-1])
+            current = plain[-1] if plain else None
+        elif current and _trimmed_len(text, current[0], end) <= target:
+            current = (current[0], end)
+            lead = a if opens else None
         else:
             if current:
-                spans.append(current)
-            current = (a, b)
+                moved = lead if lead is not None and lead > current[0] else None
+                if moved is not None and _trimmed_len(text, moved, end) <= target:
+                    spans.append((current[0], moved))
+                    a = moved                # the lead-in goes on with the node it opens
+                else:
+                    spans.append(current)
+            current = (a, end)
+            lead = a if opens else None
     if current:
         spans.append(current)
-    trimmed = (_trim(chunk_text, s, e) for s, e in spans)
+    trimmed = (_trim(text, s, e) for s, e in spans)
     return [(s, e) for s, e in trimmed if e > s]
 
 
-def _section_of(nodes, start: int, end: int) -> tuple[str | None, str | None, tuple[str, ...]]:
-    """(path, number, numbers) of a passage spanning [start, end)."""
+def _section_of(nodes: list[structure.Node], start: int, end: int
+                ) -> tuple[str | None, str | None, tuple[str, ...]]:
+    """(path, number, numbers) of a passage spanning [start, end): the path and number of the
+    node it starts in (the innermost with a path / the innermost numbered one; None before the
+    first heading), and `numbers` = that number then every numbered section starting inside the
+    passage, so a later sibling packed into it is found by number but never sets `number`.
+    Relies on `structure.parse` order (outer before inner)."""
     enclosing = [n for n in nodes if n.start <= start < n.end]
     path = next((n.path for n in reversed(enclosing) if n.path), None)
     numbered = [n for n in enclosing if n.kind == structure.NUMBERED]
@@ -160,6 +207,7 @@ def _section_of(nodes, start: int, end: int) -> tuple[str | None, str | None, tu
 
 
 def _split_plain(chunk_text: str, target: int) -> list[Passage]:
+    """Passages from the plain cut alone, with no section fields (text without structure)."""
     spans = _plain_spans(chunk_text, target)
     texts = reattach_table_headers([chunk_text[s:e] for s, e in spans])
     return [Passage(i, s, e, t) for i, ((s, e), t) in enumerate(zip(spans, texts), start=1)]
