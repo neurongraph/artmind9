@@ -4538,7 +4538,7 @@ def extract_kg(
                 "Run `artmind vocabulary propose --domain {}` first.",
                 registered_path.name, domain, vocab_model.vocabulary_file(domain), domain,
             )
-    interpreted =(_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
+    interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
     try:
         if chunks_only or linking:
             raise _ChunksOnly
