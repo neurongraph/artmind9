@@ -136,3 +136,39 @@ def call2(text: str, schema: dict, entities: list[dict]) -> str:
         'Return JSON only:\n{"relationships": [{"source": "m1", "target": "o1", "name": "<NAME>", '
         '"derivation": "stated", "context": "<sentence>"}]}',
     ])
+
+
+def document_call(described: list[dict], ambiguous: list[dict], named: list[tuple[str, str]],
+                  context_block: str = "") -> str:
+    """The narrowed document call (spec 2026-12-10 §6.7): who each described person is, when the
+    document itself says, and which full name an ambiguous short name stands for. `named` is
+    `(class, name)` pairs (N1..), `described` rows `{name, class, context}` (D1..), `ambiguous`
+    rows `{name, class, options}` (A1..). The answer indices are these numbers."""
+    named_lines = [f"  N{i} {cls} {name}" for i, (cls, name) in enumerate(named, start=1)]
+    described_lines = [
+        f"  D{i} {d['class']} \"{d['name']}\"" + (f"  from: {d['context']}" if d.get("context") else "")
+        for i, d in enumerate(described, start=1)]
+    ambiguous_lines = [
+        f"  A{i} {a['class']} \"{a['name']}\"  could be: " + " | ".join(a["options"])
+        for i, a in enumerate(ambiguous, start=1)]
+    sections = []
+    if context_block:
+        sections.append(context_block)
+    sections.append(
+        "DOCUMENT NAMES. You settle, from what the whole document says, who people are that one chunk "
+        "described without a name and which full name a short name stands for. Never guess.")
+    sections.append("NAMED IN THIS DOCUMENT:\n" + ("\n".join(named_lines) or "  (none)"))
+    if described_lines:
+        sections.append("DESCRIBED (not named where they appear):\n" + "\n".join(described_lines))
+    if ambiguous_lines:
+        sections.append("AMBIGUOUS SHORT NAMES:\n" + "\n".join(ambiguous_lines))
+    sections.append(
+        "Rules:\n"
+        "- For each D, answer the N it is when the document itself says so, else null.\n"
+        "- For each A, answer the N of the option it stands for when the document itself says so, "
+        "else null.\n"
+        "- Answer null unless the document itself says who it is. Never a name outside the list.")
+    sections.append(
+        'Return JSON only:\n{"described": [{"d": 1, "is": "N3"}], "ambiguous": [{"a": 1, "is": "N2"}]}\n'
+        'Use null for "is" when the document does not say.')
+    return "\n\n".join(sections)

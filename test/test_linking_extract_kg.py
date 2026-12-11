@@ -22,6 +22,8 @@ MEETING = {"o": 1, "class": "EVENT", "what": "harbour meeting", "type": "meeting
 
 
 def _kind(prompt: str) -> str:
+    if "DOCUMENT NAMES." in prompt:
+        return "document"
     if "KNOWN ENTITIES" in prompt:
         return "call1"
     if "RELATIONSHIP NAMES" in prompt:
@@ -64,7 +66,8 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
 
     def run(text, *, schema=None, call1=None, raw1=None, call2=None, properties=None,
-            document_date=None, entities=None, name="a", call1_for=None, truncate_whole=False):
+            document_date=None, entities=None, name="a", call1_for=None, truncate_whole=False,
+            document=None):
         schema = dict(schema or _linking.SCHEMA)
         schema.setdefault("temporal", {"relative_anchor": "document.valid_from"})
         schemas = vault / "schemas"
@@ -88,6 +91,10 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
                 return _resolve_links(call1_for(prompt.split("TEXT:", 1)[1]), prompt), True
             if kind == "call1":
                 return (raw1 if raw1 is not None else _resolve_links(call1 or {}, prompt)), True
+            if kind == "document":
+                if isinstance(document, Exception):
+                    raise document
+                return (document if document is not None else {}), True
             if kind == "call2":
                 return call2 or {"relationships": []}, True
             if kind == "entities":
@@ -115,6 +122,7 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
             other_prompts=other,
             observations=read("observations.json"), relationships=read("relationships.json"),
             calls={k: sum(1 for kind, _ in prompts if kind == k) for k in ("call1", "call2")},
+            document_calls=sum(1 for kind, _ in prompts if kind == "document"),
             drops_file_exists=drops_path.exists(),
             drops_json=json.loads(drops_path.read_text()) if drops_path.exists() else None,
         )

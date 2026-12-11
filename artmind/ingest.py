@@ -4319,6 +4319,58 @@ def _prepared_note(md_file: Path) -> bool:
     return bool(stamp) and note_output.body_sha(body) == stamp
 
 
+def _document_names(all_entities: list[dict], schema: dict, *, model: str, debug_dir: Path,
+                    context_block: str = "") -> tuple[dict[str, str], dict[str, str], object]:
+    """The document's name folding in linking mode (spec 2026-12-10 §6.7): the code fold of
+    `linking.document.fold_variants`, then, only when the document has described people or
+    short names code left ambiguous, ONE narrowed call (`document_names`). Returns
+    `(canonical names, reveals, drops)`: raw name -> canonical for the document-scoped names,
+    described raw name -> named canonical name, and the call's drops. The call is an
+    improvement, never a reason to refuse the file: a provider failure leaves the code fold alone."""
+    from artmind.linking import prompts as linking_prompts
+    from artmind.linking.check import Drops, check_document
+    from artmind.linking.document import fold_variants
+    from artmind.schema_validate import class_identity
+
+    mapping, ambiguous = fold_variants(all_entities, schema)
+    described: list[dict] = []
+    seen_described: set[tuple[str, str]] = set()
+    for e in all_entities:
+        if e.get("_described") and e.get("name") and (e.get("entity_class"), e["name"]) not in seen_described:
+            seen_described.add((e.get("entity_class"), e["name"]))
+            context = e.get("context")
+            context = context[0] if isinstance(context, list) and context else context or ""
+            described.append({"name": e["name"], "class": e.get("entity_class") or "", "context": str(context)})
+    drops = Drops()
+    reveals: dict[str, str] = {}
+    if not described and not ambiguous:
+        return mapping, reveals, drops
+    named = sorted({
+        (e.get("entity_class") or "", mapping.get(e["name"], e["name"]))
+        for e in all_entities
+        if e.get("name") and not e.get("_described") and (e.get("_vocabulary_id") or e.get("_scope") == "document")
+        and class_identity(schema, e.get("entity_class") or "") == "name"
+    })
+    if not named:
+        return mapping, reveals, drops
+    prompt = linking_prompts.document_call(described, ambiguous, named, context_block)
+    try:
+        answer, ok = _llm_extract("document_names", model, prompt, debug_dir)
+    except Exception as e:
+        logger.warning("  document_names call failed ({}); names stay as the code folded them", e)
+        return mapping, reveals, drops
+    if not ok:
+        logger.warning("  document_names call failed; names stay as the code folded them")
+        return mapping, reveals, drops
+    reveals, folds, drops = check_document(answer, described, ambiguous, named)
+    for raw, target in list(mapping.items()):  # a variant folded onto an ambiguous short name follows it
+        if target in folds:
+            mapping[raw] = folds[target]
+    for raw, target in folds.items():
+        mapping[raw] = target
+    return mapping, reveals, drops
+
+
 def _write_drops(drops, debug_dir: Path, file_result: dict, name: str) -> None:
     """The document's linking drops (`linking.check.Drops`): the items to
     `<debug_dir>/drops.json` (private, under `logs/`, never staging), the counts onto the job
@@ -5133,6 +5185,20 @@ def extract_kg(
                 done.name, "; ".join(done.folded),
             )
 
+    # Linking mode: the document's name variants fold by code, and one narrowed call settles
+    # described people and the short names code left ambiguous (spec §6.7).
+    document_reveals: dict[str, str] = {}
+    if linking and not chunks_only:
+        folded, document_reveals, call_drops = _document_names(
+            all_entities, schema, model=text_model, debug_dir=llm_debug_dir,
+            context_block=_document_context(1),
+        )
+        for raw, target in folded.items():
+            canonical_names.setdefault(raw, target)
+        if call_drops.counts:
+            document_drops.extend(call_drops)
+            _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
+
     # The document's own entity's date, from the document: each chunk fills it
     # from its own passage, and one far from the definition guesses (a contract
     # term's start date for a change note's own date). A defined term
@@ -5166,6 +5232,17 @@ def extract_kg(
         entity_observation_ids=entity_obs_ids if linking else None,
         scope_token=_document_scope_token(doc_kg_dir.name) if linking else None,
     )
+    if linking and document_reveals:
+        # A described person the document names: the key of the named person's observation.
+        for obs in all_observations:
+            if not obs.get("_described") or obs.get("name") not in document_reveals:
+                continue
+            target = document_reveals[obs["name"]]
+            named_obs = next((o for o in all_observations
+                              if not o.get("_described") and o.get("entity_class") == obs.get("entity_class")
+                              and canonical_names.get(o.get("name"), o.get("name")) == target), None)
+            if named_obs is not None:
+                obs["_reveals"] = named_obs["key"]
     if linking:
         # Two occasions of one chunk can share a name: a linked edge names its endpoints by
         # observation id, never by (chunk, name) (the commit would pick the first).
@@ -5585,6 +5662,31 @@ def _record_now() -> str:
     return datetime.now(_datetime.timezone.utc).isoformat()
 
 
+def _key_tuple(key: str) -> tuple[str, str, str] | None:
+    parts = str(key).split("|")
+    return (parts[0], parts[1], parts[2]) if len(parts) == 3 else None
+
+
+def _propose_reveals(tx, observations: list[dict], title: str | None) -> int:
+    """One same-as proposal (`sameas.propose`, source `document`) for every distinct
+    (named key, described key) pair of the observations' `_reveals`. Returns how many were written."""
+    from artmind import sameas
+
+    pairs = {(o["_reveals"], o["key"]) for o in observations if o.get("_reveals") and o.get("key")}
+    written = 0
+    for named_key, described_key in sorted(pairs):
+        canonical, member = _key_tuple(named_key), _key_tuple(described_key)
+        if canonical is None or member is None:
+            continue
+        try:
+            if sameas.propose(tx, canonical, [member], source="document",
+                              reason=f"revealed in {title or 'the document'}"):
+                written += 1
+        except Exception as e:
+            logger.warning("same-as proposal for {} not written: {}", described_key, e)
+    return written
+
+
 def _commit_document_tx(tx, staged: dict, defer_rebuild: bool = False) -> dict:
     """Everything one document's commit does to the graph, in ONE transaction.
 
@@ -5749,6 +5851,12 @@ def _commit_document_tx(tx, staged: dict, defer_rebuild: bool = False) -> dict:
     summary["relationships"] = _write_relation_observations(
         tx, staged["relationships"], document, observations, recorded_at=recorded_at,
     )
+
+    # 5a. A described person the document names (`_reveals`) is proposed as the named person's
+    #     same-as member, never merged: the described key carries this document's scope token, so
+    #     the proposal is bounded to this document. A refused or failed proposal is logged and
+    #     never fails the commit.
+    summary["reveals_proposed"] = _propose_reveals(tx, observations, title)
 
     # 5b. A retired document stays retired (spec 2026-09-26 §15 A10): step 3
     #     moved its node back under :Document, so a lifecycle record for it moves the version

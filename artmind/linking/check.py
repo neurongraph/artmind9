@@ -365,3 +365,49 @@ def check_relationships(answers: list, chunk_text: str, schema: dict, entities: 
             derivation = _derivation(raw, chunk_text, text_n, interpreted, drops, f"{a['name']} {rel} {b['name']}")
             rels.append(_edge(a, b, rel, role, derivation, str(raw.get("context") or "")))
     return rels, drops
+
+
+def _n_index(value, size: int) -> int | None:
+    """The 0-based position of an `N<k>` answer within a list of `size`, else None."""
+    m = re.fullmatch(r"\s*N(\d+)\s*", str(value)) if value is not None else None
+    if m and 1 <= int(m.group(1)) <= size:
+        return int(m.group(1)) - 1
+    return None
+
+
+def check_document(answer, described: list[dict], ambiguous: list[dict],
+                   named: list[tuple[str, str]]) -> tuple[dict[str, str], dict[str, str], Drops]:
+    """`(reveals, folds, drops)` from the document call's answer (spec 2026-12-10 §6.7).
+    `reveals` maps a described raw name to the named canonical name it is; `folds` maps an
+    ambiguous raw name to the option chosen. A `null` answer is no answer, not a drop; an index
+    outside the lists, an `is` outside the named list, another class, or (ambiguous) a name that
+    is not among the options is dropped."""
+    drops = Drops()
+    reveals: dict[str, str] = {}
+    folds: dict[str, str] = {}
+    if not isinstance(answer, dict):
+        drops.add("malformed", item="document answer")
+        return reveals, folds, drops
+    for key, rows, label in (("described", described, "d"), ("ambiguous", ambiguous, "a")):
+        for raw in _list(answer.get(key), drops):
+            if not isinstance(raw, dict):
+                drops.add("malformed", item=key)
+                continue
+            number = raw.get(label)
+            pos = int(number) - 1 if isinstance(number, int) and not isinstance(number, bool) else None
+            if pos is None or not 0 <= pos < len(rows):
+                drops.add("bad_link", item=f"{label} {number}")
+                continue
+            row = rows[pos]
+            if raw.get("is") in (None, ""):
+                continue
+            n = _n_index(raw.get("is"), len(named))
+            if n is None:
+                drops.add("bad_link", item=str(raw.get("is")))
+                continue
+            cls, name = named[n]
+            if cls != row["class"] or (key == "ambiguous" and name not in row["options"]):
+                drops.add("bad_link", item=str(raw.get("is")))
+                continue
+            (reveals if key == "described" else folds)[row["name"]] = name
+    return reveals, folds, drops

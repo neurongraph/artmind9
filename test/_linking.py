@@ -38,3 +38,7 @@ def vocabulary() -> Vocabulary:
         Entry("v-00000004", "Ash Ren", "PERSON", "accepted", narrator=True),
         Entry("v-00000005", "Old Name", "PERSON", "rejected"),
     ])
+
+
+#: `SCHEMA` where a surname folds onto a full name (`surname_classes:`).
+SURNAME_SCHEMA = {**SCHEMA, "surname_classes": ["PERSON"]}
