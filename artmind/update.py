@@ -217,7 +217,9 @@ def _find_existing_entity(
     session, name: str, entity_class: str, domain: str, occurs_on: str | None = None
 ) -> dict | None:
     """The projected entity already holding this identity, if any. `occurs_on` is the
-    fact's date token for an `identity: occasion` class (`_occasion_token`), part of its key."""
+    fact's date token for an `identity: occasion` class (`_occasion_token`), part of its key.
+    (It never matches a document-scoped entity -- its key carries a `#d-...` token; a user fact
+    creates an unscoped one.)"""
     from artmind.observations import aggregate_key, entity_id
 
     eid = entity_id(aggregate_key(name, entity_class, domain, occurs_on=occurs_on))

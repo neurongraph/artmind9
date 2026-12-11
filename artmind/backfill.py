@@ -355,7 +355,7 @@ def _fill_folder(w: dict, *, domain: str, schema: dict, scoped: dict, targets: d
         return row
     # Only the observations that got a value are re-derived; every other one stays as it was.
     filled = [o for o in observations if o.get("id") in values]
-    redone, dropped = retime_observations(filled, document, schema)
+    redone, dropped = retime_observations(filled, document, schema, folder_name=folder.name)
     redone_by_id = {o["id"]: o for o in redone}
     new = [redone_by_id.get(o.get("id"), o) if o.get("id") in values else o for o in observations]
     # Recheck right before the write: the worker or another command may have written the folder

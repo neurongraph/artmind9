@@ -28,6 +28,7 @@ with the rebuild deferred, then the domain's projection is rebuilt once.
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -83,7 +84,12 @@ def _linking_times(obs: dict, source: str, doc_from, doc_to) -> dict:
             "_valid_time_of_day": obs.get("_valid_time_of_day"), "_doc_valid_to": None}
 
 
-def retime_observations(observations: list[dict], document: dict, schema: dict) -> tuple[list[dict], dict]:
+_STORED_SCOPE_RE = re.compile(r"#(d-[0-9a-f]{10})$")
+
+
+def retime_observations(
+    observations: list[dict], document: dict, schema: dict, folder_name: str | None = None,
+) -> tuple[list[dict], dict]:
     """(`observations` with valid time re-derived and undeclared keys dropped, {observation id:
     {dropped key: value}}): the decisions `ingest._build_observations` + `build_observation` make.
 
@@ -98,10 +104,15 @@ def retime_observations(observations: list[dict], document: dict, schema: dict) 
     `key` rebuilt as ingest builds it: an `identity: occasion` class keys on its name and day,
     its `canonical_name` stripped of any date (`strip_occasion_date`; `name` stays verbatim)
     (spec 2026-11-15 §5.2). A table row keeps its mapping's declared key (plan question 21).
-    Observation ids never change, so the rebuild moves a node's key in place."""
+    Observation ids never change, so the rebuild moves a node's key in place.
+
+    A document-scoped observation (`_scope: document`, P4b) keeps its document token in the key
+    unless it now has a date token (an undated occasion the class's own property dated): then it
+    loses `_scope` and takes the date token. `folder_name` (the staging folder's name) gives the
+    token; when absent the token already in the stored key is kept."""
     from artmind.observations import (
         aggregate_key, class_kind, declared_property_keys, filter_declared, key_string, occasion_token,
-        strip_occasion_date,
+        scope_token, strip_occasion_date,
     )
     from artmind.schema_validate import class_identity
     from artmind.temporal import _entity_temporal_mapping
@@ -149,7 +160,17 @@ def retime_observations(observations: list[dict], document: dict, schema: dict) 
                 # As ingest names it: no date in the name, the date token in the key; `name` stays verbatim.
                 name_part = new["canonical_name"] = strip_occasion_date(name_part)
                 occurs_on = occasion_token(new.get("_valid_from"), new.get("_valid_precision"))
-            new["key"] = key_string(aggregate_key(name_part, cls, obs.get("_domain") or "", occurs_on=occurs_on))
+            scope = None
+            if obs.get("_scope") == "document":
+                if occurs_on:
+                    new.pop("_scope", None)  # dated now: the date token keys it
+                elif folder_name:
+                    scope = scope_token(folder_name)
+                else:
+                    m = _STORED_SCOPE_RE.search(str(obs.get("key") or "").split("|")[0])
+                    scope = m.group(1) if m else None
+            new["key"] = key_string(
+                aggregate_key(name_part, cls, obs.get("_domain") or "", occurs_on=occurs_on, scope=scope))
         out.append(new)
     return out, dropped
 
@@ -209,7 +230,8 @@ def retime_folder(doc_kg_dir: Path, schema: dict, *, write: bool = True) -> dict
         new_document.update(dates)
 
     observations = _load_json(doc_kg_dir / "observations.json", [])
-    new_observations, dropped = retime_observations(observations, new_document, schema)
+    new_observations, dropped = retime_observations(
+        observations, new_document, schema, folder_name=doc_kg_dir.name)
     counts = Counter(k for d in dropped.values() for k in d)
 
     # Chunks carry the document's window and their own day (spec 2026-11-15 §5.1).

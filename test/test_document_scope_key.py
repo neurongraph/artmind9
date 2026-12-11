@@ -93,3 +93,48 @@ def test_merge_observations_keeps_the_scoped_key():
     key = (f"raj doe{SCOPE_SEP}{TOKEN}", "PERSON", "journal")
     merged = merge_observations([a, b], override_key=key)
     assert merged["props"]["key"] == key_string(key)
+
+
+# ── retime keeps the token (P4b Task 1 review) ───────────────────────────────────────────────────
+
+FOLDER = "2025-03-12~abc123def456"
+
+
+def _retime(obs, schema=_linking.SCHEMA, folder=FOLDER, document=None):
+    from artmind.retime import retime_observations
+
+    new, _ = retime_observations([obs], document or DOCUMENT, schema, folder_name=folder)
+    return new[0]
+
+
+def test_retime_keeps_a_scoped_persons_key():
+    obs = _build(_entity("Raj Doe", "PERSON", _scope="document"), scope=scope_token(FOLDER))
+    assert _retime(obs)["key"] == obs["key"]
+    assert _retime(obs)["_scope"] == "document"
+
+
+def test_retime_without_a_folder_keeps_the_stored_token():
+    obs = _build(_entity("Raj Doe", "PERSON", _scope="document"), scope=scope_token(FOLDER))
+    assert _retime(obs, folder=None)["key"] == obs["key"]
+
+
+def test_retime_keeps_an_undated_occasion_scoped():
+    obs = _build(_entity("team meeting", "EVENT", _when=_when(None)), scope=scope_token(FOLDER))
+    after = _retime(obs)
+    assert after["key"] == obs["key"] == f"team meeting#{scope_token(FOLDER)}|EVENT|journal"
+    assert after["_scope"] == "document"
+
+
+def test_an_occasion_that_becomes_dated_loses_its_scope():
+    obs = _build(_entity("team meeting", "EVENT", _when=_when(None), held_on="2025-03-10"),
+                 scope=scope_token(FOLDER))
+    obs = {k: v for k, v in obs.items()}
+    obs["held_on"] = "2025-03-10"  # the class's own date property now gives a date
+    after = _retime(obs)
+    assert after["key"] == "team meeting~2025-03-10|EVENT|journal"
+    assert "_scope" not in after
+
+
+def test_retime_of_an_open_mode_observation_is_unchanged():
+    obs = _build(_entity("Raj Doe", "PERSON"), scope=None)
+    assert _retime(obs)["key"] == "raj doe|PERSON|journal"
