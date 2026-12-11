@@ -396,7 +396,9 @@ GOLDEN_OPEN = json.loads((Path(__file__).parent / "data" / "linking_open_golden.
 @pytest.fixture()
 def open_ingest_prompts(run_extract):
     open_schema = {k: v for k, v in _linking.SCHEMA.items() if k != "extraction"}
-    result = run_extract(NOTE, schema=open_schema, entities=[{"id": "e1", "name": "Mara Quill", "entity_class": "PERSON"}],
+    result = run_extract(NOTE, schema=open_schema, entities=[{"id": "e1", "name": "Mara Quill", "entity_class": "PERSON"},
+                                   {"id": "e2", "name": "harbour meeting", "entity_class": "EVENT"}],
+                         properties=[{"id": "e2", "properties": {"held_on": "2025-01-05"}}],
                          document_date="2025-03-12")
     return SimpleNamespace(prompts=[p for _, p in result.prompts], result=result)
 
