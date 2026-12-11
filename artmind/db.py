@@ -295,6 +295,10 @@ def _create_schema(cursor: sqlite3.Cursor) -> None:
     # count; P4a). Counts only, never text; NULL for an open-mode file.
     if "drops" not in existing:
         cursor.execute("ALTER TABLE ingestion_job_files ADD COLUMN drops TEXT")
+    # How many document-scoped names a linking-mode extraction proposed (P4b; a count,
+    # never text; NULL for an open-mode file).
+    if "proposed_names" not in existing:
+        cursor.execute("ALTER TABLE ingestion_job_files ADD COLUMN proposed_names INTEGER")
 
     # Phase 2 dropped path/filename-derived identity (logical_id) for
     # frontmatter-carried `artmind_id`, and Phase 5 shrank the row further

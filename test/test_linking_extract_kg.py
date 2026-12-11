@@ -491,3 +491,18 @@ def test_a_linking_document_with_an_empty_vocabulary_warns_once(run_extract, mon
         logger.remove(sink)
     hits = [m for m in seen if "vocabulary" in m.lower() and "journal" in m]
     assert len(hits) == 1
+
+
+def test_proposed_names_counts_the_distinct_document_scoped_keys(run_extract):
+    text = "Mara met Pell Rowan at the harbour."
+    result = run_extract(text, call1={"mentions": [
+        {"m": 1, "span": "Mara", "link": "@Mara Quill"},
+        {"m": 2, "span": "Pell Rowan", "proposed": {"name": "Pell Rowan", "class": "PERSON"}}]})
+    scoped = {o["key"] for o in result.observations if "#d-" in o["key"].split("|")[0]}
+    assert len(scoped) == 1
+    assert result.file_result["proposed_names"] == 1
+
+
+def test_no_proposed_names_is_not_reported(run_extract):
+    result = run_extract(NOTE, call1={"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]})
+    assert "proposed_names" not in result.file_result

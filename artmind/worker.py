@@ -287,6 +287,7 @@ def _process_job(
                         date_counts=result.get("date_counts"),
                         preprocess=result.get("preprocess"),
                         drops=result.get("drops"),
+                        proposed_names=result.get("proposed_names"),
                     )
                 elif result.get("status") == "skipped":
                     # ingest_file already updated status to "skipped"

@@ -1223,6 +1223,7 @@ def ingest_sync(
     # One file rebuilds incrementally; a directory defers to one full rebuild.
     defer_rebuild = len(files) > 1 and not stage_only
     deferred_domains: set[str] = set()
+    proposed_by_domain: dict[str, int] = {}  # linking domains this run staged names for
     for f in files:
         try:
             if is_structured_source(f):
@@ -1277,6 +1278,9 @@ def ingest_sync(
                 if kg_ok and defer_rebuild and kg_work_was_done(result):
                     deferred_domains.add(effective_domain)
                 if kg_ok:
+                    proposed_by_domain[effective_domain] = (
+                        proposed_by_domain.get(effective_domain, 0) + int(result.get("proposed_names") or 0))
+                if kg_ok:
                     ok_count += 1
                 else:
                     fail_count += 1
@@ -1305,6 +1309,8 @@ def ingest_sync(
             summary = rebuild_projection(deferred_domain)
             logger.info("Projection rebuilt for {}: {}", deferred_domain, summary)
 
+    vocabulary_report, vocabulary_next = _vocabulary_report(proposed_by_domain)
+
     elapsed = time.monotonic() - t_batch
     logger.info(
         "═══ Sync ingest complete in {:.1f}s — ok={}, failed={}",
@@ -1317,7 +1323,31 @@ def ingest_sync(
         "elapsed_seconds": round(elapsed, 1), "stage_only": stage_only,
         "projection_rebuilt": sorted(deferred_domains), "effect": effect.to_json(),
         "warnings": promote_warnings,
+        **({"vocabulary": vocabulary_report} if vocabulary_report else {}),
+        **({"next": vocabulary_next} if vocabulary_next else {}),
     }, compact)
+
+
+def _vocabulary_report(proposed_by_domain: dict[str, int]) -> tuple[dict, str | None]:
+    """`ingest sync`'s `vocabulary` block: per linking domain the run touched, the pending entries
+    (after promotion) and the document-scoped names it proposed; plus the `next` that lists them.
+    Counts only. Never raises: a domain whose schema or vocabulary cannot be read is left out."""
+    from artmind.vocabulary import model as vocab_model, promote as vocab_promote
+
+    report: dict[str, dict] = {}
+    next_step = None
+    for domain in sorted(proposed_by_domain):
+        try:
+            if not vocab_promote.is_linking(domain):
+                continue
+            pending = sum(1 for e in vocab_model.load_for(domain).entries if e.status == "pending")
+        except Exception as e:
+            logger.warning("{}: vocabulary report skipped: {}", domain, e)
+            continue
+        report[domain] = {"pending": pending, "proposed_names": proposed_by_domain[domain]}
+        if pending and next_step is None:
+            next_step = f"artmind vocabulary list --domain {domain} --status pending"
+    return report, next_step
 
 
 @ingest.command("async")

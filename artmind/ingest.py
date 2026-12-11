@@ -5253,6 +5253,14 @@ def extract_kg(
                 rel["source_observation_id"], rel["target_observation_id"] = src, tgt
     if dropped_props:
         file_result["dropped_property_values"] = dropped_props
+    if linking:
+        # The document-scoped names this extraction proposed: distinct keys carrying a scope token.
+        from artmind.observations import SCOPE_SEP
+
+        file_result.pop("proposed_names", None)
+        scoped_keys = {o["key"] for o in all_observations if SCOPE_SEP in o["key"].split("|", 1)[0]}
+        if scoped_keys:
+            file_result["proposed_names"] = len(scoped_keys)
 
     # ── an unchanged note may not shrink to nothing (spec 2026-10-18 §3.2) ────
     # A model answering `[]` reports success, so the failed-step guard above
