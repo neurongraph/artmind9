@@ -188,3 +188,33 @@ def test_a_heading_never_stands_alone_before_a_long_piece():
     assert len(out) >= 2
     assert out[0].text.startswith("## 1 Scope")
     assert "### 1.1 Detail" in out[0].text
+
+
+def test_a_heading_leads_a_long_piece_with_trailing_whitespace_or_a_next_section():
+    for tail in ("\n", "\n\n## 2 Next\n\nshort body.\n"):
+        doc = "## 1 Scope\n\n### 1.1 Detail\n\n" + para(120, "long") + tail
+        out = P.split(doc, 300)
+        assert out[0].text.startswith("## 1 Scope"), tail
+        assert "### 1.1 Detail" in out[0].text, tail
+
+
+def _words(n, w):
+    return " ".join(f"{w}{i}." if i % 12 == 11 else f"{w}{i}" for i in range(n))
+
+
+def test_the_outermost_heading_leads_when_a_nested_unit_moves_on():
+    doc = ("## Intro\n\n" + _words(75, "g") + " " + _words(10, "h") + "\n\n## A\n\n### A1\n\n#### A1a\n\n"
+           + _words(60, "x") + "\n\n#### A1b\n\n" + _words(60, "y") + "\n\n### A2\n\n" + _words(60, "z") + "\n")
+    out = P.split(doc, 600)
+    holder = [p for p in out if p.char_start <= doc.index("#### A1a") < p.char_end][0]
+    assert holder.text.startswith("## A\n")
+
+
+def test_a_small_piece_inside_a_lead_does_not_drop_the_lead():
+    rows = lambda c, n: "\n".join(f"| {c}{i} | value {i} |" for i in range(n))
+    doc = ("## Intro\n\n" + _words(75, "g") + " " + _words(10, "h") + "\n\n### Scoring\n\n**Impact Scale:**\n\n"
+           "| a | b |\n|---|---|\n" + rows("r", 8) + "\n\n**Likelihood Scale:**\n\n| a | b |\n|---|---|\n"
+           + rows("s", 20) + "\n")
+    out = P.split(doc, 600)
+    holder = [p for p in out if p.char_start <= doc.index("**Impact Scale:**") < p.char_end][0]
+    assert holder.text.startswith("### Scoring")

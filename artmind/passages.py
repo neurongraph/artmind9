@@ -127,62 +127,85 @@ def _trimmed_len(text: str, start: int, end: int) -> int:
     return e - s
 
 
-def _structured_spans(chunk_text: str, target: int, nodes: list[structure.Node]) -> list[tuple[int, int]]:
-    """Cut at node starts and pack by node: the widest boundary node starting at a piece, when it
-    fits `target`, is one unit that is never split (it starts a new passage when it does not fit
-    beside the passage being built). A piece longer than `target` is split the plain way, from
-    the start of the passage being built when that began at a node enclosing it (so a heading
-    leads the first plain passage); its last fragment may take following small pieces."""
-    text = chunk_text
-    bnodes = [n for n in nodes if n.kind in _BOUNDARY_KINDS]
+def _widest_by_start(nodes: list[structure.Node]) -> dict[int, int]:
+    """For each position a boundary node starts at, the end of the widest one."""
     widest: dict[int, int] = {}
-    for n in bnodes:
-        widest[n.start] = max(widest.get(n.start, 0), n.end)
+    for n in nodes:
+        if n.kind in _BOUNDARY_KINDS:
+            widest[n.start] = max(widest.get(n.start, 0), n.end)
+    return widest
+
+
+def _node_holds(text: str, widest: dict[int, int], start: int, end: int) -> bool:
+    """Does the widest node starting at `start` reach the end of the piece ending at `end`?
+    Node ends are trimmed and piece ends are not, so compare with the trimmed end."""
+    return widest.get(start, 0) >= _trim(text, start, end)[1]
+
+
+def _units(text: str, target: int, widest: dict[int, int]) -> list[tuple[int, int, bool]]:
+    """The pieces between node starts as (start, end, opens): where the widest node starting at a
+    piece fits `target` the unit is that whole node (never split); `opens` marks a unit that only
+    begins a node too big to fit."""
     bounds = sorted(set(widest) | {0}) + [len(text)]
-    pieces = [(a, b) for a, b in zip(bounds, bounds[1:]) if text[a:b].strip()]
+    units: list[tuple[int, int, bool]] = []
+    skip_to = 0
+    for a, b in zip(bounds, bounds[1:]):
+        if a < skip_to or not text[a:b].strip():
+            continue
+        node_end = widest.get(a, 0)
+        end = b
+        if node_end > b and _trimmed_len(text, a, node_end) <= target:
+            end = node_end
+            skip_to = node_end
+        units.append((a, end, node_end > end))
+    return units
+
+
+def _short_lead(length: int, target: int) -> bool:
+    """Is `length` chars of text before a unit only a lead-in (a heading and its label lines)? At
+    most a quarter of `target`, so a plain cut that starts there still reaches into the unit."""
+    return length <= target // 4
+
+
+def _structured_spans(text: str, target: int, nodes: list[structure.Node]) -> list[tuple[int, int]]:
+    """Cut at node starts and pack by node: a unit (see `_units`) starts a new passage when it does
+    not fit beside the passage being built. A unit longer than `target` is split the plain way,
+    from the start of the heading that opened it when that is in the passage being built and only a
+    short lead-in (`_short_lead`, so the heading leads the first plain passage); its last fragment may take following small pieces."""
+    widest = _widest_by_start(nodes)
     spans: list[tuple[int, int]] = []
     current: tuple[int, int] | None = None
-    lead: int | None = None                  # start of current's last piece when it only opens a node too big to fit
-    skip_to = 0
-
-    for a, b in pieces:
-        if a < skip_to:                      # inside a unit already taken whole
-            continue
-        end = b
-        node_end = widest.get(a, 0)
-        if node_end > b and _trimmed_len(text, a, node_end) <= target:
-            end = node_end                   # the whole node fits: one unit
-            skip_to = node_end
-        opens = node_end > end               # a node too big to fit begins here
+    #: start of the outermost node, opened in `current`, that is too big to fit
+    lead: int | None = None
+    for a, end, opens in _units(text, target, widest):
         if _trimmed_len(text, a, end) > target:
-            start = a
+            begin = a
             if current:
-                if widest.get(current[0], 0) >= end:
-                    start = current[0]       # the heading travels with the long piece
-                    current, lead = None, None
-                elif lead is not None and lead > current[0] and widest.get(lead, 0) >= end:
-                    start = lead
+                if _node_holds(text, widest, current[0], end) and _short_lead(a - current[0], target):
+                    begin = current[0]       # the heading travels with the long piece
+                elif (lead is not None and lead > current[0] and _node_holds(text, widest, lead, end)
+                      and _short_lead(a - lead, target)):
+                    begin = lead
                     spans.append((current[0], lead))
-                    current, lead = None, None
                 else:
                     spans.append(current)
-                    current, lead = None, None
-            plain = [(start + s, start + e) for s, e in _plain_spans(text[start:end], target)]
+            plain = [(begin + s, begin + e) for s, e in _plain_spans(text[begin:end], target)]
             spans.extend(plain[:-1])
-            current = plain[-1] if plain else None
+            current, lead = (plain[-1] if plain else None), None
         elif current and _trimmed_len(text, current[0], end) <= target:
             current = (current[0], end)
-            lead = a if opens else None
+            if not (lead is not None and a < widest.get(lead, 0) and _short_lead(a - lead, target)):
+                lead = a if opens else None
         else:
+            begin = a
             if current:
-                moved = lead if lead is not None and lead > current[0] else None
-                if moved is not None and _trimmed_len(text, moved, end) <= target:
-                    spans.append((current[0], moved))
-                    a = moved                # the lead-in goes on with the node it opens
+                if lead is not None and lead > current[0] and _trimmed_len(text, lead, end) <= target:
+                    begin = lead             # the lead-in goes on with the node it opens
+                    spans.append((current[0], lead))
                 else:
                     spans.append(current)
-            current = (a, end)
-            lead = a if opens else None
+            current = (begin, end)
+            lead = begin if (opens or (begin < a and a < widest.get(begin, 0))) else None
     if current:
         spans.append(current)
     trimmed = (_trim(text, s, e) for s, e in spans)
