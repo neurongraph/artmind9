@@ -33,7 +33,8 @@ _LEADING_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?[ \t]+(\S.*)$")
 _TABLE = re.compile(r"^[ \t]*\|")
 _TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}")
 _BOLD_TITLE = re.compile(r"^\*\*(.+?)\*\*[ \t]*[.:\-–—]?")
-_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+_FRONT_MATTER_KEY = re.compile(r"^[A-Za-z_][\w-]*:")
 _BREAK = re.compile(r"^[ \t]*([-*_])([ \t]*\1){2,}[ \t]*$")
 #: A wholly bold paragraph is a title only when this short or ending in a full stop / colon.
 MAX_BARE_TITLE_WORDS = 8
@@ -78,36 +79,52 @@ def _lines(body: str) -> list[_Line]:
     return out
 
 
+def _clean_title(text: str) -> str:
+    """A title without emphasis markers inside it."""
+    return re.sub(r"\*\*|__", "", text).strip()
+
+
 def _bold_title(text: str) -> str | None:
     m = _BOLD_TITLE.match(text.strip())
     if not m:
         return None
-    title = m.group(1).strip().rstrip(".:").strip()
-    return title or None
+    return _clean_title(m.group(1).strip().rstrip(".:")) or None
 
 
-def _bare_paragraph_title(text: str) -> str | None:
-    """Title of a paragraph opening with bold. A wholly bold line counts only when it ends in a
-    full stop or colon inside the bold, or is short."""
+def _wholly_bold(text: str) -> bool:
     stripped = text.strip()
     m = _BOLD_TITLE.match(stripped)
+    return bool(m) and not stripped[m.end():].strip()
+
+
+def _bare_paragraph_title(text: str, single_line: bool) -> str | None:
+    """Title of a paragraph opening with bold. A wholly bold single line is a title only when it
+    is short or ends in a colon or question mark inside the bold (a long bold sentence is prose)."""
+    m = _BOLD_TITLE.match(text.strip())
     title = _bold_title(text)
     if not m or not title:
         return None
-    if not stripped[m.end():].strip():
+    if single_line and _wholly_bold(text):
         inner = m.group(1).strip()
-        if not (inner.endswith((".", ":")) or len(inner.split()) <= MAX_BARE_TITLE_WORDS):
+        if len(inner.split()) > MAX_BARE_TITLE_WORDS and not inner.endswith((":", "?")):
             return None
     return title
 
 
-def _skip_fence(lines: list["_Line"], i: int) -> int:
-    """Index after the fenced block opening at line `i` (or past the body when never closed)."""
-    marker = _FENCE.match(lines[i].text).group(1)
+def _fence_end(lines: list["_Line"], i: int) -> int:
+    """Index of the line closing the fence opened at line `i` (the last line when never closed):
+    the same character repeated at least as many times, nothing else."""
+    run = _FENCE.match(lines[i].text).group(1)
     for j in range(i + 1, len(lines)):
-        if lines[j].text.strip().startswith(marker):
-            return j + 1
-    return len(lines)
+        closing = lines[j].text.strip()
+        if closing and set(closing) == {run[0]} and len(closing) >= len(run):
+            return j
+    return len(lines) - 1
+
+
+def _skip_fence(lines: list["_Line"], i: int) -> int:
+    """Index after the fenced block opening at line `i`."""
+    return _fence_end(lines, i) + 1
 
 
 def _trim_end(body: str, start: int, end: int) -> int:
@@ -122,7 +139,7 @@ def parse(body: str) -> list[Node]:
     raw: list[dict] = []   # {kind, start, end, rank, number, title, indent}
     containers: list[dict] = []
     i, n = 0, len(lines)
-    if lines[0].text.rstrip() == "---":     # YAML front matter
+    if lines[0].text.rstrip() == "---" and n > 1 and _FRONT_MATTER_KEY.match(lines[1].text):  # YAML front matter
         for j in range(1, n):
             if lines[j].text.rstrip() == "---":
                 i = j + 1
@@ -189,14 +206,15 @@ def parse(body: str) -> list[Node]:
             j += 1
         nxt = _next_nonblank(lines, j + 1)
         bare = text.strip().strip("*_").strip()     # a bold label before a list is a title too
-        if bare.endswith(":") and j == i and nxt is not None and _is_list(lines[nxt].text):
+        wholly = _wholly_bold(text)
+        if (bare.endswith(":") or wholly) and j == i and nxt is not None and _is_list(lines[nxt].text):
             end_idx = _list_block_end(lines, nxt)
             raw.append({"kind": TITLED_LIST, "start": line.start, "end": lines[end_idx].end, "number": None,
-                        "title": bare.rstrip(":").strip().strip("*_").strip() or None})
+                        "title": _clean_title(bare.rstrip(".:" if wholly else ":")) or None})
             _add_list(raw, lines, nxt, end_idx)
             i = end_idx + 1
             continue
-        title = _bare_paragraph_title(text)
+        title = _bare_paragraph_title(text, j == i)
         if title:
             raw.append({"kind": TITLED_ITEM, "start": line.start, "end": lines[j].end, "number": None,
                         "title": title})
@@ -265,13 +283,16 @@ def _list_block_end(lines: list[_Line], i: int) -> int:
         text = lines[j].text
         if not text.strip():
             nxt = _next_nonblank(lines, j)
-            if nxt is None or _FENCE.match(lines[nxt].text) or not (
-                    _is_list(lines[nxt].text) or _indent(lines[nxt].text) > 0):
+            if nxt is None or not (_is_list(lines[nxt].text) or _indent(lines[nxt].text) > 0):
                 break
             j = nxt
             continue
         if _FENCE.match(text):
-            break
+            if _indent(text) == 0:
+                break
+            last = j = _fence_end(lines, j)     # an indented fence stays with its list item
+            j += 1
+            continue
         if _is_list(text) or (_indent(text) > 0 and not _HEADING.match(text)):
             last = j
             j += 1
@@ -282,10 +303,15 @@ def _list_block_end(lines: list[_Line], i: int) -> int:
 
 def _add_list(raw: list[dict], lines: list[_Line], first: int, last: int) -> None:
     items = []
-    for k in range(first, last + 1):
+    k = first
+    while k <= last:
+        if _FENCE.match(lines[k].text):
+            k = _fence_end(lines, k) + 1      # list-looking lines inside code are not items
+            continue
         m = _LIST.match(lines[k].text)
         if m and not _BREAK.match(lines[k].text):
             items.append((k, _indent(lines[k].text), m.group(2), m.group(3)))
+        k += 1
     for pos, (k, indent, marker, rest) in enumerate(items):
         end_line = last
         for k2, indent2, _, _ in items[pos + 1:]:

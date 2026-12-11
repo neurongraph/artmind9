@@ -123,9 +123,38 @@ def test_fenced_code_emits_nothing():
     assert [n.kind for n in unclosed] == [S.SECTION]
 
 
-def test_fence_ends_a_list_block():
-    nodes = S.parse("- a\n  ```\n  # c\n  ```\n- b\n")
+def test_indented_fence_stays_with_its_list_item():
+    body = "- a\n  ```\n  - x\n  ```\n- b"
+    nodes = S.parse(body)
     assert [n.kind for n in nodes] == [S.ITEM, S.ITEM]
+    assert "  - x\n  ```" in body[nodes[0].start:nodes[0].end]
+
+
+def test_fence_closes_only_on_a_run_at_least_as_long():
+    nodes = S.parse("````\n```\n# inner\n```\n````\n\n## After")
+    assert [(n.kind, n.title) for n in nodes] == [(S.SECTION, "After")]
+
+
+def test_front_matter_needs_a_key_on_line_two():
+    nodes = S.parse("---\n\n## Inner\n\n---\n\n## A")
+    assert [n.title for n in nodes] == ["Inner", "A"]
+
+
+def test_bold_paragraph_tail_is_not_a_title_and_inner_bold_is_stripped():
+    nodes = S.parse("For **Every New Customer**, verify:\n\n- a\n")
+    assert nodes[0].kind == S.TITLED_LIST and nodes[0].title == "For Every New Customer, verify"
+
+
+def test_wholly_bold_question_with_answer_is_a_titled_item():
+    q = "Q: What if I withdraw money early from the account, do I lose interest?"
+    nodes = S.parse(f"**{q}**  \nA: No, you keep it.")
+    assert [(n.kind, n.title) for n in nodes] == [(S.TITLED_ITEM, q)]
+
+
+def test_wholly_bold_line_before_a_list_is_a_titled_list():
+    nodes = S.parse("**Scenario A: Standing order set up by the customer online**\n- x\n- y")
+    assert [n.kind for n in nodes] == [S.TITLED_LIST, S.ITEM, S.ITEM]
+    assert nodes[0].title == "Scenario A: Standing order set up by the customer online"
 
 
 def test_numeric_prose_is_not_a_clause():
@@ -140,7 +169,7 @@ def test_long_wholly_bold_paragraph_is_not_a_titled_item():
     long = "**" + " ".join(["word"] * 12) + "**"
     assert S.parse(long) == []
     assert [n.title for n in S.parse("**Short title**")] == ["Short title"]
-    assert [n.title for n in S.parse("**" + " ".join(["word"] * 12) + ".**")] == [" ".join(["word"] * 12)]
+    assert S.parse("**" + " ".join(["word"] * 12) + ".**") == []
 
 
 def test_heading_closing_hashes_need_whitespace():
