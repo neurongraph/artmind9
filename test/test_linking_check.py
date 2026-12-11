@@ -1,5 +1,5 @@
 from artmind.linking.candidates import build
-from artmind.linking.check import Drops, check_links, declared_direction, sentence
+from artmind.linking.check import Drops, check_links, check_relationships, declared_direction, sentence
 from _linking import SCHEMA, vocabulary
 
 TEXT = ("Mara met Tobin Vale at Northwind Harbour last Monday. A man in a grey suit watched. "
@@ -170,3 +170,39 @@ def test_helpers():
     d.add("x", item="a")
     d.extend(Drops.from_json(d.to_json()))
     assert d.counts == {"x": 2}
+
+
+ENTS = [
+    {"id": "m1", "name": "Mara Quill", "entity_class": "PERSON"},
+    {"id": "m2", "name": "Tobin Vale", "entity_class": "PERSON"},
+    {"id": "m3", "name": "Northwind Harbour", "entity_class": "PLACE"},
+    {"id": "o1", "name": "harbour meeting", "entity_class": "EVENT"},
+    {"id": "o2", "name": "storm", "entity_class": "EVENT"},
+]
+
+
+def test_relationships_checked_and_oriented():
+    answer = {"relationships": [
+        {"source": "m1", "target": "m2", "name": "knows", "derivation": "stated",
+         "context": "Mara met Tobin Vale at Northwind Harbour last Monday."},
+        {"source": "m3", "target": "m1", "name": "LIVES_IN", "derivation": "inferred"},
+        {"source": "o1", "target": "o2", "name": "CAUSED_BY", "derivation": "stated", "context": "nowhere"},
+        {"source": "m1", "target": "m3", "name": "OWNS"},
+        {"source": "m1", "target": "m9", "name": "KNOWS"},
+        {"source": "m1", "target": "m1", "name": "KNOWS"},
+    ]}
+    rels, drops = check_relationships([answer], TEXT, SCHEMA, ENTS, interpreted=False)
+    got = {(r["source_name"], r["rel_type"], r["target_name"], r["role"], r["_derivation"]) for r in rels}
+    assert got == {
+        ("Mara Quill", "KNOWS", "Tobin Vale", None, "stated"),
+        ("Mara Quill", "LIVES_IN", "Northwind Harbour", None, "inferred"),
+        ("harbour meeting", "CAUSED_BY", "storm", "why", "inferred"),
+    }
+    assert drops.counts == {"downgraded": 1, "undeclared_relationship": 1, "unlinked_endpoint": 1, "self_loop": 1}
+
+
+def test_relationships_ids_resolve_per_answer_prefix():
+    ents = [{**e, "id": f"a1_{e['id']}"} for e in ENTS[:2]]
+    answer = {"relationships": [{"source": "m1", "target": "m2", "name": "KNOWS"}]}
+    rels, _ = check_relationships([answer], TEXT, SCHEMA, ents, interpreted=False)
+    assert rels[0]["source_id"] == "a1_m1"

@@ -251,3 +251,46 @@ def _role_edge(ref, role, occ, mentions, described, occasions, schema, drops) ->
         src, dst = (other, occ) if direction[0] == other["entity_class"] else (occ, other)
     derivation = occ["_derivation"]
     return _edge(src, dst, rel, role, derivation, occ["context"][0] if occ["context"] else "")
+
+
+def check_relationships(answers: list, chunk_text: str, schema: dict, entities: list[dict], *,
+                        interpreted: bool = False) -> tuple[list[dict], Drops]:
+    """`(relationships, drops)` from the relationships answers of one chunk. An id resolves to
+    an entity of this chunk as given, or with any answer prefix (`a1_m1` for `m1`)."""
+    drops = Drops()
+    text_n = normalise(chunk_text)
+    by_id: dict[str, dict] = {}
+    for e in entities:
+        by_id.setdefault(e["id"], e)
+        bare = re.sub(r"^a\d+_", "", e["id"])
+        by_id.setdefault(bare, e)
+    rels: list[dict] = []
+    seen: set[tuple] = set()
+    for answer in answers:
+        if not isinstance(answer, dict):
+            drops.add("malformed", item="answer")
+            continue
+        for raw in _list(answer.get("relationships"), drops):
+            a, b = by_id.get(str(raw.get("source") or "")), by_id.get(str(raw.get("target") or ""))
+            if a is None or b is None:
+                drops.add("unlinked_endpoint", item=f"{raw.get('source')}->{raw.get('target')}")
+                continue
+            if a["id"] == b["id"]:
+                drops.add("self_loop", item=a["name"])
+                continue
+            name = str(raw.get("name") or "")
+            direction = declared_direction(schema, a["entity_class"], b["entity_class"], name)
+            if direction is None:
+                drops.add("undeclared_relationship", item=f"{a['entity_class']}-{name}-{b['entity_class']}")
+                continue
+            if a["entity_class"] != b["entity_class"] and direction[0] != a["entity_class"]:
+                a, b = b, a
+            rel = re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
+            key = (a["id"], rel, b["id"])
+            if key in seen:
+                continue
+            seen.add(key)
+            role = relationship_role(schema, a["entity_class"], b["entity_class"], rel)
+            derivation = _derivation(raw, text_n, interpreted, drops, f"{a['name']} {rel} {b['name']}")
+            rels.append(_edge(a, b, rel, role, derivation, str(raw.get("context") or "")))
+    return rels, drops
