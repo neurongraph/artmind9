@@ -70,6 +70,20 @@ after P1 + P4; its part-specific bits wait for P5.
 - **P5, `query part`.** `--number` sees only passages carrying the number; a clause continuing into a later chunk
   is fully found only once parts carry spans. `result_store.cut` replaces `rows_total` with the kept count and
   replaces a successor `next` with its page command (warnings still name the successor).
+- **P5, clause trim (contracts check, 2026-12-11).** On the private contract vaults (shadow_audit 33 contracts,
+  nbs_audit 40 sampled) every clause and heading section was found, but `query part --number` returns about twice
+  the clause's own text (extra 614k chars over 485k clause chars in shadow_audit): short clauses are packed into
+  one passage, so 12.1 brings 12.2 and 12.3 with it. Once parts carry their span, `query part` trims each row's
+  text to the part's span (and its sub-clauses). Contracts also write top-level clauses as plain list lines
+  (`1. DEFINITIONS`, 162 in shadow_audit): `structure` reads them as items, so `--number 1` returns 1.1, 1.2 … but
+  can miss the heading line; P5 recognises this layout.
+- **Own item (any plan, before P9), wide tables.** 3 of shadow_audit's 33 contracts have tables whose header row is
+  ~1,500 characters. Every plain cut inside such a table re-attaches that header and adds only a sliver of rows:
+  474 tiny passages (< 200 chars of own text), each ~1.6k chars of embedded text that is mostly header. The v1 cut
+  did the same (472), so it is not a P2 regression. Fix in `passages` / `md_tables.reattach_table_headers`: when the
+  header is longer than a fraction of the target (e.g. > 1/3), do not re-attach it (or attach a shortened header
+  of column names), and size table windows by text including the header. Measure with the contracts check scripts
+  before and after; bump `SPLIT_VERSION`.
 
 ## Cross-plan rules
 
