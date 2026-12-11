@@ -1,0 +1,97 @@
+"""Review decisions on a domain vocabulary (spec 2026-12-10 §10.3). Pure: each takes a
+`Vocabulary` and returns a new one plus a one-line description for the effect sample.
+Every result passes `model.check`; a decision that would break it raises `VocabularyError`.
+
+Rekeying staged observations after a decision is P4's: the links it writes carry entry ids,
+and `merged_ids` / `split_from` say which ids a decision folded or split."""
+from __future__ import annotations
+
+from artmind.vocabulary.forms import normalise
+from artmind.vocabulary.model import Entry, Vocabulary, VocabularyError, check
+
+
+def _add_unique(target: list[str], values, *, exclude=()) -> list[str]:
+    seen = {normalise(x) for x in [*target, *exclude]}
+    out = list(target)
+    for value in values:
+        text = " ".join(str(value or "").split())
+        if text and normalise(text) not in seen:
+            seen.add(normalise(text))
+            out.append(text)
+    return out
+
+
+def _done(v: Vocabulary, line: str) -> tuple[Vocabulary, str]:
+    check(v)
+    return v, line
+
+
+def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = False) -> tuple[Vocabulary, str]:
+    v = vocab.copy()
+    e = v.get(entry_id)
+    e.status = "accepted"
+    e.aliases = _add_unique(e.aliases, aliases, exclude=[e.name])
+    chosen = {normalise(a) for a in aliases}
+    e.proposed_aliases = [a for a in e.proposed_aliases if normalise(a) not in chosen]
+    if narrator:
+        for other in v.entries:
+            other.narrator = other.id == e.id
+    return _done(v, f"{e.id} {e.name} -> accepted" + (" (narrator)" if narrator else ""))
+
+
+def reject(vocab: Vocabulary, entry_id: str) -> tuple[Vocabulary, str]:
+    v = vocab.copy()
+    e = v.get(entry_id)
+    if e.narrator:
+        raise VocabularyError(f"{e.id} is the narrator; make another entry the narrator first")
+    e.status = "rejected"
+    return _done(v, f"{e.id} {e.name} -> rejected")
+
+
+def rename(vocab: Vocabulary, entry_id: str, new_name: str) -> tuple[Vocabulary, str]:
+    new_name = " ".join(str(new_name or "").split())
+    if not new_name:
+        raise VocabularyError("the new name is empty")
+    v = vocab.copy()
+    e = v.get(entry_id)
+    old = e.name
+    e.aliases = _add_unique([a for a in e.aliases if normalise(a) != normalise(new_name)], [old],
+                            exclude=[new_name])
+    e.name = new_name
+    return _done(v, f"{e.id} {old} -> {new_name}")
+
+
+def merge(vocab: Vocabulary, keep_id: str, drop_id: str) -> tuple[Vocabulary, str]:
+    if keep_id == drop_id:
+        raise VocabularyError("an entry cannot be merged into itself")
+    v = vocab.copy()
+    keep, drop = v.get(keep_id), v.get(drop_id)
+    if keep.entity_class != drop.entity_class:
+        raise VocabularyError(f"{keep_id} is {keep.entity_class} and {drop_id} is {drop.entity_class}: "
+                              "only entries of one class merge")
+    keep.aliases = _add_unique(keep.aliases, [drop.name, *drop.aliases], exclude=[keep.name])
+    keep.proposed_aliases = _add_unique(keep.proposed_aliases, drop.proposed_aliases,
+                                        exclude=[keep.name, *keep.aliases])
+    keep.documents = max(keep.documents, drop.documents)
+    keep.merged_ids = [*keep.merged_ids, drop.id, *drop.merged_ids]
+    keep.narrator = keep.narrator or drop.narrator
+    if "accepted" in (keep.status, drop.status):
+        keep.status = "accepted"
+    v.entries = [e for e in v.entries if e.id != drop.id]
+    return _done(v, f"{drop.id} {drop.name} merged into {keep.id} {keep.name}")
+
+
+def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = None,
+          disambiguator: str = "") -> tuple[Vocabulary, str]:
+    v = vocab.copy()
+    e = v.get(entry_id)
+    match = next((a for a in e.aliases if normalise(a) == normalise(alias)), None)
+    if match is None:
+        raise VocabularyError(f"{alias!r} is not an alias of {e.id} {e.name}")
+    e.aliases = [a for a in e.aliases if a is not match]
+    new_name = " ".join(str(name or match).split())
+    new = Entry(id=v.new_id(e.entity_class, new_name), name=new_name, entity_class=e.entity_class,
+                status="pending", aliases=[match] if normalise(match) != normalise(new_name) else [],
+                source="user", disambiguator=" ".join(str(disambiguator or "").split()), split_from=e.id)
+    v.entries.append(new)
+    return _done(v, f"{match} split from {e.id} {e.name} as {new.id} {new.name}")
