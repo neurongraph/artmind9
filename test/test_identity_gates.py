@@ -287,6 +287,16 @@ def test_schema_for_parses_a_schema_once_until_it_changes(tmp_path, monkeypatch)
     assert reads == ["pj", "pj"]
 
 
+def test_candidate_pairs_exclude_part_classes(monkeypatch):
+    monkeypatch.setattr(sameas, "_schema_for", lambda domain: PART_SCHEMA)
+    rec = Recorder(lambda cypher, params: [])
+    monkeypatch.setattr(conflicts, "neo4j_session", lambda: rec)
+    conflicts.candidate_pairs(["pj"], None, sim_threshold=0.5, max_pairs=10)
+    (fetch, params), = rec.calls
+    assert "NOT e.entity_class IN coalesce($categories[e._domain], [])" in fetch
+    assert params["categories"] == {"pj": ["PROVISION"]}
+
+
 # ── identity: part (spec 2026-12-10 §7.1) ────────────────────────────────────
 
 PART_SCHEMA = {"entity_types": {
