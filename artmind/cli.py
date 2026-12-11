@@ -377,7 +377,7 @@ click.rich_click.COMMAND_GROUPS = {
         {"name": "Query", "commands": ["query", "catalogue", "retrieval", "views", "insights", "topic", "traces", "review"]},
         {"name": "Documents", "commands": ["docs"]},
         {"name": "Projection", "commands": ["projection"]},
-        {"name": "Curation", "commands": ["sameas"]},
+        {"name": "Curation", "commands": ["sameas", "vocabulary"]},
         {"name": "Updates", "commands": ["update"]},
         {"name": "Sessions", "commands": ["session", "snapshot"]},
         {"name": "Maintenance", "commands": ["migrate"]},
@@ -418,6 +418,10 @@ click.rich_click.COMMAND_GROUPS = {
         {"name": "Names", "commands": ["names"]},
     ],
     "artmind preprocess names": [{"name": "Proposals", "commands": ["list", "approve", "reject"]}],
+    "artmind vocabulary": [
+        {"name": "Read", "commands": ["list", "show"]},
+        {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject"]},
+    ],
     "artmind mart": [{"name": "Mart", "commands": ["build", "enrich", "status", "review", "calendar"]}],
     "artmind mart review": [{"name": "Review", "commands": ["list", "accept", "reject", "set"]}],
     "artmind mart calendar": [{"name": "Calendar", "commands": ["set"]}],
@@ -5132,6 +5136,150 @@ def preprocess_names_reject(heard: str, domain: str, dry_run: bool, compact: boo
         "name_rejection", f"{'remember' if result['changed'] else 'already remembered'}: {result['heard']!r} is "
         f"not proposed again ({result['path']})", result["heard"], result["path"])
     _echo_json(with_effect(result, effect, dry_run=dry_run), compact)
+
+
+# ── vocabulary (spec 2026-12-10 §10) ─────────────────────────────────────────
+
+
+@cli.group("vocabulary")
+def vocabulary_group() -> None:
+    """The domain vocabulary: the reviewed list of named things a domain knows (spec 2026-12-10 §10).
+    `propose` reads the domain's documents (LLM); every other write is a review decision on
+    `domains/vocabulary/<domain>.yaml`."""
+
+
+def _vocabulary_load(domain: str):
+    from artmind.vocabulary import model
+
+    try:
+        return model.load(domain)
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> None:
+    """Run one pure review action, save unless a dry run, print the entry and the effect."""
+    from artmind.vocabulary import model
+
+    vocab = _vocabulary_load(domain)
+    try:
+        new, line = action(vocab)
+        model.check(new)
+        path = model.vocabulary_file(domain)
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+    effect = Effect(summary=f"{line} in {path}", changes=[Change("vocabulary_entry", 1, [line])],
+                    reversible=True, travels=True, records=[str(path)])
+    if not dry_run:
+        model.save(new)
+    payload = {"domain": domain, "path": str(path), "decision": line,
+               "next": f"artmind vocabulary list --domain {shlex.quote(domain)} --status pending"}
+    _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
+
+
+@vocabulary_group.command("list")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary to list")
+@click.option("--status", type=click.Choice(["accepted", "pending", "rejected"]), default=None,
+              help="Only entries with this status")
+@click.option("--entityClass", "entity_class", default=None, help="Only entries of this class (PERSON)")
+@click.option("--limit", type=click.IntRange(1, 5000), default=500, show_default=True, help="Most rows to print")
+@compact_option
+def vocabulary_list(domain: str, status: str | None, entity_class: str | None, limit: int, compact: bool) -> None:
+    """List vocabulary entries, pending first, then by class and name."""
+    vocab = _vocabulary_load(domain)
+    rows = [e for e in vocab.entries if (status is None or e.status == status)
+            and (entity_class is None or e.entity_class == entity_class.strip().upper())]
+    order = {"pending": 0, "accepted": 1, "rejected": 2}
+    rows.sort(key=lambda e: (order[e.status], e.entity_class, e.name.casefold()))
+    _echo_json({"domain": domain, "rows": [e.to_json() for e in rows[:limit]], "rows_total": len(rows),
+                "truncated": len(rows) > limit, "warnings": [], "next": None}, compact)
+
+
+@vocabulary_group.command("show")
+@click.argument("entry_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
+@compact_option
+def vocabulary_show(entry_id: str, domain: str, compact: bool) -> None:
+    """Show one vocabulary entry."""
+    from artmind.vocabulary import model
+
+    vocab = _vocabulary_load(domain)
+    try:
+        entry = vocab.get(entry_id)
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json({"domain": domain, "entry": entry.to_json(), "warnings": [], "next": None}, compact)
+
+
+@vocabulary_group.command("accept")
+@click.argument("entry_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
+@click.option("--alias", "aliases", multiple=True, help="Add an alias (repeatable); a proposed alias moves to aliases")
+@click.option("--narrator", is_flag=True, help="Make this entry the domain's narrator (first-person author)")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_accept(entry_id: str, domain: str, aliases: tuple[str, ...], narrator: bool, dry_run: bool,
+                      compact: bool) -> None:
+    """Accept an entry; extraction links mentions to it."""
+    from artmind.vocabulary import review
+
+    _vocabulary_decide(domain, dry_run, compact,
+                       lambda v: review.accept(v, entry_id, aliases=aliases, narrator=narrator))
+
+
+@vocabulary_group.command("reject")
+@click.argument("entry_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_reject(entry_id: str, domain: str, dry_run: bool, compact: bool) -> None:
+    """Reject an entry; `propose` does not offer its names again."""
+    from artmind.vocabulary import review
+
+    _vocabulary_decide(domain, dry_run, compact, lambda v: review.reject(v, entry_id))
+
+
+@vocabulary_group.command("rename")
+@click.argument("entry_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
+@click.option("--name", "new_name", required=True, help="The new name; the old one becomes an alias")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_rename(entry_id: str, domain: str, new_name: str, dry_run: bool, compact: bool) -> None:
+    """Rename an entry, keeping the old name as an alias."""
+    from artmind.vocabulary import review
+
+    _vocabulary_decide(domain, dry_run, compact, lambda v: review.rename(v, entry_id, new_name))
+
+
+@vocabulary_group.command("merge")
+@click.argument("keep_id")
+@click.argument("drop_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entries")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_merge(keep_id: str, drop_id: str, domain: str, dry_run: bool, compact: bool) -> None:
+    """Fold DROP_ID into KEEP_ID: its name and aliases become KEEP_ID's aliases."""
+    from artmind.vocabulary import review
+
+    _vocabulary_decide(domain, dry_run, compact, lambda v: review.merge(v, keep_id, drop_id))
+
+
+@vocabulary_group.command("split")
+@click.argument("entry_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
+@click.option("--alias", "alias", required=True, help="The alias that names someone else")
+@click.option("--name", "new_name", default=None, help="Name of the new entry (default: the alias)")
+@click.option("--disambiguator", default="", help="What tells the two apart (a role, a surname)")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_split(entry_id: str, domain: str, alias: str, new_name: str | None, disambiguator: str,
+                     dry_run: bool, compact: bool) -> None:
+    """Move one alias of an entry to a new pending entry."""
+    from artmind.vocabulary import review
+
+    _vocabulary_decide(domain, dry_run, compact,
+                       lambda v: review.split(v, entry_id, alias, name=new_name, disambiguator=disambiguator))
 
 
 # ── artmind insights ───────────────────────────────────────────────────────────
