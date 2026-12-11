@@ -32,15 +32,17 @@ def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = Fal
     v = vocab.copy()
     e = v.get(entry_id)
     e.status = "accepted"
+    before = len(e.aliases)
     e.aliases = _add_unique(e.aliases, aliases, exclude=[e.name])
     chosen = {normalise(a) for a in aliases}
     e.proposed_aliases = [a for a in e.proposed_aliases if normalise(a) not in chosen]
-    note = ""
+    added = e.aliases[before:]
+    note = f" (+ aliases: {', '.join(added)})" if added else ""
     if narrator:
         previous = next((o for o in v.entries if o.narrator and o.id != e.id), None)
         for other in v.entries:
             other.narrator = other.id == e.id
-        note = f" (narrator; was {previous.id} {previous.name})" if previous else " (narrator)"
+        note += f" (narrator; was {previous.id} {previous.name})" if previous else " (narrator)"
     return _done(v, f"{e.id} {e.name} -> accepted{note}")
 
 

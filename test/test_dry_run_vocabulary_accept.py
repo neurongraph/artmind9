@@ -16,7 +16,7 @@ def test_dry_run_writes_nothing_and_matches_the_real_effect(voc_home):
     assert dry["dry_run"] is True and f.read_text() == before
     assert_effect_shape(dry["effect"])
     assert dry["effect"]["changes"] == [{"kind": "vocabulary_entry", "count": 1,
-                                         "sample": ["v-a Mara Quill -> accepted"]}]
+                                         "sample": ["v-a Mara Quill -> accepted (+ aliases: Mum)"]}]
     assert dry["effect"]["records"] == [str(f)] and dry["effect"]["reversible"] is True
     real = run(*args)
     assert yaml.safe_load(f.read_text())["entries"][0]["aliases"] == ["Mum"]

@@ -275,9 +275,11 @@ def admit(groups: list[Group], documents: list[Document], schema: dict, vocab: V
                 e.proposed_aliases = e.proposed_aliases + new
             taken |= {normalise(r) for r in new}
             e.proposed_aliases = e.proposed_aliases + [r for n, r in g.kin_forms.items() if n not in taken]
-            e.documents = df
+            # Count over every form the entry itself holds (a merged entry's other forms too).
+            own = {normalise(x): x for x in [e.name, *e.aliases]}
+            e.documents = _document_count(Group(g.entity_class, g.name, {**own, **g.forms}, {}), documents)
             stats["updated"] += 1
-            sample.append(f"{e.id} {e.name}: {df} documents")
+            sample.append(f"{e.id} {e.name}: {e.documents} documents")
             continue
         if df < 2 and class_admit(schema, g.entity_class) != "always":
             stats["document_scoped"] += 1
