@@ -321,3 +321,16 @@ def test_sameas_refuses_parts():
 
 def test_vocabulary_classes_exclude_parts():
     assert canonicalize.named_classes(PART_SCHEMA) == {"PERSON"}
+
+
+def test_identity_tools_gate_is_the_single_gate(monkeypatch):
+    from artmind import schema_validate as sv
+
+    # Pretend the gate also excludes `category`: the set and the same-as refusal both follow it.
+    monkeypatch.setattr(sv, "identity_tools_apply", lambda schema, cls: sv.class_identity(schema, cls) != "category")
+    assert sv.classes_without_identity_tools(SCHEMA) == {"EMOTION"}
+    assert sv.classes_without_identity_tools(PART_SCHEMA) == set()
+    assert sameas.identity_refusal(("Escalation", "PROVISION", "d"), [("Escalation", "PROVISION", "d")],
+                                   schema_for=lambda d: PART_SCHEMA) is None
+    assert sameas.identity_refusal(("calm", "EMOTION", "d"), [], schema_for=lambda d: SCHEMA) \
+        == "identity:category (EMOTION)"

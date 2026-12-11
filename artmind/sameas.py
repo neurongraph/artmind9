@@ -81,10 +81,11 @@ def identity_refusal(
     A `category` member is a label many occasions share, never folded by review; `occasion`
     members fold only on one date -- their keys' date tokens (`split_occasion`) must be
     equal, so a month occasion (`~2024-03`) never folds with a day in that month.
+    A `part` member (a place in a document) is never folded: `identity_tools_apply` is the one gate.
     Identity is `schema_validate.class_identity` of the member's own domain schema
     (`schema_for`, default `_schema_for`, read once per domain here)."""
     from artmind.observations import split_occasion
-    from artmind.schema_validate import class_identity
+    from artmind.schema_validate import class_identity, identity_tools_apply
 
     load = schema_for or _schema_for
     schemas: dict[str, dict] = {}
@@ -94,8 +95,8 @@ def identity_refusal(
         if domain not in schemas:
             schemas[domain] = load(domain) or {}
         ident = class_identity(schemas[domain], cls)
-        if ident == "part":
-            return f"identity:part ({cls})"
+        if not identity_tools_apply(schemas[domain], cls):
+            return f"identity:{ident} ({cls})"
         if ident == "category":
             return f"identity:category ({cls})"
         if ident == "occasion":

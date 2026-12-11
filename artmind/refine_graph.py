@@ -298,6 +298,7 @@ def _mergeable(rows: list[tuple[str, str, str | None]]) -> list[tuple[str, str]]
     for name, cls, dom in rows:
         if dom not in schemas:
             schemas[dom] = sameas._schema_for(dom) if dom else {}
+        # Parts are excluded by this allow-list; P3 will route this through `identity_tools_apply`.
         if class_identity(schemas[dom], cls) in ("name", "occasion"):
             out[(name, cls)] = None
     return list(out)

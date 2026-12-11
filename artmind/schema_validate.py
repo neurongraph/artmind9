@@ -537,7 +537,8 @@ def identity_tools_apply(schema: dict, entity_class: str) -> bool:
 
 def classes_without_identity_tools(schema: dict) -> set[str]:
     """The schema's declared classes `identity_tools_apply` leaves out."""
-    return classes_with_identity(schema, "part")
+    types = schema.get("entity_types") if isinstance(schema, dict) else None
+    return {c for c in (types if isinstance(types, dict) else {}) if not identity_tools_apply(schema, c)}
 
 
 #: What a class's `admit:` may say (spec 2026-12-10 §10.2, decision C1): a name enters the domain

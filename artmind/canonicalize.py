@@ -70,6 +70,8 @@ def named_classes(schema: dict) -> set[str]:
     would only invite dated variants; a `category` is offered so its label keeps one spelling."""
     from artmind.schema_validate import classes_with_identity
 
+    # Parts are excluded by this name/category allow-list; P3 will route the vocabulary
+    # through `schema_validate.identity_tools_apply`.
     return classes_with_identity(schema, "name", "category")
 
 

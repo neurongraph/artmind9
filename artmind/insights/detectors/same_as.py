@@ -153,7 +153,8 @@ def _resolve_ambiguity(scored: list[tuple], by_id: dict) -> list[tuple]:
 
 
 def _plan(ctx: RunContext):
-    """Classes whose identity is `name` or `occasion` (spec 2026-11-15 §5.3); never `category`."""
+    """Classes whose identity is `name` or `occasion` (spec 2026-11-15 §5.3); never `category`.
+    Parts are excluded by this allow-list; P3 will route it through `identity_tools_apply`."""
     classes = [c for c in sorted(ctx.profile.classes) if ctx.identity(c) in ("name", "occasion")
                and len(ctx.members(c, floor=1)) >= 2]
     return classes or Skip("no name or occasion class with two dated entities")
