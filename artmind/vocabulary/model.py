@@ -111,10 +111,9 @@ def vocabulary_file(domain: str) -> Path:
 def classes(schema: dict) -> list[str]:
     """The classes the vocabulary holds: identity `name` (categories and occasion types are
     declared in the schema, parts are found by structure)."""
-    from artmind.schema_validate import class_identity
+    from artmind.schema_validate import classes_with_identity
 
-    types = schema.get("entity_types") if isinstance(schema, dict) else None
-    return sorted(c for c in (types if isinstance(types, dict) else {}) if class_identity(schema, c) == "name")
+    return sorted(classes_with_identity(schema, "name"))
 
 
 def _entry(raw, source: str) -> Entry:
@@ -132,8 +131,11 @@ def _entry(raw, source: str) -> Entry:
         value = raw.get(key, [])
         if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
             raise VocabularyError(f"{source}: entry {raw['id']}: {key} must be a list of strings")
-    if not isinstance(raw.get("documents", 0), int) or raw.get("documents", 0) < 0:
+    docs = raw.get("documents", 0)
+    if isinstance(docs, bool) or not isinstance(docs, int) or docs < 0:
         raise VocabularyError(f"{source}: entry {raw['id']}: documents must be a count")
+    if not isinstance(raw.get("narrator", False), bool):
+        raise VocabularyError(f"{source}: entry {raw['id']}: narrator must be true or false")
     return Entry(id=raw["id"].strip(), name=raw["name"].strip(), entity_class=raw["class"].strip(),
                  status=status, aliases=list(raw.get("aliases", [])),
                  proposed_aliases=list(raw.get("proposed_aliases", [])), documents=raw.get("documents", 0),
@@ -168,9 +170,12 @@ def load(domain: str) -> Vocabulary:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as exc:
         raise VocabularyError(f"{path}: cannot be read -- {exc}") from exc
-    if not isinstance(data, dict) or data.get("format") != FORMAT or not isinstance(data.get("entries", []), list):
+    entries = data.get("entries") or [] if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get("format") != FORMAT or not isinstance(entries, list):
         raise VocabularyError(f"{path}: expected format {FORMAT} with an entries list")
-    vocab = Vocabulary(domain, [_entry(raw, str(path)) for raw in data.get("entries") or []])
+    if data.get("domain") != domain:
+        raise VocabularyError(f"{path}: domain is {data.get('domain')!r}, expected {domain!r}")
+    vocab = Vocabulary(domain, [_entry(raw, str(path)) for raw in entries])
     check(vocab, str(path))
     return vocab
 

@@ -37,3 +37,16 @@ def test_kin_words_come_from_the_shipped_list():
     words = forms.kin_words()
     assert {"dad", "mum", "mother"} <= words
     assert "mara" not in words
+
+
+def test_normalise_possessive_any_case_and_apostrophe():
+    assert forms.normalise("MARA'S") == "mara"
+    assert forms.normalise("Maraʼs") == "mara"
+
+
+def test_initial_form_keeps_compound_names_whole_and_skips_suffixes():
+    assert forms.initial_form("Mara O'Brien") == "mara o"
+    assert forms.initial_form("Mara Quill-Smith") == "mara q"
+    assert forms.initial_form("Mara Quill Jr") == "mara q"
+    assert forms.initial_form("Mara Quill Jr.") == "mara q"
+    assert forms.initial_form("Mara Jr") is None

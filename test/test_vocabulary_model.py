@@ -84,3 +84,30 @@ def test_classes_are_the_name_identity_classes():
         "PERSON": {"identity": "name"}, "EMOTION": {"identity": "category"},
         "MEETING": {"identity": "occasion"}, "CLAUSE": {"identity": "part"}, "ORGANIZATION": {"kind": "recurrent"}}}
     assert model.classes(schema) == ["ORGANIZATION", "PERSON"]
+
+
+def _write(voc_dir, body):
+    voc_dir.mkdir(exist_ok=True)
+    (voc_dir / "journal.yaml").write_text(yaml.safe_dump(body))
+
+
+def test_empty_entries_is_an_empty_vocabulary(voc_dir):
+    _write(voc_dir, {"format": 1, "domain": "journal", "entries": None})
+    assert model.load("journal").entries == []
+
+
+@pytest.mark.parametrize("extra, message", [
+    ({"documents": True}, "documents"),
+    ({"narrator": "yes"}, "narrator"),
+])
+def test_bad_scalar_values_are_refused(voc_dir, extra, message):
+    _write(voc_dir, {"format": 1, "domain": "journal",
+                     "entries": [{"id": "v-1", "name": "A", "class": "PERSON", **extra}]})
+    with pytest.raises(VocabularyError, match=message):
+        model.load("journal")
+
+
+def test_file_for_another_domain_is_refused(voc_dir):
+    _write(voc_dir, {"format": 1, "domain": "banking", "entries": []})
+    with pytest.raises(VocabularyError, match="domain"):
+        model.load("journal")

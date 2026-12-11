@@ -9,7 +9,7 @@ from importlib import resources
 
 import yaml
 
-_POSSESSIVE = re.compile(r"[’']s\b")
+_POSSESSIVE = re.compile(r"[’'ʼ]s\b", re.IGNORECASE)
 _NOT_WORD = re.compile(r"[^\w\s&-]|_")
 
 #: Words that never stand for a named thing on their own.
@@ -17,6 +17,8 @@ PRONOUNS = frozenset({"i", "me", "my", "we", "us", "our", "you", "your", "he", "
                       "they", "them", "their", "it", "its"})
 #: Words that may open a name but are not a first name (English default).
 TITLES = frozenset({"the", "a", "an", "my", "our", "dr", "mr", "mrs", "ms", "mx", "prof", "sir", "dame"})
+#: Generational suffixes that follow a name (English default); never the word an initial is taken from.
+SUFFIXES = frozenset({"jr", "sr", "ii", "iii", "iv"})
 
 
 def normalise(text) -> str:
@@ -45,13 +47,22 @@ def is_filename_form(raw: str, stems) -> bool:
 def initial_form(raw: str) -> str | None:
     """`Mara Quill` -> `mara q`: first word + the last word's initial, when every word is
     written capitalised, the first is not a title and the last is not already an initial."""
-    words = re.sub(r"[^\w\s]", " ", str(raw or "")).split()
-    if len(words) < 2 or not all(w[:1].isupper() for w in words):
+    words = str(raw or "").split()
+    if not all(w[:1].isupper() for w in words):
         return None
-    first, last = words[0].casefold(), words[-1].casefold()
+    while len(words) > 1 and _bare(words[-1]) in SUFFIXES:
+        words.pop()
+    if len(words) < 2:
+        return None
+    first, last = _bare(words[0]), _bare(words[-1])
     if first in TITLES or len(last) < 2 or not (first.isalpha() and last.isalpha()):
         return None
     return f"{first} {last[0]}"
+
+
+def _bare(word: str) -> str:
+    """The word without punctuation, case-folded."""
+    return re.sub(r"[^\w]", "", word).casefold()
 
 
 @cache
