@@ -171,3 +171,31 @@ def test_ask_treats_a_bad_cache_file_as_a_miss(kg, monkeypatch):
     assert sources.ask("m", "p") == {"things": []}
     assert json.loads(f.read_text()) == {"things": []}
     assert [p.name for p in f.parent.iterdir()] == [f.name]
+
+
+def test_bare_stem_folder_and_absolute_source_path_claim_their_note(kg, tmp_path, monkeypatch):
+    vault = make_vault(tmp_path, monkeypatch)
+    (vault / "Journal" / "old.md").write_text("Raw old.")
+    (vault / "Journal" / "abs.md").write_text("Raw abs.")
+    (vault / "Journal" / "other.md").write_text("Raw other.")
+    stage(kg, "journal", "old", "Staged old.")
+    stage(kg, "journal", "abs~0123456789ab", "Staged abs.")
+    (kg / "journal" / "abs~0123456789ab" / "document.json").write_text(
+        json.dumps({"source_path": str((vault / "Journal" / "abs.md").resolve())}))
+    stage(kg, "journal", "other", "Staged elsewhere.")
+    (kg / "journal" / "other" / "document.json").write_text(json.dumps({"source_path": "Elsewhere/other.md"}))
+    docs, info = sources.documents("journal")
+    assert sorted(d.text for d in docs) == ["Raw other.", "Staged abs.", "Staged elsewhere.", "Staged old."]
+    assert info["staged"] == 3 and info["vault"] == 1
+
+
+def test_match_uses_the_vault_path_for_claimed_folders(kg, tmp_path, monkeypatch):
+    vault = make_vault(tmp_path, monkeypatch)
+    (vault / "Journal" / "new.md").write_text("Raw new.")
+    stage(kg, "journal", document_key("Journal/new.md"), "Staged new.")
+    stage(kg, "journal", "orphan", "Staged orphan.")
+    docs, info = sources.documents("journal", match="Journal/*")
+    assert [(d.id, d.text) for d in docs] == [("Journal/new.md", "Staged new.")]
+    assert info["staged"] == 1
+    docs, _ = sources.documents("journal", match="orphan")
+    assert [d.id for d in docs] == ["orphan"]

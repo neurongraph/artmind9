@@ -75,33 +75,56 @@ def _staged(domain: str) -> tuple[dict[str, Document], dict[str, str], int]:
     return docs, source_of, unreadable
 
 
+def _vault_relative(src: str, root: Path) -> str:
+    """`src` as a vault-relative POSIX path when it is an absolute path inside the vault."""
+    p = Path(src)
+    if not p.is_absolute():
+        return src
+    for base in (root, root.resolve()):
+        for cand in (p, p.resolve()):
+            try:
+                return cand.relative_to(base).as_posix()
+            except ValueError:
+                pass
+    return src
+
+
 def documents(domain: str, *, match: str | None = None) -> tuple[list[Document], dict]:
     """One document per mapped file the ingest walk yields for `domain`: its staged text when
     a staging folder exists for it, else the note's own text, else (a supported non-markdown
     file with no staging) counted `unconverted`. Staging folders no mapped file claims are
-    included too. Nothing under `.artmind/` or a folder `ingest` never walks."""
+    included too. Nothing under `.artmind/` or a folder `ingest` never walks.
+
+    A document's `id` is its vault path when it has one, else its staging folder name; `match`
+    filters on that id. `unconverted` and `unreadable` count the whole domain, not the `match`
+    subset."""
     from artmind import manifest
     from artmind.document_identity import document_key
     from artmind.ingest import _parse_md_frontmatter, collect_ingest_files
 
     staged, source_of, unreadable = _staged(domain)
-    by_source = {src: folder for folder, src in source_of.items()}
     claimed: set[str] = set()
+    staged_ids: set[str] = set()
     out: list[Document] = []
     info = {"staged": 0, "vault": 0, "unconverted": 0, "unreadable": unreadable}
     root = getattr(paths, "ARTMIND_VAULT_DIR", None)
     if root:
         root = Path(root)
         m = manifest.load(root)
+        source_of = {folder: _vault_relative(src, root) for folder, src in source_of.items()}
+        by_source = {src: folder for folder, src in source_of.items()}
         for f in collect_ingest_files(root):
             rel = f.relative_to(root).as_posix()
             if not m.should_ingest(rel) or m.domain_for(rel) != domain:
                 continue
-            folder = next((c for c in (by_source.get(rel), document_key(rel), document_key(rel, full=True))
-                           if c in staged and c not in claimed), None)
+            bare = Path(rel).stem
+            folder = next((c for c in (by_source.get(rel), document_key(rel), document_key(rel, full=True), bare)
+                           if c in staged and c not in claimed
+                           and (c != bare or source_of.get(c, rel) == rel)), None)
             if folder:
                 claimed.add(folder)
-                out.append(staged[folder])
+                staged_ids.add(rel)
+                out.append(Document(rel, staged[folder].stem, staged[folder].text))
                 info["staged"] += 1
             elif f.suffix.lower() == ".md":
                 _, body = _parse_md_frontmatter(f.read_text(encoding="utf-8", errors="replace"))
@@ -112,11 +135,12 @@ def documents(domain: str, *, match: str | None = None) -> tuple[list[Document],
                 info["unconverted"] += 1
     for folder, doc in staged.items():
         if folder not in claimed:
+            staged_ids.add(folder)
             out.append(doc)
             info["staged"] += 1
     if match:
         keep = [d for d in out if fnmatch.fnmatch(d.id, match)]
-        info["staged"] = sum(1 for d in keep if d.id in staged)
+        info["staged"] = sum(1 for d in keep if d.id in staged_ids)
         info["vault"] = len(keep) - info["staged"]
         out = keep
     return out, info
