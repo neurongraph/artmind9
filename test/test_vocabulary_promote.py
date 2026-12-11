@@ -122,6 +122,60 @@ def test_a_scoped_name_equal_to_an_alias_joins_that_entry(voc_home, linking):
     assert commit.call_count == 2
 
 
+def test_a_known_name_in_one_document_links_at_once(voc_home, linking):
+    commit, _ = linking
+    seed(voc_home, {"id": "v-m", "name": "Mara Quill", "class": "PERSON", "status": "accepted",
+                    "aliases": ["Mazzy"], "documents": 3, "source": "proposal"})
+    a = _stage(voc_home, "note~aaa", _scoped("note~aaa", "Mazzy"))
+    out = run("promote", "--domain", "journal")
+    (o,) = _obs_of(a)
+    assert o["_vocabulary_id"] == "v-m" and "_scope" not in o
+    assert out["promotions"][0]["new"] is False
+    assert [e.id for e in model.load("journal").entries] == ["v-m"]
+
+
+def test_a_child_without_its_own_file_saves_into_the_roots_file(voc_home, linking):
+    commit, _ = linking
+    (voc_home / "schemas" / "journal.work_schema.yaml").write_text(
+        "extraction: linking\n" + (voc_home / "schemas" / "journal_schema.yaml").read_text().split("\n", 1)[1])
+    root = seed(voc_home, {"id": "v-m", "name": "Mara Quill", "class": "PERSON", "status": "accepted",
+                           "documents": 3, "source": "proposal"})
+    for name in ("note~aaa", "note~bbb"):
+        d = voc_home / "kg" / "journal.work" / name
+        d.mkdir(parents=True)
+        (d / "document.json").write_text(json.dumps({"id": name}))
+        (d / "observations.json").write_text(json.dumps([_scoped(name, "Raj") | {"_domain": "journal.work"}]))
+        (d / "relationships.json").write_text("[]")
+    done = promote.promote_domain("journal.work", dry_run=False, rebuild=False)
+    assert done["new_entries"] == ["Raj"]
+    assert not model.vocabulary_file("journal.work").exists()
+    assert [e.name for e in model.load("journal").entries] == ["Mara Quill", "Raj"]
+    assert done["path"] == str(root)
+
+
+def test_the_sync_hook_promotes_before_the_rebuild_and_warns(voc_home, linking, monkeypatch, tmp_path):
+    from click.testing import CliRunner
+    import artmind.cli as cli
+
+    calls: list = []
+    monkeypatch.setattr(cli, "ingest_file", lambda *a, **k: {"status": "ok"})
+    monkeypatch.setattr(cli, "ingest_to_kg", lambda *a, **k: True)
+    monkeypatch.setattr(cli, "kg_work_was_done", lambda r: True)
+    monkeypatch.setattr(cli, "load_env", lambda: {})
+    monkeypatch.setattr(cli, "resolve_llm_model", lambda env: "m")
+    monkeypatch.setattr(promote, "run_hook", lambda d, **kw: calls.append(("promote", d)) or [f"{d}: sample warning"])
+    monkeypatch.setattr(ing, "rebuild_projection", lambda d: calls.append(("rebuild", d)) or {})
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("a")
+    (docs / "b.md").write_text("b")
+    result = CliRunner().invoke(cli.ingest_sync, [str(docs), "--domain", "general", "--compact"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("promote", "general"), ("rebuild", "general")]
+    payload = json.loads([ln for ln in result.stdout.splitlines() if ln.startswith("{")][-1])
+    assert payload["warnings"] == ["general: sample warning"]
+
+
 def test_the_most_common_spelling_names_the_entry(voc_home, linking):
     _stage(voc_home, "note~aaa", _scoped("note~aaa", "raj", chunk="c1"), _scoped("note~aaa", "raj", chunk="c2"))
     _stage(voc_home, "note~bbb", _scoped("note~bbb", "Raj"))

@@ -192,7 +192,8 @@ def load(domain: str) -> Vocabulary:
 
 def load_for(domain: str) -> Vocabulary:
     """The vocabulary a domain reads: its own file, else its family root's (`journal` for
-    `journal.work`), else empty. Writes always go to the domain's own file."""
+    `journal.work`), else empty. The result's `domain` is the domain whose file was read, so
+    `save` writes it back to that file; a family root's entries are never copied into a child's file."""
     if vocabulary_file(domain).is_file():
         return load(domain)
     root = domain.split(".")[0]

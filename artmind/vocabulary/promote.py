@@ -21,7 +21,7 @@ from loguru import logger
 from artmind import ingest
 from artmind.vocabulary import model, rekey
 from artmind.vocabulary.forms import normalise
-from artmind.vocabulary.model import Entry, Vocabulary
+from artmind.vocabulary.model import Entry, Vocabulary  # noqa: F401
 
 
 @dataclass
@@ -80,11 +80,11 @@ def find(domain: str, vocab: Vocabulary, schema: dict) -> list[Promotion]:
     out: list[Promotion] = []
     for (cls, form), group in sorted(seen.items()):
         n = len(group["folders"])
-        if n < 2 and class_admit(schema, cls) != "always":
-            continue
         hits = vocab.by_form(cls, form)
         if any(e.status == "rejected" for e in hits):
             continue
+        if not hits and n < 2 and class_admit(schema, cls) != "always":
+            continue  # the threshold is for creating entries; a known name links at once
         spelling = sorted(group["spellings"].items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
         folders = sorted(group["folders"])
         if len(hits) > 1:
@@ -100,8 +100,7 @@ def promote_domain(domain: str, *, dry_run: bool, rebuild: bool = True, check_wo
     """Promote and rekey. Returns `{domain, dry_run, promotions, new_entries, observations,
     folders, changed, sample, committed, commit_failed, rebuild, path}`; with nothing to promote
     nothing is read further, saved or committed."""
-    vocab = model.load_for(domain)
-    vocab = Vocabulary(domain, vocab.copy().entries)  # a family root's file is never written under a child
+    vocab = model.load_for(domain)  # `vocab.domain` is the domain whose file it read: saved back there
     schema = _schema(domain)
     promotions = find(domain, vocab, schema)
     result = {
@@ -110,7 +109,7 @@ def promote_domain(domain: str, *, dry_run: bool, rebuild: bool = True, check_wo
                         "entry_id": p.entry_id, "new": p.new} for p in promotions],
         "new_entries": [p.name for p in promotions if p.new],
         "observations": 0, "folders": 0, "changed": [], "sample": [], "committed": 0,
-        "commit_failed": [], "rebuild": None, "path": str(model.vocabulary_file(domain)),
+        "commit_failed": [], "rebuild": None, "path": str(model.vocabulary_file(vocab.domain)),
     }
     if not promotions:
         return result
