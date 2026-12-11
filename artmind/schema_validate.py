@@ -335,6 +335,11 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
                 elif (why := _check_binding_value(v)) is not None:
                     errors.append(f"{label}.preprocess.{k}: {why}")
 
+    if "citations" in schema:
+        value = schema["citations"]
+        if not (isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
+            errors.append(f"{label}.citations: must be a non-empty list of words, e.g. [Clause, Section]")
+
     entity_types = schema.get("entity_types")
     if entity_types is None:
         return errors  # schemas with no entity_types at all are out of scope (e.g. pure stubs)
@@ -368,6 +373,14 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
         identity = decl.get("identity")
         if identity is not None and identity not in IDENTITIES:
             errors.append(f"{where}: identity={identity!r} is not one of {list(IDENTITIES)}")
+
+        identifier = decl.get("identifier")
+        if identifier is not None:
+            props_map = decl.get("properties") if isinstance(decl.get("properties"), dict) else {}
+            if not (isinstance(identifier, str) and identifier in props_map):
+                errors.append(f"{where}.identifier: {identifier!r} must name one of the class's declared properties")
+        if "admit" in decl and decl["admit"] not in ADMIT_VALUES:
+            errors.append(f"{where}.admit: {decl['admit']!r} is not one of {list(ADMIT_VALUES)}")
 
         errors.extend(_types_errors(decl, where))
         errors.extend(_relates_to_errors(decl, where))
@@ -490,15 +503,19 @@ def _temporal_document_errors(schema: dict, label: str) -> list[str]:
 IDENTITIES = ("name", "occasion", "category", "part")
 
 
+def _class_decl(schema: dict, entity_class: str) -> dict:
+    types = schema.get("entity_types") if isinstance(schema, dict) else None
+    decl = types.get(entity_class) if isinstance(types, dict) else None
+    return decl if isinstance(decl, dict) else {}
+
+
 def class_identity(schema: dict, entity_class: str) -> str:
     """What makes two same-name mentions one entity (spec 2026-11-15 §5.3). The one reader.
 
     Declared `identity`, else `name` for `kind: recurrent` and `occasion` otherwise -- an
     undeclared class is occurrent by `observations.class_kind`'s rule, so it is an occasion.
     """
-    types = schema.get("entity_types") if isinstance(schema, dict) else None
-    decl = types.get(entity_class) if isinstance(types, dict) else None
-    decl = decl if isinstance(decl, dict) else {}
+    decl = _class_decl(schema, entity_class)
     declared = decl.get("identity")
     if declared in IDENTITIES:
         return declared
@@ -521,6 +538,33 @@ def identity_tools_apply(schema: dict, entity_class: str) -> bool:
 def classes_without_identity_tools(schema: dict) -> set[str]:
     """The schema's declared classes `identity_tools_apply` leaves out."""
     return classes_with_identity(schema, "part")
+
+
+#: What a class's `admit:` may say (spec 2026-12-10 §10.2, decision C1): a name enters the domain
+#: vocabulary once seen in two documents (`recurring`, the default) or on its first mention (`always`).
+ADMIT_VALUES = ("recurring", "always")
+#: Words that open a clause citation when a schema declares no `citations:` (spec §8.3, C5).
+DEFAULT_CITATION_WORDS = ("Clause", "Section", "Schedule", "Paragraph", "Annex", "Appendix", "Article")
+
+
+def class_identifier(schema: dict, entity_class: str) -> str | None:
+    """The property whose value keys the class's entities when present (spec 2026-12-10 §7.2)."""
+    value = _class_decl(schema, entity_class).get("identifier")
+    return str(value) if isinstance(value, str) and value.strip() else None
+
+
+def class_admit(schema: dict, entity_class: str) -> str:
+    """When a proposed name of this class enters the domain vocabulary (spec §10.2)."""
+    value = _class_decl(schema, entity_class).get("admit")
+    return value if value in ADMIT_VALUES else "recurring"
+
+
+def citation_words(schema: dict) -> list[str]:
+    """Words that open a clause citation in this domain (spec §8.3)."""
+    value = schema.get("citations") if isinstance(schema, dict) else None
+    if isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value):
+        return [v.strip() for v in value]
+    return list(DEFAULT_CITATION_WORDS)
 
 
 def identity_warnings(schema: dict, schema_name: str = "") -> list[str]:
@@ -880,6 +924,13 @@ def _property_decl_errors(entity_types: dict, label: str) -> list[str]:
                 errors.append(f"{where}.required: must be true or false, not {pd['required']!r}")
             if "keep_reason" in pd and not (isinstance(pd["keep_reason"], str) and pd["keep_reason"].strip()):
                 errors.append(f"{where}.keep_reason: must be a non-empty string")
+            if "unit" in pd and not (isinstance(pd["unit"], str) and pd["unit"].strip()):
+                errors.append(f"{where}.unit: must be a non-empty name, e.g. currency, days, percent")
+            if "values" in pd and not (isinstance(pd["values"], list) and pd["values"]
+                                       and all(isinstance(v, str) and v.strip() for v in pd["values"])):
+                errors.append(f"{where}.values: must be a non-empty list of allowed values")
+            if "unit" in pd and "values" in pd:
+                errors.append(f"{where}: declares both `unit` and `values`; a property is a measure or a closed value")
     return errors
 
 

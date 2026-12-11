@@ -165,3 +165,49 @@ def test_relationship_role_ignores_declared_case():
     schema = _schema(A={"kind": "occurrent", "relates_to": {"B": [{"name": "occurs_at", "role": "where"}]}},
                      B={"kind": "recurrent"})
     assert sv.relationship_role(schema, "B", "A", "OCCURS_AT") == "where"
+
+
+# ── Task 5: identifier, unit/values, admit, citations ────────────────────────
+
+ID_SCHEMA = {
+    "name": "s",
+    "citations": ["Clause", "Article"],
+    "entity_types": {
+        "TRANSACTION": {"kind": "occurrent", "identifier": "transaction_id", "properties": {
+            "transaction_id": {"description": "ref"},
+            "amount": {"description": "a", "unit": "currency"},
+            "channel": {"description": "c", "values": ["branch", "online"]},
+        }},
+        "ORGANIZATION": {"kind": "recurrent", "admit": "always"},
+    },
+}
+
+
+def test_new_keys_validate():
+    assert sv.validate_schema(ID_SCHEMA, META) == []
+
+
+def test_readers():
+    assert sv.class_identifier(ID_SCHEMA, "TRANSACTION") == "transaction_id"
+    assert sv.class_identifier(ID_SCHEMA, "ORGANIZATION") is None
+    assert sv.class_admit(ID_SCHEMA, "ORGANIZATION") == "always"
+    assert sv.class_admit(ID_SCHEMA, "TRANSACTION") == "recurring"
+    assert sv.citation_words(ID_SCHEMA) == ["Clause", "Article"]
+    assert sv.citation_words({"entity_types": {}}) == list(sv.DEFAULT_CITATION_WORDS)
+
+
+@pytest.mark.parametrize("patch, fragment", [
+    ({"identifier": "nope"}, "identifier"),
+    ({"admit": "sometimes"}, "admit"),
+    ({"properties": {"x": {"unit": ""}}}, "unit"),
+    ({"properties": {"x": {"values": []}}}, "values"),
+    ({"properties": {"x": {"values": ["a"], "unit": "kg"}}}, "both"),
+])
+def test_bad_new_keys_are_errors(patch, fragment):
+    decl = {"kind": "occurrent", **patch}
+    assert any(fragment in e for e in sv.validate_schema(_schema(X=decl), META))
+
+
+def test_bad_citations_is_an_error():
+    schema = {"name": "s", "citations": "Clause", "entity_types": {}}
+    assert any("citations" in e for e in sv.validate_schema(schema, META))
