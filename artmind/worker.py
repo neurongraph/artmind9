@@ -143,7 +143,11 @@ def _finalize_job(job_id: str) -> None:
     _set_finalize_state(job_id, "pending")
     logger.info("═══ Deferred projection rebuild over {} domain(s)", len(finalize["domains"]))
     errors: list[str] = []
+    from artmind.vocabulary.promote import run_hook as promote_names
+
     for domain in finalize["domains"]:
+        # Promotion rekeys staging first (no rebuild of its own); a failure is reported, never stops the rebuild.
+        errors.extend(promote_names(domain, in_worker=True))
         try:
             summary = rebuild_projection(domain)
         except Exception as e:

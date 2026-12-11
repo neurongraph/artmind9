@@ -420,7 +420,7 @@ click.rich_click.COMMAND_GROUPS = {
     ],
     "artmind preprocess names": [{"name": "Proposals", "commands": ["list", "approve", "reject"]}],
     "artmind vocabulary": [
-        {"name": "Build", "commands": ["propose"]},
+        {"name": "Build", "commands": ["propose", "promote"]},
         {"name": "Read", "commands": ["list", "show"]},
         {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject"]},
         {"name": "Repair", "commands": ["rekey"]},
@@ -1291,13 +1291,17 @@ def ingest_sync(
             failed_files.append(f.name)
             logger.error("Unexpected error processing {}: {}", f, e)
 
+    promote_warnings: list[str] = []
     if deferred_domains:
         from artmind.ingest import rebuild_projection
 
         logger.info(
             "═══ Deferred projection rebuild over {} domain(s)", len(deferred_domains)
         )
+        from artmind.vocabulary import promote as _promote
+
         for deferred_domain in sorted(deferred_domains):
+            promote_warnings.extend(_promote.run_hook(deferred_domain))  # rekeys; this loop rebuilds once
             summary = rebuild_projection(deferred_domain)
             logger.info("Projection rebuilt for {}: {}", deferred_domain, summary)
 
@@ -1312,6 +1316,7 @@ def ingest_sync(
         "files": len(files), "ok": ok_count, "failed": fail_count, "failed_files": failed_files,
         "elapsed_seconds": round(elapsed, 1), "stage_only": stage_only,
         "projection_rebuilt": sorted(deferred_domains), "effect": effect.to_json(),
+        "warnings": promote_warnings,
     }, compact)
 
 
@@ -5278,6 +5283,47 @@ def vocabulary_rekey(domain: str, dry_run: bool, compact: bool) -> None:
             payload["next"] = _vocabulary_rekey_command(domain)
         else:
             payload["warnings"] = []
+    _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
+
+
+@vocabulary_group.command("promote")
+@click.option("--domain", "domain", required=True, help="Domain whose document-scoped names to promote")
+@dry_run_option("List the names that would be promoted and the observations rekeyed; write nothing", legacy=False)
+@compact_option
+def vocabulary_promote(domain: str, dry_run: bool, compact: bool) -> None:
+    """Promote document-scoped names seen in a second document (or, for an `admit: always`
+    class, in one) to pending vocabulary entries, and rekey and commit the documents that carry
+    them. A name already an entry's name or alias is rekeyed onto that entry. Makes no LLM call.
+    Ingest runs this itself before its final rebuild; this is for a run that was interrupted."""
+    from artmind.vocabulary import model, promote
+
+    try:
+        plan = promote.promote_domain(domain, dry_run=True)
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+    names = [f"{p['class']} {p['name']} ({p['documents']} documents)" + ("" if p["new"] else " -> existing entry")
+             for p in plan["promotions"]]
+    changes, records = [], []
+    if plan["new_entries"]:
+        changes.append(Change("vocabulary_entry", len(plan["new_entries"]), plan["new_entries"][:5]))
+        records.append(plan["path"])
+    if plan["observations"] or plan["folders"]:
+        extra, folders = _vocabulary_rekey_changes(domain, plan)
+        changes += extra
+        records += folders
+    summary = (f"promote {len(names)} names in {domain}: {plan['observations']} observations rekeyed "
+               f"in {plan['folders']} documents" if names else f"nothing to promote in {domain}")
+    effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
+    payload: dict = {"domain": domain, "promotions": plan["promotions"], "warnings": [],
+                     "next": f"artmind vocabulary list --domain {shlex.quote(domain)} --status pending" if names else None}
+    if not dry_run and names:
+        try:
+            done = promote.promote_domain(domain, dry_run=False)
+        except (model.VocabularyError, ValueError) as exc:
+            raise click.ClickException(str(exc)) from exc
+        if done["commit_failed"]:
+            payload["warnings"] = _vocabulary_failed_warnings(domain, done["commit_failed"])
+            payload["next"] = _vocabulary_rekey_command(domain)
     _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
 
 

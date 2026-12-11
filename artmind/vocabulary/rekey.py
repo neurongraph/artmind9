@@ -225,7 +225,8 @@ def _record_failed(domain: str, names: list[str]) -> None:
 
 
 def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dict | None = None,
-                 folders: list | None = None, rebuild: bool = True, retry: bool = False) -> dict:
+                 folders: list | None = None, rebuild: bool = True, retry: bool = False,
+                 check_worker: bool = True) -> dict:
     """Rekey every staged folder of `domain` to `vocab`; commit what changed, rebuild once.
 
     `folders` limits the run to those folder names (or paths). A folder whose commit fails is
@@ -235,7 +236,7 @@ def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dic
     changed (folder names), sample, committed, commit_failed, rebuild}` (`folders`/`observations`: what changed)."""
     from artmind import retime
 
-    if not dry_run:
+    if not dry_run and check_worker:  # the worker's own finalize passes False: it is the worker
         _refuse_while_worker_runs()
     from artmind.observations import scope_token
 
