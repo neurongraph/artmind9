@@ -126,6 +126,7 @@ def _update_job_file_status(
     page_check: dict | None = None,
     date_counts: dict | None = None,
     preprocess: dict | None = None,
+    drops: dict | None = None,
 ) -> None:
     """Update per-file status in ingestion_job_files. `failed_chunks` is what a
     finished extraction reported ([] for none); `page_check` the counts the
@@ -173,6 +174,9 @@ def _update_job_file_status(
         if preprocess is not None:
             updates.append("preprocess = ?")
             params.append(json.dumps(preprocess))
+        if drops:  # an open-mode file has none: the column stays NULL
+            updates.append("drops = ?")
+            params.append(json.dumps(drops, sort_keys=True))
         if not updates:
             return
         params.extend([job_id, filename])
@@ -296,7 +300,7 @@ def _fetch_active_jobs() -> list[dict]:
             job_id = row[0]
             files = conn.execute(
                 "SELECT filename, status, current_step, doc_sha256, entity_count, relationship_count, domain,"
-                " failed_chunks, error_message, page_check, date_counts, preprocess FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
+                " failed_chunks, error_message, page_check, date_counts, preprocess, drops FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
                 (job_id,),
             ).fetchall()
             file_entries = []
@@ -321,6 +325,8 @@ def _fetch_active_jobs() -> list[dict]:
                     entry["date_counts"] = dates
                 if prep := _json_object(f[11]):
                     entry["preprocess"] = prep
+                if drops := _json_object(f[12]):
+                    entry["drops"] = drops
                 file_entries.append(entry)
             result.append({
                 "job_id": job_id,
@@ -333,6 +339,7 @@ def _fetch_active_jobs() -> list[dict]:
                 "stalled": _stalled(row[1]),
                 "finalize": _finalize(row[7], row[8], row[9]),
                 "files": file_entries,
+                **_job_drops(file_entries),
             })
         return result
     finally:
@@ -483,6 +490,15 @@ def _json_object(value) -> dict | None:
     return parsed if isinstance(parsed, dict) else None
 
 
+def _job_drops(files: list[dict]) -> dict:
+    """The job's drop counts, the files' summed by reason; `{}` (no key) when none dropped."""
+    total: dict[str, int] = {}
+    for entry in files:
+        for reason, count in (entry.get("drops") or {}).items():
+            total[reason] = total.get(reason, 0) + count
+    return {"drops": total} if total else {}
+
+
 def _json_list(value) -> list | None:
     try:
         parsed = json.loads(value) if value else None
@@ -531,7 +547,7 @@ def _get_job_status(job_id: str) -> dict | None:
             return None
         cursor.execute(
             "SELECT filename, status, current_step, doc_sha256, entity_count, relationship_count, domain,"
-            " failed_chunks, error_message, page_check, date_counts, preprocess FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
+            " failed_chunks, error_message, page_check, date_counts, preprocess, drops FROM ingestion_job_files WHERE job_id = ? ORDER BY id",
             (job_id,),
         )
         files = []
@@ -552,6 +568,8 @@ def _get_job_status(job_id: str) -> dict | None:
                 entry["date_counts"] = dates
             if prep := _json_object(r[11]):
                 entry["preprocess"] = prep
+            if drops := _json_object(r[12]):
+                entry["drops"] = drops
             files.append(entry)
         return {
             "job_id": row[0],
@@ -566,6 +584,7 @@ def _get_job_status(job_id: str) -> dict | None:
             "stalled": _stalled(row[1]),
             "finalize": _finalize(row[9], row[10], row[11]),
             "files": files,
+            **_job_drops(files),
         }
     finally:
         conn.close()
@@ -694,7 +713,7 @@ def _retry_job(job_id: str, include_skipped: bool = False) -> dict:
                 f"UPDATE ingestion_job_files"
                 f" SET status='queued', current_step=NULL, doc_sha256=NULL,"
                 f"     started_at=NULL, completed_at=NULL, error_message=NULL,"
-                f"     entity_count=NULL, relationship_count=NULL, failed_chunks=NULL, page_check=NULL, date_counts=NULL, preprocess=NULL"
+                f"     entity_count=NULL, relationship_count=NULL, failed_chunks=NULL, page_check=NULL, date_counts=NULL, preprocess=NULL, drops=NULL"
                 f" WHERE job_id = ? AND filename IN ({fn_placeholders})",
                 (job_id, *filenames),
             )

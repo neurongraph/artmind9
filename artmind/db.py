@@ -291,6 +291,10 @@ def _create_schema(cursor: sqlite3.Cursor) -> None:
     # corrections, proposals, fell_back step ids; spec 2026-12-05 §7). Counts only, never text.
     if "preprocess" not in existing:
         cursor.execute("ALTER TABLE ingestion_job_files ADD COLUMN preprocess TEXT")
+    # What the code checks of a linking-mode extraction dropped (a JSON object: reason ->
+    # count; P4a). Counts only, never text; NULL for an open-mode file.
+    if "drops" not in existing:
+        cursor.execute("ALTER TABLE ingestion_job_files ADD COLUMN drops TEXT")
 
     # Phase 2 dropped path/filename-derived identity (logical_id) for
     # frontmatter-carried `artmind_id`, and Phase 5 shrank the row further
