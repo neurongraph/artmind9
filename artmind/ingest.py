@@ -4527,9 +4527,7 @@ def extract_kg(
             return None
     interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
     try:
-        from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
-
-        if chunks_only or linking or _closed.enabled():
+        if chunks_only or linking:
             raise _ChunksOnly
         from artmind.canonicalize import retrieve_vocabulary
         from artmind.graph_query import read_session
@@ -4748,21 +4746,7 @@ def extract_kg(
                 return [], False
 
         # ── entities ──────────────────────────────────────────────────────────
-        from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
-
-        closed_rels = None
-        if entities_status != "ok" and _closed.enabled():
-            logger.info("  Chunk {} — closed task (experiment)", seq)
-            try:
-                raw_entities, closed_rels, cstats = _closed.extract(
-                    chunk_text, schema, call=lambda p: _call_llm_text(text_model, p),
-                )
-                logger.info("  Chunk {} — closed task: {}", seq, cstats)
-                ok = True
-            except Exception as e:
-                logger.error("  Chunk {} — closed task failed: {}", seq, e)
-                raw_entities, ok = [], False
-        elif entities_status != "ok" and linking:
+        if entities_status != "ok" and linking:
             logger.info("  Chunk {} — linking", seq)
             raw_entities, ok = _linking_entities(seq, chunk_text, data, _step)
         elif entities_status != "ok":
@@ -4836,9 +4820,7 @@ def extract_kg(
         # ── relationships ─────────────────────────────────────────────────────
         relationships_status = status.get("relationships_status", "pending")
         if has_entities and entities_status == "ok" and relationships_status != "ok":
-            if closed_rels is not None:  # EXPERIMENT: facts came with the closed call
-                raw_rels, ok = closed_rels, True
-            elif linking:
+            if linking:
                 logger.info("  Chunk {} — relationships (linking)", seq)
                 raw_rels, ok = _linking_relationships(seq, chunk_text, data, _step)
             else:
@@ -5095,9 +5077,7 @@ def extract_kg(
     # Intra-document drift control. Chunks extracted in parallel and could not
     # see each other, so the same thing may carry several names; this is the
     # first point at which anything can see the whole document's output.
-    from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
-
-    if chunks_only or _closed.enabled():
+    if chunks_only:
         canonical_names = {}
     else:
         # A linking document makes no canonicalisation call (P4a; its names are linked or

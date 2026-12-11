@@ -27,9 +27,7 @@ no journal text is in them. Run them with the installed tool's Python from the w
 | `vocab_propose.py` | vocabulary (note 06) | Proposal pass: vocabulary from the documents alone |
 | `vocab_recover.py` | vocabulary | Scores a proposed vocabulary against the reviewed one |
 | `vocab_misses.py` | vocabulary | Why reviewed entries were missed; recall by source |
-| `prompt_fix_check.py` | pilot | Re-runs the current closed task on the N most plan-heavy pilot notes; occasion classes vs B's staging |
 | `occ_same_notes.py` | pilot | Occasion class counts in another vault's staging for the same notes |
-| `initial_forms_check.py` | vocabulary | Counts first-name + surname-initial forms the loader adds, and their uses in the pilot notes |
 | `first_names.py` | pilot | Classifies PERSON keys sharing a first word (split, unlinked vocab form, distinct, kin); counts only |
 | `vocab_propose_banking.py` | vocabulary (note 09) | Proposal pass with paths and settings as arguments; batches per domain with that domain's named classes; `--split` writes per-domain files |
 | `vocab_vs_staging.py` | vocabulary (note 09) | Scores a proposed vocabulary against a vault's graph staging: recall (all and text-grounded recurring keys), precision, splits, merges, cross-class, acronym and generic suspects |
@@ -75,3 +73,5 @@ no journal text is in them. Run them with the installed tool's Python from the w
 
 `pilot_bench.py` takes `PILOT=bank` for the banking vaults (ports 8394-8396, no domain hint),
 `QFILE=` for another question file in the vault and `RUNSFILE=` to keep its run ids apart.
+
+closed_task's linking logic moved into `artmind/linking/` (P4a); `c2_lib.py` keeps its own copy for the note 17 replay.
