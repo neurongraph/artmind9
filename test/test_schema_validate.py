@@ -240,6 +240,20 @@ def test_warn_all_walks_a_schemas_directory(tmp_path):
     assert "'supersedes'" in found["contracts"][0]
 
 
+def test_warn_all_and_schema_warnings_agree(tmp_path):
+    import yaml
+
+    from artmind.schema_validate import schema_warnings
+
+    schema = _contracts(["supersedes"])
+    (tmp_path / "contracts_schema.yaml").write_text(yaml.safe_dump(schema))
+
+    found = warn_all(tmp_path)
+
+    assert found == {"contracts": schema_warnings(schema, "contracts")}
+    assert found["contracts"]
+
+
 def test_domains_validate_prints_the_warning_and_still_passes(tmp_path, monkeypatch):
     import yaml
     from click.testing import CliRunner

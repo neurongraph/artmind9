@@ -761,13 +761,13 @@ def domains_validate(domain: str | None, compact: bool):
     one of artmind's own edges (`supersedes`, `relates_to`, ...) is a WARN: it
     is never written, so the schema should use another name. A `preprocess:` binding
     to a missing or invalid recipe, or to one whose `applies_to` lacks the source
-    type, is an ERROR (JSON `preprocess_bindings`).
+    type, is an ERROR (JSON `preprocess_bindings`). Schema-contract WARNs (spec
+    2026-12-10 §11.5) flag where a schema predates schema-led extraction; they become
+    errors when the schemas are reworked.
     """
     from artmind.schema_validate import (
-        graph_extraction_warnings, guidance_property_warnings, load_meta,
-        meta_template_warnings, own_key_property_warnings, property_alias_warnings, property_reference_report,
-        reserved_relationship_warnings, temporal_warnings, validate_all, validate_schema, warn_all,
-        identity_warnings, contract_warnings,
+        load_meta, meta_template_warnings, property_reference_report, schema_warnings,
+        validate_all, validate_schema, warn_all,
     )
 
     if domain:
@@ -783,10 +783,7 @@ def domains_validate(domain: str | None, compact: bool):
             data = _load_domain_schema(domain)
             errors = validate_schema(data, load_meta(), schema_name=domain)
             violations = {domain: errors} if errors else {}
-            warnings = {domain: reserved_relationship_warnings(data, domain) + graph_extraction_warnings(data, domain)
-                        + property_alias_warnings(data, domain) + guidance_property_warnings(data, domain)
-                        + own_key_property_warnings(data, domain) + temporal_warnings(data, domain)
-                        + identity_warnings(data, domain) + contract_warnings(data, domain)}
+            warnings = {domain: schema_warnings(data, domain)}
     else:
         violations = validate_all()
         warnings = warn_all()

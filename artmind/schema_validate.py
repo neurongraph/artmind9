@@ -819,19 +819,27 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
     return out
 
 
+def schema_warnings(schema: dict, name: str) -> list[str]:
+    """Every WARN one schema earns: reserved relationships, graph_extraction, property aliases,
+    guidance, own keys, temporal, identity and the schema-led contract. The one list `warn_all`
+    and `domains validate --domain` both use."""
+    return (reserved_relationship_warnings(schema, name) + graph_extraction_warnings(schema, name)
+            + property_alias_warnings(schema, name) + guidance_property_warnings(schema, name)
+            + own_key_property_warnings(schema, name) + temporal_warnings(schema, name)
+            + identity_warnings(schema, name) + contract_warnings(schema, name))
+
+
 def warn_all(schemas_dir: Path = DOMAIN_SCHEMAS_DIR) -> dict[str, list[str]]:
-    """`reserved_relationship_warnings` for every `*_schema.yaml` in `schemas_dir`
-    that has any, as {schema_name: [warnings]}."""
+    """`schema_warnings` (reserved relationships, graph_extraction, property aliases, guidance,
+    own keys, temporal, identity and `contract_warnings`) for every `*_schema.yaml` in
+    `schemas_dir` that has any, as {schema_name: [warnings]}."""
     found: dict[str, list[str]] = {}
     for schema_file in sorted(schemas_dir.glob("*_schema.yaml")):
         if schema_parse_error(schema_file):
             continue  # reported as an error by validate_all
         schema = yaml.safe_load(schema_file.read_text(encoding="utf-8")) or {}
         name = schema.get("name", schema_file.stem)
-        warnings = (reserved_relationship_warnings(schema, name) + graph_extraction_warnings(schema, name)
-                    + property_alias_warnings(schema, name) + guidance_property_warnings(schema, name)
-                    + own_key_property_warnings(schema, name) + temporal_warnings(schema, name)
-                    + identity_warnings(schema, name) + contract_warnings(schema, name))
+        warnings = schema_warnings(schema, name)
         if warnings:
             found[name] = warnings
     return found
