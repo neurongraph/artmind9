@@ -323,6 +323,9 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
 
     if "graph_extraction" in schema and not isinstance(schema["graph_extraction"], bool):
         errors.append(f"{label}.graph_extraction: must be true or false, not {schema['graph_extraction']!r}")
+    mode = schema.get("extraction")
+    if mode is not None and mode not in EXTRACTION_MODES:
+        errors.append(f"{label}.extraction: {mode!r} is not one of {', '.join(EXTRACTION_MODES)}")
     if "preprocess" in schema:
         binding = schema["preprocess"]
         if not isinstance(binding, dict):
@@ -552,6 +555,17 @@ def class_identifier(schema: dict, entity_class: str) -> str | None:
     """The property whose value keys the class's entities when present (spec 2026-12-10 §7.2)."""
     value = _class_decl(schema, entity_class).get("identifier")
     return str(value) if isinstance(value, str) and value.strip() else None
+
+
+#: How a schema's chunks are extracted (spec 2026-12-10 §6.4): today's open prompts, or
+#: vocabulary linking (two calls per chunk). `linking` becomes the only mode in P8.
+EXTRACTION_MODES = ("open", "linking")
+
+
+def extraction_mode(schema: dict | None) -> str:
+    """The schema's `extraction:` value; `open` when absent or unreadable (validate reports it)."""
+    value = schema.get("extraction") if isinstance(schema, dict) else None
+    return value if value in EXTRACTION_MODES else "open"
 
 
 def class_admit(schema: dict, entity_class: str) -> str:
