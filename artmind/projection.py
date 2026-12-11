@@ -863,7 +863,8 @@ def _relation_groups(tx, keys: list[tuple[str, str, str]]) -> tuple[list[dict], 
             """
             MATCH (o:Observation {key: $key})-[r:ASSERTS_RELATION]->(t:Observation)
             RETURN r.rel_type AS rel_type, t.key AS other_key,
-                   r.doc_id AS doc_id, r.chunk_id AS chunk_id
+                   r.doc_id AS doc_id, r.chunk_id AS chunk_id,
+                   r.role AS role, r._derivation AS derivation
             """,
             key=key_string(key),
         ).data()
@@ -871,7 +872,8 @@ def _relation_groups(tx, keys: list[tuple[str, str, str]]) -> tuple[list[dict], 
             """
             MATCH (s:Observation)-[r:ASSERTS_RELATION]->(o:Observation {key: $key})
             RETURN r.rel_type AS rel_type, s.key AS other_key,
-                   r.doc_id AS doc_id, r.chunk_id AS chunk_id
+                   r.doc_id AS doc_id, r.chunk_id AS chunk_id,
+                   r.role AS role, r._derivation AS derivation
             """,
             key=key_string(key),
         ).data()
@@ -883,19 +885,49 @@ def _group_relations(rows: list[dict]) -> dict[tuple[str, str], dict]:
     and aggregating provenance. Pure — the I/O half (`_relation_groups` for a
     single entity, `_relation_groups_batch` for a whole rebuild pass)
     supplies the rows.
+
+    Also merges what the linking extraction put on each edge: `role` (the
+    most common declared role, ties by name; None when no edge has one) and
+    `_derivation` (`stated` if any edge is stated, else `interpreted` if any,
+    else `inferred`; None when none carries one, i.e. open-mode edges) with
+    `stated_count` / `inferred_count`. `interpreted_count` only decides the
+    merged value and is not returned, so it never reaches the graph.
     """
     groups: dict[tuple[str, str], dict] = {}
     for row in rows:
         other_key, rel_type = row.get("other_key"), row.get("rel_type")
         if not other_key or not rel_type:
             continue
-        g = groups.setdefault((rel_type, other_key), {"chunk_ids": [], "doc_ids": [], "observation_count": 0})
+        g = groups.setdefault((rel_type, other_key), {
+            "chunk_ids": [], "doc_ids": [], "observation_count": 0,
+            "stated_count": 0, "inferred_count": 0, "interpreted_count": 0, "_roles": {},
+        })
         g["observation_count"] += 1
+        if row.get("role"):
+            g["_roles"][row["role"]] = g["_roles"].get(row["role"], 0) + 1
+        d = row.get("derivation")
+        if d in ("stated", "inferred", "interpreted"):
+            g[f"{d}_count"] += 1
         if row.get("chunk_id") and row["chunk_id"] not in g["chunk_ids"]:
             g["chunk_ids"].append(row["chunk_id"])
         if row.get("doc_id") and row["doc_id"] not in g["doc_ids"]:
             g["doc_ids"].append(row["doc_id"])
+    for g in groups.values():
+        roles = g.pop("_roles")
+        g["role"] = min(roles, key=lambda r: (-roles[r], r)) if roles else None
+        g["_derivation"] = ("stated" if g["stated_count"] else "interpreted" if g["interpreted_count"]
+                            else "inferred" if g["inferred_count"] else None)
+        del g["interpreted_count"]
     return groups
+
+
+def _edge_agg(agg: dict) -> dict:
+    """A group as written to `RELATES_TO`: an edge no linking extraction touched
+    (no derivation: open mode) gets null counts too, so SET writes none of
+    `role` / `_derivation` / `stated_count` / `inferred_count`."""
+    if agg.get("_derivation"):
+        return agg
+    return {**agg, "stated_count": None, "inferred_count": None}
 
 
 def _relation_groups_batch(tx, keys: list[tuple[str, str, str]]) -> tuple[list[dict], list[dict]]:
@@ -915,7 +947,8 @@ def _relation_groups_batch(tx, keys: list[tuple[str, str, str]]) -> tuple[list[d
         UNWIND $keys AS key
         MATCH (o:Observation {key: key})-[r:ASSERTS_RELATION]->(t:Observation)
         RETURN key AS src_key, r.rel_type AS rel_type, t.key AS other_key,
-               r.doc_id AS doc_id, r.chunk_id AS chunk_id
+               r.doc_id AS doc_id, r.chunk_id AS chunk_id,
+               r.role AS role, r._derivation AS derivation
         """,
         keys=key_strings,
     ).data()
@@ -924,7 +957,8 @@ def _relation_groups_batch(tx, keys: list[tuple[str, str, str]]) -> tuple[list[d
         UNWIND $keys AS key
         MATCH (s:Observation)-[r:ASSERTS_RELATION]->(o:Observation {key: key})
         RETURN key AS tgt_key, r.rel_type AS rel_type, s.key AS other_key,
-               r.doc_id AS doc_id, r.chunk_id AS chunk_id
+               r.doc_id AS doc_id, r.chunk_id AS chunk_id,
+               r.role AS role, r._derivation AS derivation
         """,
         keys=key_strings,
     ).data()
@@ -946,7 +980,9 @@ def _write_relates_to_batch(tx, rows: list[dict]) -> None:
     """Batched sibling of `_sync_relates_to`'s per-edge write. `rows`: one
     per resolved RELATES_TO edge across the whole batch --
     `[{"src": eid, "tgt": eid, "rel_type": str, "observation_count": int,
-    "chunk_ids": [...], "doc_ids": [...]}, ...]`.
+    "chunk_ids": [...], "doc_ids": [...], "role": str|None, "_derivation": str|None,
+    "stated_count": int, "inferred_count": int}, ...]`. A null `role` /
+    `_derivation` (an open-mode edge) makes SET drop the property.
     """
     if not rows:
         return
@@ -956,7 +992,9 @@ def _write_relates_to_batch(tx, rows: list[dict]) -> None:
         MATCH (e:Entity {_id: row.src})
         MATCH (t:Entity {_id: row.tgt})
         MERGE (e)-[r:RELATES_TO {rel_type: row.rel_type}]->(t)
-        SET r.observation_count = row.observation_count, r.chunk_ids = row.chunk_ids, r.doc_ids = row.doc_ids
+        SET r.observation_count = row.observation_count, r.chunk_ids = row.chunk_ids, r.doc_ids = row.doc_ids,
+            r.role = row.role, r._derivation = row._derivation,
+            r.stated_count = row.stated_count, r.inferred_count = row.inferred_count
         """,
         rows=rows,
     )
@@ -1010,9 +1048,11 @@ def _sync_relates_to(
             MATCH (e:Entity {_id: $src})
             MATCH (t:Entity {_id: $tgt})
             MERGE (e)-[r:RELATES_TO {rel_type: $rel_type}]->(t)
-            SET r.observation_count = $observation_count, r.chunk_ids = $chunk_ids, r.doc_ids = $doc_ids
+            SET r.observation_count = $observation_count, r.chunk_ids = $chunk_ids, r.doc_ids = $doc_ids,
+                r.role = $role, r._derivation = $_derivation,
+                r.stated_count = $stated_count, r.inferred_count = $inferred_count
             """,
-            src=eid, tgt=tgt, rel_type=rel_type, **agg,
+            src=eid, tgt=tgt, rel_type=rel_type, **_edge_agg(agg),
         )
         written += 1
     for (rel_type, other_key), agg in incoming.items():
@@ -1027,9 +1067,11 @@ def _sync_relates_to(
             MATCH (s:Entity {_id: $src})
             MATCH (e:Entity {_id: $tgt})
             MERGE (s)-[r:RELATES_TO {rel_type: $rel_type}]->(e)
-            SET r.observation_count = $observation_count, r.chunk_ids = $chunk_ids, r.doc_ids = $doc_ids
+            SET r.observation_count = $observation_count, r.chunk_ids = $chunk_ids, r.doc_ids = $doc_ids,
+                r.role = $role, r._derivation = $_derivation,
+                r.stated_count = $stated_count, r.inferred_count = $inferred_count
             """,
-            src=src, tgt=eid, rel_type=rel_type, **agg,
+            src=src, tgt=eid, rel_type=rel_type, **_edge_agg(agg),
         )
         written += 1
     return written
@@ -1477,7 +1519,7 @@ def rebuild(
             tgt = entity_id(endpoint_of.get(parsed, parsed))
             if tgt == eid:
                 continue
-            relates_to_rows[(eid, tgt, rel_type)] = {"src": eid, "tgt": tgt, "rel_type": rel_type, **agg}
+            relates_to_rows[(eid, tgt, rel_type)] = {"src": eid, "tgt": tgt, "rel_type": rel_type, **_edge_agg(agg)}
         for (rel_type, other_key), agg in incoming.items():
             parsed = _parse_key(other_key)
             if not parsed:
@@ -1485,7 +1527,7 @@ def rebuild(
             src = entity_id(endpoint_of.get(parsed, parsed))
             if src == eid:
                 continue
-            relates_to_rows[(src, eid, rel_type)] = {"src": src, "tgt": eid, "rel_type": rel_type, **agg}
+            relates_to_rows[(src, eid, rel_type)] = {"src": src, "tgt": eid, "rel_type": rel_type, **_edge_agg(agg)}
     _write_relates_to_batch(tx, list(relates_to_rows.values()))
 
     _sync_same_as_links_batch(tx, links)

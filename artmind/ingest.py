@@ -5451,8 +5451,9 @@ def _write_relation_observations(
     flattens onto the edge via `_flatten_props` — nested objects dropped with
     a warning, never JSON-blobbed, same discipline as everywhere else. These
     per-instance properties live only here; the aggregate `RELATES_TO` edge
-    carries just `rel_type` plus `observation_count`/`chunk_ids`/`doc_ids` —
-    there is no merge policy for arbitrary per-instance properties across many
+    carries just `rel_type` plus `observation_count`/`chunk_ids`/`doc_ids`
+    and, from a linking extraction, a merged `role` / `_derivation` (see
+    `projection._group_relations`); there is no merge policy for arbitrary per-instance properties across many
     contributing observations, the same reason a scalar Entity property is
     never unioned.
 
