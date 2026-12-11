@@ -126,3 +126,38 @@ def test_asserts_relation_receives_role_and_derivation():
     (_, params), = tx.queries_containing("ASSERTS_RELATION")
     assert params["props"]["role"] == "who"
     assert params["props"]["_derivation"] == "stated"
+
+
+def _occ(oid, derivation=None):
+    obs = {"id": oid, "name": "Picnic~2024-03-30", "entity_class": "OCCASION", "_domain": "d",
+           "doc_id": "doc", "chunk_id": "c"}
+    if derivation:
+        obs["_derivation"] = derivation
+    return obs
+
+
+def test_entity_merges_derivation_and_counts():
+    props = projection.merge_observations(
+        [_occ("a", "stated"), _occ("b", "inferred"), _occ("c", "interpreted")])["props"]
+    assert (props["_derivation"], props["stated_count"], props["inferred_count"]) == ("stated", 1, 1)
+
+
+def test_entity_all_inferred_and_interpreted():
+    props = projection.merge_observations([_occ("a", "inferred"), _occ("b", "inferred")])["props"]
+    assert (props["_derivation"], props["stated_count"], props["inferred_count"]) == ("inferred", 0, 2)
+    props = projection.merge_observations([_occ("a", "interpreted"), _occ("b", "inferred")])["props"]
+    assert props["_derivation"] == "interpreted"
+
+
+def test_entity_without_derivation_has_no_keys():
+    props = projection.merge_observations([_occ("a"), _occ("b")])["props"]
+    for key in ("_derivation", "stated_count", "inferred_count"):
+        assert key not in props
+
+
+def test_entity_write_removes_stale_derivation_keys_when_absent():
+    """The write REMOVEs every key not in `keep`, so an entity that left linking mode loses them."""
+    props = projection.merge_observations([_occ("a"), _occ("b")])["props"]
+    keep = list(props.keys()) + list(projection._PRESERVED_ENTITY_KEYS)
+    for key in ("_derivation", "stated_count", "inferred_count"):
+        assert key not in keep

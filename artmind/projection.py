@@ -64,6 +64,8 @@ _OBSERVATION_SYSTEM_KEYS = frozenset(
         "_retired_at",
         "_retired_by",
         "_record_time_approx",
+        # Merged onto the Entity by its own policy (stated > interpreted > inferred).
+        "_derivation",
     }
 )
 # Merged by their own named policy rather than by shape.
@@ -469,6 +471,19 @@ def merge_observations(
 
     if temporal_props:
         props["_temporal_props"] = sorted(temporal_props)
+
+    # ── derivation (linking occasions only): as on RELATES_TO. An entity none
+    # of whose observations carry one gets no key, so the write's stale-key
+    # REMOVE clears values left by an earlier linking-mode rebuild.
+    derivations = [o.get("_derivation") for o in ordered if o.get("_derivation")]
+    if derivations:
+        props["_derivation"] = (
+            "stated" if "stated" in derivations
+            else "interpreted" if "interpreted" in derivations
+            else "inferred"
+        )
+        props["stated_count"] = derivations.count("stated")
+        props["inferred_count"] = derivations.count("inferred")
 
     # ── valid time: the window of the fact currently in force ──
     if winner.get("_valid_from"):
