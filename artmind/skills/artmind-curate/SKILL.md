@@ -42,6 +42,7 @@ No single command gathers the queues. Run the reads that match the request, or a
 | Graph health | `artmind insights list --domain <d> --kind health --compact` | no health finding in the latest snapshot |
 | Mart members | `artmind mart status --domain <d> --compact` | no unreviewed proposal (domains with a mart only) |
 | Cross-machine merges | `artmind vault status --compact` | no unresolved record conflict |
+| Vocabulary (schema-led extraction domains) | `artmind vocabulary list --domain <d> --status pending --compact` | no pending name |
 
 An empty queue can also mean nothing has proposed anything yet: say so, and offer the proposer
 from the matching reference.
@@ -58,6 +59,8 @@ from the matching reference.
 | Structured tables: grain, bridge columns, column mappings | [references/tables.md](references/tables.md) |
 | Mart dimensions and named calendar periods | [references/mart.md](references/mart.md) |
 | What travels to other machines; a record conflict after a pull | [references/travel.md](references/travel.md) |
+
+- **Vocabulary review** (domains on schema-led extraction): `artmind vocabulary list --domain D --status pending`, then `accept` (with `--alias` for a kin word such as "Mum" that names this person, `--narrator` for the first-person author), `merge KEEP DROP`, `rename`, `split --alias`, `reject`. Every decision takes `--dryRun` first. `artmind vocabulary propose --domain D` (LLM; sends document text to the provider; `--dryRun` counts the calls) fills the list.
 
 Two kinds often lead into another: a conflict between two versions of one document is a
 supersession (documents.md), and a same-as approval that changed an entity's observation set is a

@@ -85,6 +85,23 @@ after P1 + P4; its part-specific bits wait for P5.
   of column names), and size table windows by text including the header. Measure with the contracts check scripts
   before and after; bump `SPLIT_VERSION`.
 
+## Carried forward from P3 (plan, 2026-12-11)
+
+- **P4:** staged observations get the vocabulary entry id they link to; review decisions then rekey staging
+  (`merged_ids` → the kept id, `split_from` / `split_alias` → re-link the moved alias's mentions), with a dry-run
+  effect naming the observations. Promotion (C1c): a document-scoped name seen in a second document becomes a
+  pending entry and both documents' entities are rekeyed. Decide whether a dotted child domain reads its own
+  vocabulary file or its family's. `ingest sync` / `job-status` report pending names. `canonicalize.named_classes`
+  and `retrieve_vocabulary` are replaced by the candidate list (§6.3), which reads the vocabulary. `check` does not
+  refuse an alias equal to another same-class entry's name: decide in linking. The `propose` error handler catches
+  any `Exception`; narrow it if that hides bugs.
+- **P6:** preprocess `name_corrections`, `insights/aliases.yaml` readers and the mart's kinship lookup read the
+  vocabulary (C11); `aliases.yaml` stays as the shipped kin word list for proposals.
+- **P9 (or its own plan):** Curate → Vocabulary pane and the Obsidian plugin notice (§10.4); `vocabulary propose`
+  over the whole corpus is the first step of a v2 vault (§12).
+- **Minor:** an entry whose every answer spelled it lowercase is named lowercase (`rename` fixes it); a cached
+  re-run reports `updated` counts though nothing changed; the cost estimate reuses the topic-map flat prices.
+
 ## Cross-plan rules
 
 - Every write command a plan adds goes in `cli_conventions.WRITE_COMMANDS` with a tier-1 `--dryRun`
