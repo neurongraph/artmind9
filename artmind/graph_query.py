@@ -2876,6 +2876,31 @@ def _section_sort_key(value) -> tuple:
     return tuple(int(n) for n in re.findall(r"\d+", str(value))), str(value)
 
 
+def _part_passage_rows(doc_id: str, *, number: str | None, path: str | None) -> list[dict]:
+    """One row per passage of the document in that part (`passage` + the total matched), in document
+    order, at most PART_MAX_PASSAGES."""
+    if number:
+        where = "any(n IN coalesce(p.section_numbers, []) WHERE n = $number OR n STARTS WITH $number + '.')"
+        params = {"number": number}
+    else:
+        where = "any(x IN coalesce(p.section_paths, []) WHERE toLower(x) CONTAINS toLower($path))"
+        params = {"path": path}
+    # Chunk ids are `{doc_id}_{seq:03d}`; the integer suffix puts document order ahead of the id text.
+    return _run_read_query(
+        f"""
+        MATCH (p:DocPassage {{doc_id: $docId}})
+        WHERE {where}
+        WITH p ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq
+        WITH collect(p) AS ps
+        UNWIND ps[..$limit] AS q
+        RETURN q {{.id, .chunk_id, .seq, .char_start, .char_end, .section_path, .section_number,
+                   .section_numbers, .text}} AS passage,
+               size(ps) AS total
+        """,
+        {"docId": doc_id, "limit": PART_MAX_PASSAGES, **params},
+    )
+
+
 def part_passages(
     domains: "str | Sequence[str]", document: str, *, number: str | None = None, path: str | None = None,
 ) -> dict:
@@ -2933,28 +2958,7 @@ def part_passages(
             note += f" by {successor[0].get('name') or successor[0]['id']!r}"
             out["next"] = _part_next(domains, successor[0]["id"], number, path)
         out["warnings"].append(note + "; its text may be out of date")
-    if number:
-        match = "MATCH (p:DocPassage {doc_id: $docId})"
-        where = "any(n IN coalesce(p.section_numbers, []) WHERE n = $number OR n STARTS WITH $number + '.')"
-        params = {"number": number}
-    else:
-        match = "MATCH (p:DocPassage {doc_id: $docId})-[:PART_OF]->(c:DocChunk)"
-        where = "toLower(coalesce(c.header_path,'') + ' › ' + coalesce(p.section_path,'')) CONTAINS toLower($path)"
-        params = {"path": path}
-    # Chunk ids are `{doc_id}_{seq:03d}`; the integer suffix puts document order ahead of the id text.
-    rows = _run_read_query(
-        f"""
-        {match}
-        WHERE {where}
-        WITH p ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq
-        WITH collect(p) AS ps
-        UNWIND ps[..$limit] AS q
-        RETURN q {{.id, .chunk_id, .seq, .char_start, .char_end, .section_path, .section_number,
-                   .section_numbers, .text}} AS passage,
-               size(ps) AS total
-        """,
-        {"docId": doc["id"], "limit": PART_MAX_PASSAGES, **params},
-    )
+    rows = _part_passage_rows(doc["id"], number=number, path=path)
     found = [r["passage"] for r in rows]
     out["rows"] = [{**{k: v for k, v in p.items() if k != "text"}, "text": text}
                    for p, text in zip(found, _trim_part_texts(found))]

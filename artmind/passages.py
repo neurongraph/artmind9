@@ -265,12 +265,49 @@ PASSAGE_DATE_KEYS = ("_valid_from", "_valid_to", "_valid_to_by", "_valid_precisi
                      "_doc_valid_to")
 
 
+_HEADER_SEP = re.compile(r"\s+>\s+")
+
+
+def _header_prefix(chunk_text: str, header_path: str | None, nodes: list[structure.Node]) -> list[str]:
+    """The breadcrumb elements above what the chunk's own structure paths already say. A chunk whose
+    text opens with a heading starts its paths at that heading, so its header_path elements before
+    that heading are the prefix (the elements after it are the first section's, which the paths
+    carry themselves); otherwise the chunk continues a section and the whole header_path is the prefix."""
+    elements = [e for e in _HEADER_SEP.split(header_path or "") if e]
+    first = next((n for n in nodes if n.kind in structure.PATH_KINDS), None)
+    if first is None or chunk_text[:first.start].strip() or not first.title:
+        return elements
+    wanted = first.title.casefold()
+    for i, element in enumerate(elements):
+        if element.casefold() == wanted:
+            return elements[:i]
+    return elements
+
+
+def _section_paths(nodes: list[structure.Node], p: Passage, prefix: list[str]) -> list[str]:
+    """The path the passage starts in and that of every heading-type node starting inside it, each
+    behind the chunk's header prefix, joined by one separator (so `--path` finds a section packed
+    into a passage with others without every passage of the chunk matching the first one)."""
+    paths = [p.path] if p.path else []
+    paths += [n.path for n in nodes
+              if n.kind in structure.PATH_KINDS and n.path and p.char_start <= n.start < p.char_end]
+    out: list[str] = []
+    for path in paths:
+        full = structure.PATH_SEP.join([*prefix, path])
+        if full not in out:
+            out.append(full)
+    return out
+
+
 def passage_rows(chunk: dict, title: str | None) -> list[dict]:
     """One chunk's passages as write rows for `passage_store.write_chunk_passages`."""
     context = " > ".join(p for p in (title, chunk.get("header_path")) if p)
     key = split_key()
     rows = []
-    for p in split(chunk.get("text") or ""):
+    text = chunk.get("text") or ""
+    nodes = structure.parse(text)
+    prefix = _header_prefix(text, chunk.get("header_path"), nodes)
+    for p in split(text):
         pid = passage_id(chunk["id"], p.seq)
         props = {
             "id": pid, "chunk_id": chunk["id"], "doc_id": chunk.get("doc_id"),
@@ -287,5 +324,8 @@ def passage_rows(chunk: dict, title: str | None) -> list[dict]:
             props["section_number"] = p.number
         if p.numbers:
             props["section_numbers"] = list(p.numbers)
+        section_paths = _section_paths(nodes, p, prefix)
+        if section_paths:
+            props["section_paths"] = section_paths
         rows.append({"id": pid, "chunk_id": chunk["id"], "props": props})
     return rows

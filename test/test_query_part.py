@@ -70,13 +70,11 @@ def test_trailing_dot_and_blanks_are_stripped(calls):
     assert calls[-1][1]["path"] == "liability"
 
 
-def test_by_path_fragment_also_searches_the_chunk_header_path(calls):
+def test_by_path_fragment_matches_the_passages_section_paths(calls):
     gq.part_passages(["contracts"], "msa.md", path="12 liability")
     cypher, params = calls[-1]
     assert params["path"] == "12 liability"
-    assert "-[:PART_OF]->(c:DocChunk)" in cypher
-    assert ("toLower(coalesce(c.header_path,'') + ' › ' + coalesce(p.section_path,'')) CONTAINS toLower($path)"
-            in cypher)
+    assert "any(x IN coalesce(p.section_paths, []) WHERE toLower(x) CONTAINS toLower($path))" in cypher
 
 
 def test_overlapping_passages_are_joined_without_repeating_text(calls):
