@@ -81,7 +81,7 @@ WRITE_COMMANDS: dict[str, int] = {
         "update confirm", "update retract",
         "views save", "views delete",
         "preprocess save", "preprocess delete", "preprocess names approve", "preprocess names reject",
-        "vocabulary propose", "vocabulary accept","vocabulary reject", "vocabulary rename", "vocabulary merge", "vocabulary split",
+        "vocabulary propose", "vocabulary accept", "vocabulary reject", "vocabulary rename", "vocabulary merge", "vocabulary split",
         "topic build", "topic refresh", "topic delete",
         "vault sync", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
         "mart enrich", "mart review set", "mart review accept", "mart review reject", "mart calendar set", "mart build",

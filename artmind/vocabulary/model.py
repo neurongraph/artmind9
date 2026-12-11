@@ -85,7 +85,7 @@ class Vocabulary:
         return [e for e in self.entries if e.entity_class == entity_class and form in e.forms()]
 
     def narrator(self) -> Entry | None:
-        return next((e for e in self.entries if e.narrator), None)
+        return next((e for e in self.entries if e.narrator and e.status == "accepted"), None)
 
     def new_id(self, entity_class: str, name: str) -> str:
         """`v-` + 8 hex of class and normalised name; a later salt when that id is taken."""

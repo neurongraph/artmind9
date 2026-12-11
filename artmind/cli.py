@@ -1,3 +1,4 @@
+import fnmatch
 import glob
 import os
 import re
@@ -5223,7 +5224,9 @@ def vocabulary_propose(domain: str, match: str | None, dry_run: bool, compact: b
         size = sources.window_chars()
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
-    docs, info = sources.documents(domain, match=match)
+    # Every document of the domain is counted and admitted over; --match only picks which are asked.
+    all_docs, info = sources.documents(domain)
+    docs = [d for d in all_docs if fnmatch.fnmatch(d.id, match)] if match else all_docs
     wins = sources.windows(docs, size=size)
     llm_model = resolve_llm_model(load_env())
     prompts = [sources.prompt(domain, schema, classes, w) for w in wins]
@@ -5248,17 +5251,29 @@ def vocabulary_propose(domain: str, match: str | None, dry_run: bool, compact: b
     if dry_run:
         _echo_json(with_effect(payload, effect, dry_run=True), compact)
         return
-    stems = [d.stem for d in docs]
-    by_id = {d.id: d for d in docs}
-    candidates, drops = [], {}
-    for w, p in zip(wins, prompts):
-        answer = sources.ask(llm_model, p)
+    stems = [d.stem for d in all_docs]
+    by_id = {d.id: d for d in all_docs}
+    candidates, drops, unusable = [], {}, 0
+    for n, (w, p) in enumerate(zip(wins, prompts), 1):
+        try:
+            answer = sources.ask(llm_model, p)
+        except Exception as exc:
+            raise click.ClickException(
+                f"window {n} of {len(wins)} failed: {exc}. Answers received so far are cached, "
+                f"so a re-run resumes from here.") from exc
+        if not answer:
+            unusable += 1
+            continue
         found, dropped = propose.candidates_from_answer(answer, classes=classes,
                                                         documents=[by_id[i] for i in w.doc_ids], stems=stems)
         candidates += found
-        for k, n in dropped.items():
-            drops[k] = drops.get(k, 0) + n
-    result = propose.admit(propose.group(candidates, docs), docs, schema, vocab)
+        for k, c in dropped.items():
+            drops[k] = drops.get(k, 0) + c
+    if unusable:
+        note = f"{unusable} windows got no usable answer; re-run to retry them"
+        payload["warnings"].append(note)
+        click.echo(f"artmind: {note}", err=True)
+    result = propose.admit(propose.group(candidates, all_docs), all_docs, schema, vocab)
     if result.stats["added"] or result.stats["updated"]:
         try:
             model.save(result.vocabulary)
