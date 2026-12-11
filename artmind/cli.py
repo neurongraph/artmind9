@@ -423,6 +423,7 @@ click.rich_click.COMMAND_GROUPS = {
         {"name": "Build", "commands": ["propose"]},
         {"name": "Read", "commands": ["list", "show"]},
         {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject"]},
+        {"name": "Repair", "commands": ["rekey"]},
     ],
     "artmind mart": [{"name": "Mart", "commands": ["build", "enrich", "status", "review", "calendar"]}],
     "artmind mart review": [{"name": "Review", "commands": ["list", "accept", "reject", "set"]}],
@@ -5171,9 +5172,39 @@ def _vocabulary_load(domain: str):
     return vocab
 
 
+def _vocabulary_is_linking(domain: str) -> bool:
+    """Whether the domain's schema is `extraction: linking` (only then do decisions rekey staging)."""
+    import paths as _paths
+    from artmind.schema_validate import extraction_mode
+    from artmind.temporal import load_schema
+
+    return extraction_mode(load_schema(domain, schemas_dir=Path(_paths.DOMAIN_SCHEMAS_DIR))) == "linking"
+
+
+def _vocabulary_rekey_command(domain: str) -> str:
+    return f"artmind vocabulary rekey --domain {shlex.quote(domain)}"
+
+
+def _vocabulary_rekey_changes(domain: str, plan: dict) -> tuple[list[Change], list[str]]:
+    """The effect lines and record paths of a rekey plan (a dry run's result)."""
+    from artmind import ingest
+
+    if not plan["observations"] and not plan["folders"]:
+        return [], []
+    return ([Change("staged_observation", plan["observations"], plan["sample"])],
+            [str(ingest.KG_DIR / domain / name) for name in plan["changed"]])
+
+
+def _vocabulary_failed_warnings(domain: str, failed: list[str]) -> list[str]:
+    shown = ", ".join(failed[:5]) + (f" and {len(failed) - 5} more" if len(failed) > 5 else "")
+    return [f"the commit failed for {len(failed)} documents ({shown}); the vocabulary is saved and their "
+            f"staging is rekeyed. Retry with: {_vocabulary_rekey_command(domain)}"]
+
+
 def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> None:
-    """Run one pure review action, save unless a dry run, print the entry and the effect."""
-    from artmind.vocabulary import model
+    """Run one pure review action, save unless a dry run, print the entry and the effect.
+    On a `linking` domain the decision also rekeys the staged observations (P4b spec 10.3)."""
+    from artmind.vocabulary import model, rekey
 
     vocab = _vocabulary_load(domain)
     try:
@@ -5187,12 +5218,66 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
         after = next((e for e in new.entries if e.id == entry.id), None)
         if entry.narrator and after is not None and not after.narrator:
             changes.append(Change("vocabulary_entry", 1, [f"{entry.id} {entry.name} no longer the narrator"]))
-    effect = Effect(summary=f"{line} in {path}", changes=changes,
-                    reversible=True, travels=True, records=[str(path)])
-    if not dry_run:
-        model.save(new)
-    payload = {"domain": domain, "path": str(path), "decision": line,
+    plan = rekey.rekey_domain(domain, new, dry_run=True) if _vocabulary_is_linking(domain) else None
+    records = [str(path)]
+    summary = f"{line} in {path}"
+    if plan is not None:
+        extra, folders = _vocabulary_rekey_changes(domain, plan)
+        changes += extra
+        records += folders
+        if extra:
+            summary += f"; rekeys {plan['observations']} observations in {plan['folders']} documents"
+    effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
+    payload = {"domain": domain, "path": str(path), "decision": line, "warnings": [],
                "next": f"artmind vocabulary list --domain {shlex.quote(domain)} --status pending"}
+    if not dry_run:
+        if plan is not None:
+            rekey._refuse_while_worker_runs()  # before the vocabulary changes, not after
+        model.save(new)
+        if plan is not None:
+            done = rekey.rekey_domain(domain, new, dry_run=False)
+            if done["commit_failed"]:
+                payload["warnings"] = _vocabulary_failed_warnings(domain, done["commit_failed"])
+                payload["next"] = _vocabulary_rekey_command(domain)
+    _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
+
+
+@vocabulary_group.command("rekey")
+@click.option("--domain", "domain", required=True, help="Domain whose staging to rekey")
+@dry_run_option("Report what would be rewritten or recommitted; write nothing", legacy=False)
+@compact_option
+def vocabulary_rekey(domain: str, dry_run: bool, compact: bool) -> None:
+    """Bring a linking domain's staged observations in line with its saved vocabulary and commit
+    them. When a review decision's commit failed for some documents, recommits exactly those;
+    otherwise a no-op when staging already matches. Makes no LLM call."""
+    from artmind import ingest
+    from artmind.vocabulary import model, rekey
+
+    try:
+        vocab = model.load_for(domain)
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+    failed = rekey.failed_folders(domain)
+    payload: dict = {"domain": domain, "warnings": [], "next": None}
+    plan = None
+    if failed:
+        changes = [Change("staged_document", len(failed), failed)]
+        summary = f"recommit {len(failed)} documents of {domain} whose last rekey commit failed"
+        payload["warnings"] = [f"{len(failed)} documents still wait for a commit: {', '.join(failed[:5])}"]
+        records = [str(ingest.KG_DIR / domain / name) for name in failed]
+    else:
+        plan = rekey.rekey_domain(domain, vocab, dry_run=True) if _vocabulary_is_linking(domain) else None
+        changes, records = _vocabulary_rekey_changes(domain, plan) if plan else ([], [])
+        summary = (f"rekey {plan['observations']} observations in {plan['folders']} documents of {domain}"
+                   if changes else f"nothing to rekey in {domain}")
+    effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
+    if not dry_run and (failed or plan is not None):
+        done = rekey.rekey_domain(domain, vocab, dry_run=False, retry=bool(failed))
+        if done["commit_failed"]:
+            payload["warnings"] = _vocabulary_failed_warnings(domain, done["commit_failed"])
+            payload["next"] = _vocabulary_rekey_command(domain)
+        else:
+            payload["warnings"] = []
     _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
 
 

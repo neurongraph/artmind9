@@ -232,7 +232,7 @@ def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dic
     recorded in `logs/vocabulary-rekey/<domain>.json` (cleared when it later commits); `retry`
     recommits exactly those folders -- their staging is already rekeyed, which a plain run finds
     unchanged. Returns `{scanned, folders, observations,
-    sample, committed, commit_failed, rebuild}` (`folders`/`observations`: what changed)."""
+    changed (folder names), sample, committed, commit_failed, rebuild}` (`folders`/`observations`: what changed)."""
     from artmind import retime
 
     if not dry_run:
@@ -289,6 +289,7 @@ def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dic
         "scanned": scanned,
         "folders": sum(1 for _, p in to_write if p.changed),
         "observations": changed_obs,
+        "changed": [p.name for p, plan in to_write if plan.changed],
         "sample": sample,
         "committed": committed,
         "commit_failed": failed,

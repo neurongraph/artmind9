@@ -7,7 +7,7 @@ and `merged_ids` / `split_from` say which ids a decision folded or split."""
 from __future__ import annotations
 
 from artmind.vocabulary.forms import normalise
-from artmind.vocabulary.model import Entry, Vocabulary, VocabularyError, check
+from artmind.vocabulary.model import Entry, Vocabulary, VocabularyError, alias_conflicts, check
 
 
 def _add_unique(target: list[str], values, *, exclude=()) -> list[str]:
@@ -21,8 +21,13 @@ def _add_unique(target: list[str], values, *, exclude=()) -> list[str]:
     return out
 
 
-def _done(v: Vocabulary, line: str) -> tuple[Vocabulary, str]:
+def _done(v: Vocabulary, line: str, *, before: Vocabulary | None = None) -> tuple[Vocabulary, str]:
     check(v)
+    if before is not None:  # an alias equal to another entry's name: refuse only what is new
+        known = set(alias_conflicts(before))
+        added = [c for c in alias_conflicts(v) if c not in known]
+        if added:
+            raise VocabularyError("; ".join(added))
     return v, line
 
 
@@ -43,7 +48,7 @@ def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = Fal
         for other in v.entries:
             other.narrator = other.id == e.id
         note += f" (narrator; was {previous.id} {previous.name})" if previous else " (narrator)"
-    return _done(v, f"{e.id} {e.name} -> accepted{note}")
+    return _done(v, f"{e.id} {e.name} -> accepted{note}", before=vocab)
 
 
 def reject(vocab: Vocabulary, entry_id: str) -> tuple[Vocabulary, str]:
@@ -66,7 +71,7 @@ def rename(vocab: Vocabulary, entry_id: str, new_name: str) -> tuple[Vocabulary,
                             exclude=[new_name])
     e.name = new_name
     e.proposed_aliases = [a for a in e.proposed_aliases if normalise(a) != normalise(new_name)]
-    return _done(v, f"{e.id} {old} -> {new_name}")
+    return _done(v, f"{e.id} {old} -> {new_name}", before=vocab)
 
 
 def merge(vocab: Vocabulary, keep_id: str, drop_id: str) -> tuple[Vocabulary, str]:
@@ -89,7 +94,7 @@ def merge(vocab: Vocabulary, keep_id: str, drop_id: str) -> tuple[Vocabulary, st
     if "accepted" in (keep.status, drop.status):
         keep.status = "accepted"
     v.entries = [e for e in v.entries if e.id != drop.id]
-    return _done(v, f"{drop.id} {drop.name} merged into {keep.id} {keep.name}")
+    return _done(v, f"{drop.id} {drop.name} merged into {keep.id} {keep.name}", before=vocab)
 
 
 def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = None,

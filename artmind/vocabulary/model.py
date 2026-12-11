@@ -190,6 +190,31 @@ def load(domain: str) -> Vocabulary:
     return vocab
 
 
+def load_for(domain: str) -> Vocabulary:
+    """The vocabulary a domain reads: its own file, else its family root's (`journal` for
+    `journal.work`), else empty. Writes always go to the domain's own file."""
+    if vocabulary_file(domain).is_file():
+        return load(domain)
+    root = domain.split(".")[0]
+    if root != domain and vocabulary_file(root).is_file():
+        return load(root)
+    return Vocabulary(domain, [])
+
+
+def alias_conflicts(vocab: Vocabulary) -> list[str]:
+    """One line for each alias of a live entry equal (normalised) to another live entry's name
+    of the same class: a mention of that name would be claimed by two entries."""
+    out = []
+    live = [e for e in vocab.entries if e.status != "rejected"]
+    for e in live:
+        for alias in e.aliases:
+            form = normalise(alias)
+            for other in live:
+                if other.id != e.id and other.entity_class == e.entity_class and normalise(other.name) == form:
+                    out.append(f"{e.id} {e.name}: alias {alias!r} is the name of {other.id} {other.name}")
+    return out
+
+
 def save(vocab: Vocabulary) -> Path:
     check(vocab)
     path = vocabulary_file(vocab.domain)
