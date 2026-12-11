@@ -188,8 +188,8 @@ def _contracts(rel_types, target="AGREEMENT"):
     return {
         "name": "contracts",
         "entity_types": {
-            "AGREEMENT": {"kind": "recurrent", "relates_to": {target: rel_types}},
-            "PARTY": {"kind": "recurrent"},
+            "AGREEMENT": {"kind": "recurrent", "identity": "name", "relates_to": {target: rel_types}},
+            "PARTY": {"kind": "recurrent", "identity": "name"},
         },
     }
 

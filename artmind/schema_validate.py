@@ -374,8 +374,8 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
         if identity is not None and identity not in IDENTITIES:
             errors.append(f"{where}: identity={identity!r} is not one of {list(IDENTITIES)}")
 
-        identifier = decl.get("identifier")
-        if identifier is not None:
+        if "identifier" in decl:
+            identifier = decl["identifier"]
             props_map = decl.get("properties") if isinstance(decl.get("properties"), dict) else {}
             if not (isinstance(identifier, str) and identifier in props_map):
                 errors.append(f"{where}.identifier: {identifier!r} must name one of the class's declared properties")
@@ -773,6 +773,46 @@ def reserved_relationship_warnings(schema: dict, schema_name: str = "") -> list[
     return warnings
 
 
+def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
+    """WARNs for the schema-led extraction contract (spec 2026-12-10 §11.5) that a schema not
+    yet reworked (plan P8) may break: they become errors only when the rework lands."""
+    label = schema_name or schema.get("name", "<unnamed>")
+    types = schema.get("entity_types")
+    if not isinstance(types, dict):
+        return []
+    out = []
+    for cls, decl in types.items():
+        if not isinstance(decl, dict):
+            continue
+        where = f"{label}.entity_types.{cls}"
+        ident = class_identity(schema, cls)
+        if "identity" not in decl:
+            out.append(f"{where}: no explicit `identity:` (one of {list(IDENTITIES)}); defaulting to {ident}")
+        if ident in ("occasion", "part") and "type_examples" in decl and "types" not in decl:
+            out.append(f"{where}: uses `type_examples`; an {ident} class needs a closed `types:` list")
+        if ident == "part":
+            if not decl.get("types"):
+                out.append(f"{where}: a part class needs a closed `types:` (the model picks one)")
+            props = decl.get("properties") if isinstance(decl.get("properties"), dict) else {}
+            identifier = class_identifier(schema, cls)
+            for prop, pd in props.items():
+                pd = pd if isinstance(pd, dict) else {}
+                if prop == identifier or "unit" in pd or "values" in pd or pd.get("temporal"):
+                    continue
+                out.append(f"{where}.properties.{prop}: a part class keeps measures (`unit:`) and closed "
+                           "values (`values:`) only; its text is read from the document")
+        targets = decl.get("relates_to") if isinstance(decl.get("relates_to"), dict) else {}
+        for target, entries in targets.items():
+            touches_occasion = ident == "occasion" or class_identity(schema, target) == "occasion"
+            if not touches_occasion:
+                continue
+            for entry in relationship_entries(entries):
+                if entry.role is None:
+                    out.append(f"{where}.relates_to.{target}: {entry.name} declares no role "
+                               f"(one of {list(ROLES)}); occasion relationships need one")
+    return out
+
+
 def warn_all(schemas_dir: Path = DOMAIN_SCHEMAS_DIR) -> dict[str, list[str]]:
     """`reserved_relationship_warnings` for every `*_schema.yaml` in `schemas_dir`
     that has any, as {schema_name: [warnings]}."""
@@ -785,7 +825,7 @@ def warn_all(schemas_dir: Path = DOMAIN_SCHEMAS_DIR) -> dict[str, list[str]]:
         warnings = (reserved_relationship_warnings(schema, name) + graph_extraction_warnings(schema, name)
                     + property_alias_warnings(schema, name) + guidance_property_warnings(schema, name)
                     + own_key_property_warnings(schema, name) + temporal_warnings(schema, name)
-                    + identity_warnings(schema, name))
+                    + identity_warnings(schema, name) + contract_warnings(schema, name))
         if warnings:
             found[name] = warnings
     return found

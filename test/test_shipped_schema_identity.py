@@ -57,3 +57,8 @@ def test_no_identity_warning_or_error_in_shipped_schemas(path):
     schema = _load(path)
     assert sv.identity_warnings(schema, path.stem) == []
     assert [e for e in sv.validate_schema(schema, sv.load_meta(), path.stem) if "identity" in e] == []
+
+
+@pytest.mark.parametrize("path", PATHS, ids=lambda p: f"{p.parent.name}/{p.stem}")
+def test_shipped_schemas_validate(path):
+    assert sv.validate_schema(_load(path), sv.load_meta(), path.stem) == []

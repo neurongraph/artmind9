@@ -198,6 +198,7 @@ def test_readers():
 
 @pytest.mark.parametrize("patch, fragment", [
     ({"identifier": "nope"}, "identifier"),
+    ({"identifier": None}, "identifier"),
     ({"admit": "sometimes"}, "admit"),
     ({"properties": {"x": {"unit": ""}}}, "unit"),
     ({"properties": {"x": {"values": []}}}, "values"),
@@ -211,3 +212,34 @@ def test_bad_new_keys_are_errors(patch, fragment):
 def test_bad_citations_is_an_error():
     schema = {"name": "s", "citations": "Clause", "entity_types": {}}
     assert any("citations" in e for e in sv.validate_schema(schema, META))
+
+
+# ── Task 6: contract warnings ────────────────────────────────────────────────
+
+def test_contract_warnings():
+    schema = _schema(
+        PROVISION={"kind": "recurrent", "identity": "part", "type_examples": ["rule"],
+                   "properties": {"rule_statement": {"description": "free text"},
+                                  "amount": {"description": "a", "unit": "currency"}}},
+        EVENT={"kind": "occurrent", "identity": "occasion", "types": ["meeting"],
+               "relates_to": {"PERSON": ["ATTENDED"]}},
+        PERSON={"kind": "recurrent"},
+    )
+    warnings = " | ".join(sv.contract_warnings(schema, "s"))
+    assert "PROVISION: a part class needs a closed `types:`" in warnings
+    assert "PROVISION.properties.rule_statement" in warnings
+    assert "PROVISION.properties.amount" not in warnings
+    assert "EVENT.relates_to.PERSON: ATTENDED declares no role" in warnings
+    assert "PROVISION: uses `type_examples`" in warnings
+    assert "PERSON: no explicit `identity:`" in warnings
+
+
+def test_a_fully_declared_schema_has_no_contract_warnings():
+    schema = _schema(
+        PROVISION={"kind": "recurrent", "identity": "part", "types": {"rule": {"family": "obligation"}},
+                   "properties": {"amount": {"description": "a", "unit": "currency"}}},
+        EVENT={"kind": "occurrent", "identity": "occasion", "types": ["meeting"],
+               "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}},
+        PERSON={"kind": "recurrent", "identity": "name"},
+    )
+    assert sv.contract_warnings(schema, "s") == []
