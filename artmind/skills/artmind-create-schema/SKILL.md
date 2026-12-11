@@ -517,6 +517,16 @@ a schema; `domains validate` warns about `entity_types`, `document_entity` or
 `property_aliases` declared beside it (they are ignored). The flag is not
 inherited: a dotted child (`papers.archive`) must set it in its own file.
 
+### Step 8b2 — Linking extraction (`extraction: linking`)
+
+`extraction: open | linking` (default `open`) chooses how a domain's documents are
+extracted. `linking` links each chunk's mentions to the domain vocabulary instead of
+free-naming entities, so the schema must give it: an `identity:` on every class, roles
+(`{name: REL, role: who|where|about|why}`) on occasion relationships, closed `types:` on
+occasion and category classes, and a populated domain vocabulary
+(`artmind vocabulary propose --domain D`). Leave it unset for new schemas until P8 makes
+linking the default.
+
 ### Step 8c — Preparing converted text (`preprocess:`)
 
 A domain whose binaries need their converted text prepared before extraction (an audio

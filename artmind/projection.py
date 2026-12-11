@@ -891,7 +891,9 @@ def _group_relations(rows: list[dict]) -> dict[tuple[str, str], dict]:
     `_derivation` (`stated` if any edge is stated, else `interpreted` if any,
     else `inferred`; None when none carries one, i.e. open-mode edges) with
     `stated_count` / `inferred_count`. `interpreted_count` only decides the
-    merged value and is not returned, so it never reaches the graph.
+    merged value and is not returned, so it never reaches the graph;
+    `stated_count + inferred_count` therefore excludes interpreted and
+    open-mode observations and can be below `observation_count`.
     """
     groups: dict[tuple[str, str], dict] = {}
     for row in rows:

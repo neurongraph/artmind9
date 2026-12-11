@@ -44,6 +44,28 @@ def test_a_job_without_drops_has_no_drops_key(tmp_path, monkeypatch):
     assert all("drops" not in f for f in status["files"])
 
 
+def test_a_hand_edited_row_with_a_non_int_count_does_not_crash_job_status(tmp_path, monkeypatch):
+    from artmind import jobs
+
+    _three_files(tmp_path, monkeypatch)
+    jobs._update_job_file_status("j1", "a.md", drops={"span_missing": 2, "r": "x"})
+    jobs._update_job_file_status("j1", "b.md", drops={"span_missing": 3})
+
+    assert jobs._get_job_status("j1")["drops"] == {"span_missing": 5}
+    assert jobs._fetch_active_jobs()[0]["drops"] == {"span_missing": 5}
+
+
+def test_an_update_can_clear_drops_and_none_leaves_them(tmp_path, monkeypatch):
+    from artmind import jobs
+
+    _three_files(tmp_path, monkeypatch)
+    jobs._update_job_file_status("j1", "a.md", drops={"span_missing": 2})
+    jobs._update_job_file_status("j1", "a.md", status="completed")  # None: untouched
+    assert jobs._get_job_status("j1")["files"][0]["drops"] == {"span_missing": 2}
+    jobs._update_job_file_status("j1", "a.md", drops={})  # {}: cleared to NULL
+    assert "drops" not in jobs._get_job_status("j1")["files"][0]
+
+
 def test_the_worker_forwards_the_drops(monkeypatch, tmp_path):
     import artmind.worker as worker_module
     from artmind.jobs import _create_job

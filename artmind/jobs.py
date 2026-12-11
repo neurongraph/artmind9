@@ -174,9 +174,9 @@ def _update_job_file_status(
         if preprocess is not None:
             updates.append("preprocess = ?")
             params.append(json.dumps(preprocess))
-        if drops:  # an open-mode file has none: the column stays NULL
+        if drops is not None:  # {} (an open-mode file, or a re-run) writes NULL
             updates.append("drops = ?")
-            params.append(json.dumps(drops, sort_keys=True))
+            params.append(json.dumps(drops, sort_keys=True) if drops else None)
         if not updates:
             return
         params.extend([job_id, filename])
@@ -495,7 +495,8 @@ def _job_drops(files: list[dict]) -> dict:
     total: dict[str, int] = {}
     for entry in files:
         for reason, count in (entry.get("drops") or {}).items():
-            total[reason] = total.get(reason, 0) + count
+            if isinstance(count, int) and not isinstance(count, bool):  # a hand-edited row
+                total[reason] = total.get(reason, 0) + count
     return {"drops": total} if total else {}
 
 
