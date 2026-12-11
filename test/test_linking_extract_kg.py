@@ -11,6 +11,7 @@ import pytest
 
 import artmind.ingest as ing
 import paths
+from artmind.extraction import TruncatedAnswer
 from artmind.vocabulary import model as vocab_model
 
 import _linking
@@ -63,7 +64,7 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
 
     def run(text, *, schema=None, call1=None, raw1=None, call2=None, properties=None,
-            document_date=None, entities=None, name="a"):
+            document_date=None, entities=None, name="a", call1_for=None, truncate_whole=False):
         schema = dict(schema or _linking.SCHEMA)
         schema.setdefault("temporal", {"relative_anchor": "document.valid_from"})
         schemas = vault / "schemas"
@@ -76,11 +77,15 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
         note.write_text(front + text + "\n", encoding="utf-8")
 
         prompts: list[tuple[str, str]] = []
-        other: list[str] = []
+        other: list[str] = []  # what reached the provider outside the three chunk steps
 
         def llm(step_name, model, prompt, debug_dir):
             kind = _kind(prompt)
             prompts.append((kind, prompt))
+            if kind == "call1" and truncate_whole and "_p" not in step_name:
+                raise TruncatedAnswer(step_name)  # the whole chunk's answer is cut off: it is split
+            if kind == "call1" and call1_for is not None:
+                return _resolve_links(call1_for(prompt.split("TEXT:", 1)[1]), prompt), True
             if kind == "call1":
                 return (raw1 if raw1 is not None else _resolve_links(call1 or {}, prompt)), True
             if kind == "call2":
@@ -90,8 +95,8 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
             return (properties or []), True
 
         def refuse(model, prompt, *a, **k):
-            other.append(prompt)
-            raise RuntimeError("no provider in tests")
+            other.append(prompt)  # the canonicalisation call, when a schema makes one
+            return "{}"
 
         monkeypatch.setattr(ing, "_llm_extract", llm)
         monkeypatch.setattr(extraction, "call_llm", refuse)
@@ -106,7 +111,8 @@ def run_extract(ingest_env, monkeypatch, tmp_path):
             return json.loads(p.read_text()) if p.exists() else []
 
         return SimpleNamespace(
-            staged=staged, file_result=file_result, prompts=prompts, other_calls=len(other),
+            staged=staged, folder=folder, file_result=file_result, prompts=prompts, other_calls=len(other),
+            other_prompts=other,
             observations=read("observations.json"), relationships=read("relationships.json"),
             calls={k: sum(1 for kind, _ in prompts if kind == k) for k in ("call1", "call2")},
             drops_file_exists=drops_path.exists(),
@@ -226,6 +232,102 @@ def test_a_resumed_chunk_keeps_its_role_edges_and_drops(run_extract, monkeypatch
     assert result.file_result["drops"] == {"span_missing": 1}
 
 
+def test_an_answer_with_nothing_in_it_succeeds_and_stages_no_observations(run_extract):
+    result = run_extract(NOTE, call1={"mentions": []})
+    assert result.staged is not None
+    assert result.observations == []
+    assert result.calls == {"call1": 1, "call2": 0}  # no entities, so no relationships call
+    assert "failed_chunks" not in result.file_result and "drops" not in result.file_result
+
+
+LONG = (
+    "Mara met Tobin Vale at the old pier before sunrise, and they talked for a long while about the "
+    "winter, the boats and the price of rope, until the first ferry came in and the gulls settled on the rail, loud and hungry and unbothered by the cold wind off the water.\n\n"
+    "Later the tide turned and the crowd moved along Northwind Harbour toward the market, where the "
+    "stalls were opening and the smell of bread and tar hung over the quay for an hour or more."
+)
+
+
+def _split_answer(text):
+    if "Mara" in text:
+        return {"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}],
+                "occasions": [{**MEETING, "derivation": "inferred", "context": "",
+                               "who": [{"ref": "m1", "rel": "PARTICIPATES_IN"}]}]}
+    return {"mentions": [{"m": 1, "span": "Northwind Harbour", "link": "@Northwind Harbour"}],
+            "occasions": [{**MEETING, "what": "market walk", "derivation": "inferred", "context": "",
+                           "where": [{"ref": "m1", "rel": "OCCURS_AT"}]}]}
+
+
+def _chunk_json(result):
+    import glob
+
+    return json.loads(Path(glob.glob(str(result.folder / "chunks" / "*" / "chunk_001.json"))[0]).read_text())
+
+
+def test_a_split_linking_answer_is_staged_with_consistent_ids(run_extract):
+    result = run_extract(LONG, call1_for=_split_answer, truncate_whole=True, document_date="2025-03-12")
+    assert result.staged is not None
+    assert result.calls["call1"] == 3  # the whole chunk (cut off), then its two halves
+    chunk = _chunk_json(result)
+    ids = {e["id"] for e in chunk["entities"]}
+    chunk_id = f"{result.file_result['artmind_id']}_001"
+    assert {f"{chunk_id}_a1_m1", f"{chunk_id}_a2_m1", f"{chunk_id}_a1_o1", f"{chunk_id}_a2_o1"} <= ids
+    edges = [r for r in result.relationships if r["rel_type"] in ("PARTICIPATES_IN", "OCCURS_AT")]
+    assert {r["rel_type"] for r in edges} == {"PARTICIPATES_IN", "OCCURS_AT"}
+    for r in edges:  # each edge joins staged entities
+        assert r["source_id"] in ids and r["target_id"] in ids
+    by_id = {e["id"]: e for e in chunk["entities"]}
+    who = next(r for r in edges if r["rel_type"] == "PARTICIPATES_IN")
+    assert (by_id[who["source_id"]]["name"], by_id[who["target_id"]]["name"]) == ("Mara Quill", "harbour meeting")
+    assert who["source_id"].endswith("_a1_m1") and who["target_id"].endswith("_a1_o1")
+    where = next(r for r in edges if r["rel_type"] == "OCCURS_AT")
+    assert where["target_id"].endswith("_a2_m1") and where["source_id"].endswith("_a2_o1")
+
+
+def test_a_label_names_the_staged_id_of_its_owner(run_extract):
+    result = run_extract(NOTE, call1={
+        "mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}],
+        "labels": [{"class": "EMOTION", "value": "joy", "of": 1, "span": "Mara"}]})
+    by_name = {e["name"]: e for e in _chunk_json(result)["entities"]}
+    assert by_name["joy"]["_label_of"] == by_name["Mara Quill"]["id"]
+    assert by_name["joy"]["_label_of"].startswith(result.file_result["artmind_id"])
+
+
+def test_proposed_and_described_names_are_scoped_to_the_document(run_extract):
+    text = "Mara met a man in a grey suit and Pell Rowan at the harbour."
+    result = run_extract(text, call1={
+        "mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"},
+                     {"m": 2, "span": "a man in a grey suit", "described": {"class": "PERSON"}},
+                     {"m": 3, "span": "Pell Rowan", "proposed": {"name": "Pell Rowan", "class": "PERSON"}}],
+        "occasions": [{**MEETING, "context": text, "who": [
+            {"ref": "m1", "rel": "PARTICIPATES_IN"}, {"ref": "m2", "rel": "PARTICIPATES_IN"},
+            {"ref": "m3", "rel": "PARTICIPATES_IN"}]}]})
+    obs = {o["name"]: o for o in result.observations}
+    assert obs["Pell Rowan"]["_scope"] == "document" and "_described" not in obs["Pell Rowan"]
+    assert obs["a man in a grey suit"]["_scope"] == "document"
+    assert obs["a man in a grey suit"]["_described"] is True
+    assert "_scope" not in obs["Mara Quill"] and "_described" not in obs["Mara Quill"]
+    assert obs["Mara Quill"]["_vocabulary_id"] == "v-00000001" and "_vocabulary_id" not in obs["Pell Rowan"]
+
+
+def test_an_unreadable_vocabulary_fails_the_file_and_restores_the_cache(run_extract):
+    first = run_extract(NOTE, call1={"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]})
+    assert first.staged is not None
+    file_result = first.file_result
+    cache = first.folder / "chunks" / file_result["sha256"]
+    before = {f.name: f.read_bytes() for f in cache.iterdir()}
+    rows = ing._get_chunk_statuses(file_result["sha256"])
+    vocab_model.vocabulary_file("journal").write_text("format: [unclosed", encoding="utf-8")
+    file_result["reextract"] = True
+
+    assert ing.extract_kg(file_result, "journal", max_workers=1) is None
+
+    assert "a.md" in file_result["kg_error"] and "journal.yaml" in file_result["kg_error"]
+    assert {f.name: f.read_bytes() for f in cache.iterdir()} == before
+    assert ing._get_chunk_statuses(file_result["sha256"]) == rows
+    assert list((ing.LOGS_DIR / "reextract-stash").iterdir()) == []
+
+
 # ── interpreted text ─────────────────────────────────────────────────────────
 
 
@@ -250,6 +352,27 @@ def test_a_vault_note_is_never_interpreted(tmp_path):
     assert ing._chunks_interpreted(tmp_path) is False
 
 
+def test_a_note_written_from_a_preprocessed_binary_is_interpreted_until_edited(tmp_path):
+    from artmind.preprocess import note_output
+
+    vault = tmp_path / "vault"
+    (vault / ".artmind").mkdir(parents=True)
+    outcome = note_output.write_note_output(
+        vault, source_rel="Inbox/call.m4a", source_sha256="abc", recipe_label="calls v1",
+        prepared="Mara met Tobin Vale.", template="{dir}/{stem}.md")
+    note = vault / outcome.note
+    assert ing._prepared_note(note) is True
+    note.write_text(note.read_text(encoding="utf-8") + "\nAn edit of mine.\n", encoding="utf-8")
+    assert ing._prepared_note(note) is False  # edited: the user's own words now
+    assert ing._prepared_note(tmp_path / "missing.md") is False
+
+
+def test_a_hand_written_note_is_not_a_prepared_note(tmp_path):
+    note = tmp_path / "n.md"
+    note.write_text("---\ntitle: x\n---\nMara walked.\n", encoding="utf-8")
+    assert ing._prepared_note(note) is False
+
+
 def test_interpreted_text_turns_a_stated_edge_into_interpreted(run_extract, monkeypatch):
     monkeypatch.setattr(ing, "_chunks_interpreted", lambda chunks_dir: True)
     result = run_extract(
@@ -263,11 +386,11 @@ def test_interpreted_text_turns_a_stated_edge_into_interpreted(run_extract, monk
 
 # ── the open path is untouched ───────────────────────────────────────────────
 
-# The entities and relationships prompts `extract_kg` sent for NOTE under this schema without
-# `extraction:`, captured on the code before Task 7 changed `ingest.py` (test/data holds them
-# verbatim: they are long).
-EXPECTED_OPEN_PROMPTS = json.loads(
-    (Path(__file__).parent / "data" / "linking_open_prompts.json").read_text(encoding="utf-8"))
+# What `extract_kg` sent (the entities, relationships and canonicalisation prompts) and staged
+# (observations.json, relationships.json) for NOTE under this schema without `extraction:`,
+# captured on the code before the linking path changed anything it shares (test/data holds it
+# verbatim: the prompts are long).
+GOLDEN_OPEN = json.loads((Path(__file__).parent / "data" / "linking_open_golden.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture()
@@ -278,7 +401,21 @@ def open_ingest_prompts(run_extract):
     return SimpleNamespace(prompts=[p for _, p in result.prompts], result=result)
 
 
+def _golden(result) -> dict:
+    """What an open run sends and stages, with the document's random id made constant."""
+    doc_id = result.file_result["artmind_id"]
+    raw = json.dumps({
+        "prompts": [p for _, p in result.prompts], "canonicalisation": result.other_prompts,
+        "observations": result.observations, "relationships": result.relationships,
+    }, sort_keys=True)
+    golden = json.loads(raw.replace(doc_id, "DOC"))
+    for obs in golden["observations"]:
+        obs.pop("id")  # a hash of the chunk id, so of the document's random id
+    return golden
+
+
 def test_open_schema_is_unchanged(open_ingest_prompts):
-    assert open_ingest_prompts.prompts == EXPECTED_OPEN_PROMPTS
+    assert open_ingest_prompts.prompts == GOLDEN_OPEN["prompts"]
+    assert _golden(open_ingest_prompts.result) == GOLDEN_OPEN
     assert open_ingest_prompts.result.drops_file_exists is False
     assert "drops" not in open_ingest_prompts.result.file_result

@@ -4224,7 +4224,7 @@ def _build_observations(
             doc_valid_to=None if (fact.valid_from or when_dated) else doc_valid_to,
             valid_time_source=(
                 "property" if fact.valid_from else when.get("source") or None if when_dated
-                else document.get("_valid_time_source")
+                else "undated" if when_undated else document.get("_valid_time_source")
             ),
             valid_precision=(
                 fact.precision if fact.valid_from else when.get("precision") if when_dated
@@ -4279,6 +4279,20 @@ def _chunks_interpreted(chunks_dir: Path) -> bool:
         ):
             return True
     return False
+
+
+def _prepared_note(md_file: Path) -> bool:
+    """Whether `md_file` is a note artmind wrote from a preprocessed binary (spec §13, path 3)
+    and nobody has edited since: its frontmatter `_prepared_sha256` is its body's hash. Such a
+    text went through an interpreting stage; a note edited by hand is the user's own words."""
+    from artmind.preprocess import note_output
+
+    try:
+        meta, _, body = note_output.split_note(Path(md_file).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    stamp = meta.get(note_output.PREPARED_KEY)
+    return bool(stamp) and note_output.body_sha(body) == stamp
 
 
 def _write_drops(drops, debug_dir: Path, file_result: dict, name: str) -> None:
@@ -4511,7 +4525,7 @@ def extract_kg(
             logger.error("{}", file_result["kg_error"])
             _restore_extraction_cache(stash, chunk_data_dir, doc_sha256)
             return None
-    interpreted = _chunks_interpreted(chunks_dir) if linking else False
+    interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
     try:
         from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
 
@@ -4769,7 +4783,9 @@ def extract_kg(
                 data["raw_entities"] = raw_entities
                 data["id_map"] = id_map
                 data["entities"] = [
-                    {**e, "chunk_id": chunk_id, "doc_id": doc_id, "_domain": domain}
+                    {**e, "chunk_id": chunk_id, "doc_id": doc_id, "_domain": domain,
+                     # a label's owner is named by its staged id, as the edges' ends are
+                     **({"_label_of": id_map.get(e["_label_of"], e["_label_of"])} if e.get("_label_of") else {})}
                     for e in entities
                 ]
             else:

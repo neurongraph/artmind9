@@ -67,6 +67,22 @@ def staged_markdown_path(document: dict) -> Path:
     return ingest._markdown_path(Path(str(document.get("name") or "")).stem)
 
 
+#: How a linking occasion was dated (`ingest._build_observations`): by the code from its phrase,
+#: by the model's own date, or not at all. A retime keeps these unless the class's own date
+#: property now gives one: the document cannot say what the occasion's phrase said.
+LINKING_TIME_SOURCES = ("phrase", "model", "undated")
+
+
+def _linking_times(obs: dict, source: str, doc_from, doc_to) -> dict:
+    """The time keys of a phrase-, model- or un-dated occasion, as `_build_observations` set them."""
+    if source == "undated":  # dated by nothing: the document's window, precision `none`
+        return {"_valid_from": doc_from, "_valid_to": doc_to, "_valid_time_source": source,
+                "_valid_precision": "none", "_valid_time_of_day": None, "_doc_valid_to": doc_to}
+    return {"_valid_from": obs.get("_valid_from"), "_valid_to": obs.get("_valid_to"),
+            "_valid_time_source": source, "_valid_precision": obs.get("_valid_precision"),
+            "_valid_time_of_day": obs.get("_valid_time_of_day"), "_doc_valid_to": None}
+
+
 def retime_observations(observations: list[dict], document: dict, schema: dict) -> tuple[list[dict], dict]:
     """(`observations` with valid time re-derived and undeclared keys dropped, {observation id:
     {dropped key: value}}): the decisions `ingest._build_observations` + `build_observation` make.
@@ -121,6 +137,9 @@ def retime_observations(observations: list[dict], document: dict, schema: dict) 
             "_due": fact.due,
             "_review": fact.review,
         }
+        linking = obs.get("_valid_time_source") if not fact.valid_from else None
+        if linking in LINKING_TIME_SOURCES:
+            times.update(_linking_times(obs, linking, doc_from, doc_to))
         new.update({k: v for k, v in times.items() if v})
         name_part = obs.get("canonical_name") or obs.get("name")
         if obs.get("source_kind") != "table" and name_part:
