@@ -125,10 +125,7 @@ def declared_triples(schema: dict) -> set[tuple[str, str, str]]:
     for src, decl in (schema.get("entity_types") or {}).items():
         for dst, verbs in ((decl or {}).get("relates_to") or {}).items():
             for entry in relationship_entries(verbs):
-                # entry.text keeps a hyphenated name whole ('works-with' -> WORKS_WITH), as ingestion sanitises it
-                token = re.split(r"[\s(]", entry.text, maxsplit=1)[0]
-                if token:
-                    out.add((re.sub(r"[^A-Za-z0-9_]", "_", token).upper(), src, dst))
+                out.add((entry.name, src, dst))
     return out
 
 

@@ -204,6 +204,7 @@ def test_validate_mapping_reports_errors_and_schema_drift():
 @pytest.mark.parametrize("declared, written", [
     ("reports_to", "reports_to"), ("REPORTS_TO", "reports_to"), ("reports_to", "REPORTS_TO"),
     ({"name": "reports_to", "role": "who"}, "reports_to"),
+    ("works-with", "works_with"), ({"name": "works-with"}, "works_with"),
 ])
 def test_declared_rel_type_check_ignores_case_and_entry_form(declared, written):
     schema = {"name": "perf", "entity_types": {

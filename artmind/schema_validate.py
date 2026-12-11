@@ -618,13 +618,14 @@ def _property_alias_errors(schema: dict, entity_types: dict, prefix: str, label:
 
 
 def _rel_type_name(entry) -> str:
-    """The rel_type a `relates_to` entry names, as the write path sees it: a map entry's
-    `name`, else the string's leading word (an inline `(properties: ...)` hint is not part
-    of the name), sanitized and upper-cased."""
+    """The rel_type a `relates_to` entry names, as the write path stores it: a map entry's
+    `name`, else the string without its inline `(properties: ...)` hint, sanitized and
+    upper-cased. Mirrors ingestion's sanitiser (`re.sub(r"[^A-Za-z0-9_]", "_", name).upper()`;
+    schema_validate cannot import ingest), so `works-with` is `WORKS_WITH`."""
     if isinstance(entry, dict):
         entry = entry.get("name") or ""
-    match = re.match(r"\s*([A-Za-z0-9_]+)", str(entry))
-    return match.group(1).upper() if match else ""
+    head = str(entry).split("(", 1)[0].strip()
+    return re.sub(r"[^A-Za-z0-9_]", "_", head).upper()
 
 
 #: The closed list of roles an occasion relationship plays (spec 2026-12-10 §7.4, decision B1).
@@ -650,8 +651,8 @@ def relationship_entries(entries) -> list[RelEntry]:
             if name:
                 role = entry.get("role")
                 out.append(RelEntry(name, role if role in ROLES else None, name))
-        elif isinstance(entry, str) and _rel_type_name(entry):
-            out.append(RelEntry(_rel_type_name(entry), None, entry.strip()))
+        elif isinstance(entry, str) and (name := _rel_type_name(entry)):
+            out.append(RelEntry(name, None, entry.strip()))
     return out
 
 
@@ -686,10 +687,11 @@ def _relates_to_errors(decl: dict, where: str) -> list[str]:
             for key in entry:
                 if key not in REL_ENTRY_KEYS:
                     errors.append(f"{at}: unknown key {key!r}; expected one of {list(REL_ENTRY_KEYS)}")
-            if not _rel_type_name(entry.get("name") or ""):
-                errors.append(f"{at}: a map entry needs a `name`")
+            nm = entry.get("name")
+            if not (isinstance(nm, str) and _rel_type_name(nm)):
+                errors.append(f"{at}: a map entry needs a `name` (a non-empty string)")
             if "role" in entry and entry["role"] not in ROLES:
-                errors.append(f"{at}: role={entry['role']!r} is not one of {list(ROLES)}")
+                errors.append(f"{at}: {nm!r} role={entry['role']!r} is not one of {list(ROLES)}")
     return errors
 
 

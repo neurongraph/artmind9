@@ -105,8 +105,9 @@ def test_role_schema_validates():
 
 
 @pytest.mark.parametrize("entry, fragment", [
-    ({"name": "X", "role": "when"}, "role"),
-    ({"role": "who"}, "name"),
+    ({"name": "X", "role": "when"}, "is not one of"),
+    ({"role": "who"}, "needs a `name`"),
+    ({"name": 5}, "needs a `name`"),
     ({"name": "X", "colour": "red"}, "unknown key"),
     (42, "string or a map"),
 ])
@@ -133,3 +134,34 @@ def test_reserved_name_in_a_map_entry_warns():
     schema = _schema(A={"kind": "recurrent", "relates_to": {"B": [{"name": "SUPERSEDES", "role": "about"}]}},
                      B={"kind": "recurrent"})
     assert sv.reserved_relationship_warnings(schema, "s")
+
+
+# ── Task 4 follow-up: names sanitised as ingestion stores them ───────────────
+
+@pytest.mark.parametrize("entry", [{"name": "works-with"}, "works-with (properties: x)", "works-with"])
+def test_relationship_names_are_sanitised_like_ingestion(entry):
+    assert [e.name for e in sv.relationship_entries([entry])] == ["WORKS_WITH"]
+
+
+def test_hyphenated_declarations_reach_table2graph_and_insights():
+    from artmind.insights.profile import declared_triples
+    from artmind.table2graph import _declared_rel_types
+    schema = _schema(A={"kind": "recurrent", "relates_to": {"B": [{"name": "works-with", "role": "who"}]}},
+                     B={"kind": "recurrent"})
+    assert _declared_rel_types(schema, "A", "B") == {"WORKS_WITH"}
+    assert ("WORKS_WITH", "A", "B") in declared_triples(schema)
+
+
+def test_reserved_match_is_on_the_sanitised_name():
+    def warns(name):
+        schema = _schema(A={"kind": "recurrent", "relates_to": {"B": [name]}}, B={"kind": "recurrent"})
+        return sv.reserved_relationship_warnings(schema, "s")
+    assert warns("relates-to")
+    assert not warns("supersedes-x")
+    assert "'relates-to'" in warns("relates-to")[0]
+
+
+def test_relationship_role_ignores_declared_case():
+    schema = _schema(A={"kind": "occurrent", "relates_to": {"B": [{"name": "occurs_at", "role": "where"}]}},
+                     B={"kind": "recurrent"})
+    assert sv.relationship_role(schema, "B", "A", "OCCURS_AT") == "where"
