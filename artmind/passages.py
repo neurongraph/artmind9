@@ -171,7 +171,8 @@ def _structured_spans(text: str, target: int, nodes: list[structure.Node]) -> li
     """Cut at node starts and pack by node: a unit (see `_units`) starts a new passage when it does
     not fit beside the passage being built. A unit longer than `target` is split the plain way,
     from the start of the heading that opened it when that is in the passage being built and only a
-    short lead-in (`_short_lead`, so the heading leads the first plain passage); its last fragment may take following small pieces."""
+    short lead-in (`_short_lead`, so the heading leads the first plain passage); its last fragment
+    may take following small pieces."""
     widest = _widest_by_start(nodes)
     spans: list[tuple[int, int]] = []
     current: tuple[int, int] | None = None

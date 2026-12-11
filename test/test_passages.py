@@ -203,18 +203,19 @@ def _words(n, w):
 
 
 def test_the_outermost_heading_leads_when_a_nested_unit_moves_on():
-    doc = ("## Intro\n\n" + _words(75, "g") + " " + _words(10, "h") + "\n\n## A\n\n### A1\n\n#### A1a\n\n"
-           + _words(60, "x") + "\n\n#### A1b\n\n" + _words(60, "y") + "\n\n### A2\n\n" + _words(60, "z") + "\n")
+    doc = ("## Intro\n\n" + _words(75, "g") + "\n\n## A\n\n### A1\n\n#### A1a\n\n" + _words(80, "x")
+           + "\n\n#### A1b\n\n" + _words(80, "y") + "\n\n### A2\n\n" + _words(60, "z") + "\n")
     out = P.split(doc, 600)
     holder = [p for p in out if p.char_start <= doc.index("#### A1a") < p.char_end][0]
-    assert holder.text.startswith("## A\n")
+    assert holder.text.startswith("## A\n\n")
 
 
 def test_a_small_piece_inside_a_lead_does_not_drop_the_lead():
     rows = lambda c, n: "\n".join(f"| {c}{i} | value {i} |" for i in range(n))
-    doc = ("## Intro\n\n" + _words(75, "g") + " " + _words(10, "h") + "\n\n### Scoring\n\n**Impact Scale:**\n\n"
-           "| a | b |\n|---|---|\n" + rows("r", 8) + "\n\n**Likelihood Scale:**\n\n| a | b |\n|---|---|\n"
+    doc = ("## Intro\n\n" + _words(75, "g") + "\n\n### Scoring\n\n**Impact Scale:**\n\n"
+           "| a | b |\n|---|---|\n" + rows("r", 14) + "\n\n**Likelihood Scale:**\n\n| a | b |\n|---|---|\n"
            + rows("s", 20) + "\n")
     out = P.split(doc, 600)
     holder = [p for p in out if p.char_start <= doc.index("**Impact Scale:**") < p.char_end][0]
     assert holder.text.startswith("### Scoring")
+    assert "| a | b |" in holder.text
