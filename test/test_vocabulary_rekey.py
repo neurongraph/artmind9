@@ -243,7 +243,8 @@ def test_rebuild_can_be_left_to_the_caller(tree, monkeypatch):
     assert out["committed"] == 1 and out["rebuild"] is None
 
 
-def test_a_failed_commit_is_reported_and_a_rerun_recommits(tree, monkeypatch):
+def test_a_failed_commit_is_recorded_and_retry_recommits_it(tree, monkeypatch, tmp_path):
+    monkeypatch.setattr(ingest, "LOGS_DIR", tmp_path / "logs")
     folder = tree("note~aaa", [obs("Mara", vid="v-1", canonical="Mara Quill")])
     commit = MagicMock(return_value=False)
     monkeypatch.setattr(ingest, "commit_to_graph", commit)
@@ -252,13 +253,23 @@ def test_a_failed_commit_is_reported_and_a_rerun_recommits(tree, monkeypatch):
     v = vocab(Entry("v-1", "Mara Quillen", "PERSON", "accepted"))
     out = rekey.rekey_domain(DOMAIN, v, dry_run=False)
     assert out["commit_failed"] == ["note~aaa"] and out["committed"] == 0
+    assert rekey.failed_folders(DOMAIN) == ["note~aaa"]
     rebuild.assert_not_called()
-    # staging is already rewritten: a plain re-run finds nothing, `recommit` commits it again
+    # staging is already rewritten: a plain re-run finds nothing, `retry` commits exactly it
     commit.return_value = True
     assert rekey.rekey_domain(DOMAIN, v, dry_run=False)["committed"] == 0
-    out = rekey.rekey_domain(DOMAIN, v, dry_run=False, recommit=True)
+    out = rekey.rekey_domain(DOMAIN, v, dry_run=False, retry=True)
     assert out["committed"] == 1
     commit.assert_called_with(folder, DOMAIN, defer_rebuild=True)
+    assert rekey.failed_folders(DOMAIN) == []
+    assert rekey.rekey_domain(DOMAIN, v, dry_run=False, retry=True)["committed"] == 0
+
+
+def test_dry_run_does_not_touch_the_failure_record(tree, monkeypatch, tmp_path):
+    monkeypatch.setattr(ingest, "LOGS_DIR", tmp_path / "logs")
+    tree("note~aaa", [obs("Mara", vid="v-1", canonical="Mara Quill")])
+    rekey.rekey_domain(DOMAIN, vocab(Entry("v-1", "Mara Quillen", "PERSON", "accepted")), dry_run=True)
+    assert not (tmp_path / "logs").exists()
 
 
 def test_a_real_run_refuses_while_the_worker_runs(tree, monkeypatch):
@@ -267,3 +278,38 @@ def test_a_real_run_refuses_while_the_worker_runs(tree, monkeypatch):
     with pytest.raises(ValueError, match="worker"):
         rekey.rekey_domain(DOMAIN, vocab(), dry_run=False)
     assert rekey.rekey_domain(DOMAIN, vocab(), dry_run=True)["scanned"] == 1
+
+
+# ── review findings ───────────────────────────────────────────────────────
+
+def test_a_split_after_a_merge_reaches_the_final_state_in_one_run():
+    v = vocab(Entry("v-b", "Yara", "PERSON", "accepted", merged_ids=["v-a"]),
+              Entry("v-s", "Zeddy Fox", "PERSON", "accepted", split_from="v-b", split_alias="Zeddy"))
+    o = [obs("Zeddy", vid="v-a", canonical="Zed"), obs("Zed", vid="v-a", canonical="Zed", chunk="c2")]
+    p = plan(o, v)
+    assert [x["_vocabulary_id"] for x in p.observations] == ["v-s", "v-b"]
+    assert not plan(p.observations, v).changed
+
+
+def test_collapse_keeps_the_dropped_wording_and_remaps_name_only_relationships():
+    a = obs("Tobin", vid="v-drop", canonical="Tobin")
+    b = obs("Tobin Vale", vid="v-keep", canonical="Tobin Vale")
+    other = obs("Lena", cls="PERSON", canonical="Lena")
+    v = vocab(Entry("v-keep", "Tobin Vale", "PERSON", "accepted", merged_ids=["v-drop"]))
+    r1 = {"source_name": "Tobin", "target_name": "Lena", "rel_type": "KNOWS", "chunk_id": "c1"}
+    r2 = {"source_name": "Tobin Vale", "target_name": "Lena", "rel_type": "KNOWS", "chunk_id": "c1"}
+    loop = {"source_name": "Tobin", "target_name": "Tobin Vale", "rel_type": "SAME", "chunk_id": "c1"}
+    p = plan([b, a, other], v, [r1, r2, loop])
+    assert "Tobin" in p.observations[0]["aliases"]
+    assert p.relationships == [{**r1, "source_name": "Tobin Vale"}]
+
+
+def test_reject_then_reaccept_stays_scoped_until_promoted():
+    rejected = vocab(Entry("v-1", "Mara Quillen", "PERSON", "rejected"))
+    scoped = plan([obs("Mara", vid="v-1", canonical="Mara Quillen")], rejected).observations
+    accepted = Entry("v-1", "Mara Quillen", "PERSON", "accepted")
+    v = vocab(accepted)
+    assert not plan(scoped, v).changed  # documented: accepting does not pull them back
+    back = plan(scoped, v, promoted={("PERSON", "mara"): accepted})
+    assert back.observations[0]["_vocabulary_id"] == "v-1"
+    assert "_scope" not in back.observations[0]

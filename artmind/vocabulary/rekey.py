@@ -16,6 +16,7 @@ stays in history, stamped `version:<n>`.
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -37,20 +38,35 @@ class FolderPlan:
     changed: bool = False
 
 
-def _resolve(vocab: Vocabulary, vid: str, name: str) -> tuple[Entry | None, str]:
-    """The live entry a mention carrying `vid` belongs to, and which decision put it there
-    (`rename` when it is its own entry, `merge`, `split`); `(None, ...)` for none or a rejected one."""
-    wanted = normalise(name)
-    for e in vocab.entries:  # a split alias moves off the entry it was split from
-        if e.split_from == vid and e.split_alias and normalise(e.split_alias) == wanted:
-            return (None, "") if e.status == "rejected" else (e, "split")
+def _live(vocab: Vocabulary, vid: str) -> tuple[Entry | None, str]:
     for e in vocab.entries:
         if e.id == vid:
-            return (None, "") if e.status == "rejected" else (e, "rename")
+            return e, "rename"
     for e in vocab.entries:
         if vid in e.merged_ids:
-            return (None, "") if e.status == "rejected" else (e, "merge")
+            return e, "merge"
     return None, ""
+
+
+def _resolve(vocab: Vocabulary, vid: str, name: str) -> tuple[Entry | None, str]:
+    """The live entry a mention carrying `vid` belongs to, and which decision put it there
+    (`rename` when it is its own entry, `merge`, `split`); `(None, ...)` for none or a rejected one.
+
+    A split is looked for against the whole merge chain: the id the mention carries, the live
+    entry it resolves to and that entry's merged ids, so a split made after a merge still takes
+    the alias's mentions in one run."""
+    live, kind = _live(vocab, vid)
+    chain = {vid}
+    if live is not None:
+        chain |= {live.id, *live.merged_ids}
+    wanted = normalise(name)
+    for e in vocab.entries:  # a split alias moves off the entry it was split from
+        if e.split_from in chain and e.split_alias and normalise(e.split_alias) == wanted:
+            live, kind = _live(vocab, e.id)
+            return (None, "") if live is None or live.status == "rejected" else (live, "split")
+    if live is None or live.status == "rejected":
+        return None, ""
+    return live, kind
 
 
 def _union(a, b) -> list:
@@ -70,6 +86,7 @@ def plan_folder(observations: list[dict], relationships: list[dict], vocab: Voca
     id_map: dict[str, str] = {}      # old observation id -> id it ends up under
     name_of: dict[str, str] = {}     # old observation id -> its new canonical name
     by_new_id: dict[str, dict] = {}
+    name_map: dict[tuple[str, str], str] = {}  # (chunk, old name) -> new canonical, for rels without ids
     for o in observations:
         new, kind = _retarget(o, vocab, scope, promoted or {})
         if kind:
@@ -82,16 +99,25 @@ def plan_folder(observations: list[dict], relationships: list[dict], vocab: Voca
                 if joined:
                     twin[k] = joined
             kept = twin
+            for w in (new.get("name"), o.get("name")):  # the dropped twin's wording stays findable
+                if (w and w not in (twin.get("name"), twin.get("canonical_name"))
+                        and w not in (twin.get("aliases") or [])):
+                    twin["aliases"] = [*(twin.get("aliases") or []), w]
         else:
             by_new_id[new["id"]] = new
             new_obs.append(new)
             kept = new
+        if kind:
+            for w in {o.get("name"), o.get("canonical_name")} - {None, ""}:
+                name_map[(o.get("chunk_id") or "", w)] = kept.get("canonical_name") or ""
         if old_id:
             id_map[old_id] = kept["id"]
             name_of[old_id] = kept.get("canonical_name") or ""
     new_keys = {o["id"]: o.get("key") for o in new_obs if o.get("id")}
 
     new_rels: list[dict] = []
+    seen: set[str] = set()
+    rewritten: set[str] = set()
     for r in relationships:
         out = dict(r)
         for side in ("source", "target"):
@@ -101,9 +127,20 @@ def plan_folder(observations: list[dict], relationships: list[dict], vocab: Voca
                 out[field_id] = id_map[old]
                 if id_map[old] != old and name_of.get(old):
                     out[f"{side}_name"] = name_of[old]
-        s, t = out.get("source_observation_id"), out.get("target_observation_id")
-        if s and t and (s == t or (s in new_keys and new_keys.get(s) == new_keys.get(t))):
-            continue  # became a self-loop
+            elif not old and (r.get("chunk_id") or "", r.get(f"{side}_name")) in name_map:
+                out[f"{side}_name"] = name_map[(r.get("chunk_id") or "", r.get(f"{side}_name"))]
+        s_id, t_id = out.get("source_observation_id"), out.get("target_observation_id")
+        if s_id and t_id:
+            if s_id == t_id or (s_id in new_keys and new_keys.get(s_id) == new_keys.get(t_id)):
+                continue  # became a self-loop
+        elif not s_id and not t_id and out != r and out.get("source_name") == out.get("target_name"):
+            continue
+        dump = json.dumps(out, sort_keys=True, default=str)
+        if dump in seen and (out != r or dump in rewritten):
+            continue  # identical after the collapse
+        seen.add(dump)
+        if out != r:
+            rewritten.add(dump)
         new_rels.append(out)
 
     changed = bool(changes) or new_obs != observations or new_rels != relationships
@@ -152,28 +189,60 @@ def _refuse_while_worker_runs() -> None:
 
 
 def _read(path: Path, default):
-    import json
-
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
 
 
+def _failed_path(domain: str) -> Path:
+    return ingest.LOGS_DIR / "vocabulary-rekey" / f"{domain}.json"
+
+
+def failed_folders(domain: str) -> list[str]:
+    """Folders whose last rekey commit failed (private: names only, in the run folder's logs)."""
+    data = _read(_failed_path(domain), {})
+    return sorted(set(data.get("folders") or [])) if isinstance(data, dict) else []
+
+
+def _record_failed(domain: str, names: list[str]) -> None:
+    import os
+    import tempfile
+
+    path = _failed_path(domain)
+    if not names:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".rekey-", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"folders": sorted(set(names))}, fh, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dict | None = None,
-                 folders: list | None = None, rebuild: bool = True, recommit: bool = False) -> dict:
+                 folders: list | None = None, rebuild: bool = True, retry: bool = False) -> dict:
     """Rekey every staged folder of `domain` to `vocab`; commit what changed, rebuild once.
 
-    `folders` limits the run to those folder names (or paths). `recommit` also commits the
-    selected folders whose staging is already rekeyed -- the retry after a failed commit, whose
-    rewritten staging a plain run finds unchanged. Returns `{scanned, folders, observations,
+    `folders` limits the run to those folder names (or paths). A folder whose commit fails is
+    recorded in `logs/vocabulary-rekey/<domain>.json` (cleared when it later commits); `retry`
+    recommits exactly those folders -- their staging is already rekeyed, which a plain run finds
+    unchanged. Returns `{scanned, folders, observations,
     sample, committed, commit_failed, rebuild}` (`folders`/`observations`: what changed)."""
     from artmind import retime
 
     if not dry_run:
         _refuse_while_worker_runs()
-    wanted = {Path(f).name for f in folders} if folders else None
     from artmind.observations import scope_token
+
+    wanted = {Path(f).name for f in folders} if folders else None
+    if retry:
+        pending = set(failed_folders(domain))
+        wanted = pending if wanted is None else wanted & pending
 
     scanned, to_write, changed_obs = 0, [], 0
     sample: list[str] = []
@@ -193,7 +262,7 @@ def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dic
             for kind, old, new in plan.changes:
                 if len(sample) < SAMPLE_LIMIT:
                     sample.append(f"{kind}: {old} -> {new}")
-        if plan.changed or recommit:
+        if plan.changed or retry:
             to_write.append((folder, plan))
 
     committed, failed = 0, []
@@ -211,6 +280,8 @@ def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dic
                 committed += 1
             else:
                 failed.append(folder.name)
+        still = (set(failed_folders(domain)) - {p.name for p, _ in to_write}) | set(failed)
+        _record_failed(domain, sorted(still))
     rebuilt = ingest.rebuild_projection(domain) if committed and rebuild and not dry_run else None
     return {
         "domain": domain,
