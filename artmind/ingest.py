@@ -4200,6 +4200,12 @@ def _build_observations(
 
         # A fact carrying its own dates overrides the document's.
         fact = _fact_valid_time(entity_dates, cls, domain_props)
+        # A linking occasion's `when` (resolved by the code, else the model's own date) dates it
+        # unless its class's own property did; one with no date is undated, never the document's
+        # (spec 2026-12-10 §7.4).
+        when = entity.get("_when") if isinstance(entity.get("_when"), dict) and not fact.valid_from else None
+        when_dated = bool(when and when.get("valid_from"))
+        when_undated = bool(when) and not when_dated
 
         observation = build_observation(
             entity,
@@ -4210,17 +4216,27 @@ def _build_observations(
             chunk_id=chunk_id,
             kind=class_kind(schema, entity.get("entity_class") or ""),
             doc_valid_from=doc_valid_from,
-            valid_from=fact.valid_from,
+            valid_from=fact.valid_from or (when["valid_from"] if when_dated else None),
             # A fact dated by its own property keeps only its own end (maybe none); one dated by
             # its document inherits the document's stated end.
-            valid_to=fact.valid_to if fact.valid_from else doc_valid_to,
+            valid_to=(fact.valid_to if fact.valid_from else when.get("valid_to") if when_dated else doc_valid_to),
             # ... and keeps a copy of it, so a supersession ends it with its document.
-            doc_valid_to=None if fact.valid_from else doc_valid_to,
-            valid_time_source=("property" if fact.valid_from else document.get("_valid_time_source")),
-            valid_precision=fact.precision if fact.valid_from else _document_precision(document, schema),
-            valid_time_of_day=fact.time_of_day,
+            doc_valid_to=None if (fact.valid_from or when_dated) else doc_valid_to,
+            valid_time_source=(
+                "property" if fact.valid_from else when.get("source") or None if when_dated
+                else document.get("_valid_time_source")
+            ),
+            valid_precision=(
+                fact.precision if fact.valid_from else when.get("precision") if when_dated
+                else "none" if when_undated else _document_precision(document, schema)
+            ),
+            valid_time_of_day=fact.time_of_day or (when.get("time_of_day") if when_dated else None),
             identity_kind=identity_kind,
         )
+        # What the linking call established about the entity (spec 2026-12-10 §6, §7.4).
+        for key in ("_vocabulary_id", "_scope", "_derivation", "_described"):
+            if entity.get(key) not in (None, ""):
+                observation[key] = entity[key]
         # A deadline or review date is its own field, never the fact's valid time (spec §4).
         if fact.due:
             observation["_due"] = fact.due
@@ -4238,6 +4254,55 @@ def _build_observations(
             counts["ranges"] += 1 if fact.valid_from and fact.valid_to else 0
             counts["unparsed"] += fact.unparsed
     return observations, dropped
+
+
+def _chunks_interpreted(chunks_dir: Path) -> bool:
+    """Whether this document's text went through an interpreting stage (spec 2026-12-10 §6.8):
+    a preprocess step that changed or rewrote it, or a page transcribed by page repair. Read
+    from the converted binary's `conversion.json` beside its chunks (`preprocess` steps with
+    corrections or LLM calls, `conversion.repaired`); a vault note has no such file and is never
+    interpreted, nor is a record that cannot be read."""
+    try:
+        record = json.loads((Path(chunks_dir) / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    conversion = record.get("conversion")
+    if isinstance(conversion, dict) and conversion.get("repaired"):
+        return True
+    preprocess = record.get("preprocess")
+    steps = preprocess.get("steps") if isinstance(preprocess, dict) else None
+    for step in steps if isinstance(steps, list) else []:
+        if isinstance(step, dict) and not step.get("fell_back") and any(
+            isinstance(step.get(k), (int, float)) and step[k] > 0 for k in ("corrections", "calls", "cached")
+        ):
+            return True
+    return False
+
+
+def _write_drops(drops, debug_dir: Path, file_result: dict, name: str) -> None:
+    """The document's linking drops (`linking.check.Drops`): the items to
+    `<debug_dir>/drops.json` (private, under `logs/`, never staging), the counts onto the job
+    file row. Nothing is written for a document that dropped nothing, and a file left by an
+    earlier run is removed."""
+    path = Path(debug_dir) / "drops.json"
+    file_result.pop("drops", None)
+    if not drops.counts:
+        path.unlink(missing_ok=True)
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(drops.to_json(), indent=2, ensure_ascii=False), encoding="utf-8")
+    except OSError as e:  # the log is never a reason to fail the file
+        logger.warning("{}: could not write drops.json: {}", name, e)
+    file_result["drops"] = dict(drops.counts)
+    logger.info("{}: Drops: {}", name, ", ".join(f"{reason} {n}" for reason, n in sorted(drops.counts.items())))
+
+
+def _merge_linking_pieces(parts: list[tuple[int, object]]) -> list:
+    """The answers of a split chunk's pieces, one list (each answer is an object)."""
+    return [a for _, items in parts for a in (items if isinstance(items, list) else [items])]
 
 
 def _date_counts_line(counts: dict) -> str:
@@ -4349,6 +4414,11 @@ def extract_kg(
     # `graph_extraction: false` (spec 2026-10-30-chunks-only-domains-design.md):
     # chunks + embeddings only, no LLM step of any kind.
     chunks_only = not graph_extraction_enabled(schema)
+    # `extraction: linking` (spec 2026-12-10 §6, P4a): the linking and relationships calls
+    # replace the entities and relationships prompts; an open schema runs exactly as before.
+    from artmind.schema_validate import extraction_mode
+
+    linking = extraction_mode(schema) == "linking" and not chunks_only
     if not chunks_only:
         # Once per file, not once per chunk: a meta.yaml that predates the model fails every
         # entities prompt the same way (spec 2026-11-15 §8).
@@ -4429,10 +4499,23 @@ def extract_kg(
     # invites folding two distinct days into one. Never fatal: no vocabulary is the pre-redesign
     # behaviour, so a down embed service costs quality, not the ingest.
     vocabulary: list = []
+    linking_vocab = None
+    if linking:
+        # The domain vocabulary file, once; a file that cannot be read fails this document.
+        from artmind.vocabulary import model as vocab_model
+
+        try:
+            linking_vocab = vocab_model.load(domain)
+        except vocab_model.VocabularyError as exc:
+            file_result["kg_error"] = f"{registered_path.name}: {exc}"
+            logger.error("{}", file_result["kg_error"])
+            _restore_extraction_cache(stash, chunk_data_dir, doc_sha256)
+            return None
+    interpreted = _chunks_interpreted(chunks_dir) if linking else False
     try:
         from artmind.experiments import closed_task as _closed  # EXPERIMENT (kg-extraction study)
 
-        if chunks_only or _closed.enabled():
+        if chunks_only or linking or _closed.enabled():
             raise _ChunksOnly
         from artmind.canonicalize import retrieve_vocabulary
         from artmind.graph_query import read_session
@@ -4538,6 +4621,54 @@ def extract_kg(
 
     _init_chunk_rows(doc_sha256, doc_id, chunk_count)
 
+    def _answers(answer) -> list | None:
+        """A linking answer as a list of objects, or None when none of it is an object."""
+        answers = answer if isinstance(answer, list) else [answer]
+        return answers if any(isinstance(a, dict) for a in answers) else None
+
+    def _linking_entities(seq: int, chunk_text: str, data: dict, step) -> tuple[list, bool]:
+        """The linking call over one chunk (spec §6.4) and its code checks (§6.8): the entities
+        that stay, with the role edges and the drops kept on `data` for the relationships step."""
+        from artmind.linking import candidates as linking_candidates, prompts as linking_prompts
+        from artmind.linking.check import check_links
+
+        cands, capped = linking_candidates.build(chunk_text, linking_vocab, schema)
+        if capped:
+            logger.warning("  Chunk {} — more than {} vocabulary candidates; the rest are left out",
+                           seq, linking_candidates.CANDIDATE_CAP)
+        answer, ok = step("entities", lambda text: linking_prompts.call1(text, schema, cands), _merge_linking_pieces)
+        answers = _answers(answer) if ok else None
+        if answers is None:
+            return [], False
+        entities, role_edges, drops = check_links(
+            answers, chunk_text, schema, cands, anchor=anchor_date,
+            stems=[registered_path.stem], interpreted=interpreted,
+        )
+        data["role_edges"] = role_edges
+        data["drops"] = drops.to_json()
+        return entities, True
+
+    def _linking_relationships(seq: int, chunk_text: str, data: dict, step) -> tuple[list, bool]:
+        """The relationships call (§6.4) over the chunk's linked entities, checked, after the
+        role edges the linking call already gave."""
+        from artmind.linking import prompts as linking_prompts
+        from artmind.linking.check import Drops, check_relationships
+
+        entities = data.get("raw_entities", [])
+        role_edges = data.get("role_edges", [])
+        answer, ok = step("relationships", lambda text: linking_prompts.call2(text, schema, entities),
+                          _merge_linking_pieces)
+        answers = _answers(answer) if ok else None
+        if answers is None:
+            return [], False
+        rels, found = check_relationships(
+            answers, chunk_text, schema, entities, interpreted=interpreted, existing=role_edges,
+        )
+        drops = Drops.from_json(data.get("drops"))
+        drops.extend(found)
+        data["drops"] = drops.to_json()
+        return [*role_edges, *rels], True
+
     def _process_chunk(seq: int, chunk_file: Path, statuses: dict) -> None:
         chunk_text = chunk_file.read_text(encoding="utf-8")
         chunk_id = f"{doc_id}_{seq:03d}"
@@ -4617,6 +4748,9 @@ def extract_kg(
             except Exception as e:
                 logger.error("  Chunk {} — closed task failed: {}", seq, e)
                 raw_entities, ok = [], False
+        elif entities_status != "ok" and linking:
+            logger.info("  Chunk {} — linking", seq)
+            raw_entities, ok = _linking_entities(seq, chunk_text, data, _step)
         elif entities_status != "ok":
             logger.info("  Chunk {} — entities", seq)
             raw_entities, ok = _step(
@@ -4688,6 +4822,9 @@ def extract_kg(
         if has_entities and entities_status == "ok" and relationships_status != "ok":
             if closed_rels is not None:  # EXPERIMENT: facts came with the closed call
                 raw_rels, ok = closed_rels, True
+            elif linking:
+                logger.info("  Chunk {} — relationships (linking)", seq)
+                raw_rels, ok = _linking_relationships(seq, chunk_text, data, _step)
             else:
                 logger.info("  Chunk {} — relationships", seq)
                 raw_rels, ok = _step(
@@ -4811,6 +4948,11 @@ def extract_kg(
     all_entities: list[dict] = []
     all_properties: list[dict] = []
     all_relationships: list[dict] = []
+    document_drops = None
+    if linking:
+        from artmind.linking.check import Drops
+
+        document_drops = Drops()
 
     # Block-level provenance sidecar (A1a). Absent for pre-A1a ingests, in which
     # case chunks simply carry no offset/header/hash — downstream tolerates that.
@@ -4846,6 +4988,10 @@ def extract_kg(
         all_entities.extend(data.get("entities", []))
         all_properties.extend(data.get("properties", []))
         all_relationships.extend(data.get("relationships", []))
+        if document_drops is not None:
+            document_drops.extend(Drops.from_json(data.get("drops")))
+    if linking:
+        _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
 
     # Build document node from markdown frontmatter (`meta`, read above)
     document: dict = {
@@ -4938,7 +5084,9 @@ def extract_kg(
     if chunks_only or _closed.enabled():
         canonical_names = {}
     else:
-        canonical_names = canonicalize_document(
+        # A linking document makes no canonicalisation call (P4a; its names are linked or
+        # proposed by the linking call, folding them is P4b).
+        canonical_names = {} if linking else canonicalize_document(
             all_entities, schema=schema, vocabulary=vocabulary,
             model=text_model, debug_dir=llm_debug_dir,
             candidates=_name_candidates(all_entities, domain=domain, schema=schema, embed_model=embed_model),
