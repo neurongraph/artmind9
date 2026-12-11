@@ -311,6 +311,12 @@ def _provenance(payload: dict) -> dict | None:
             document = acc.add_document(row["doc"])
             chunk = row.get("chunk") if isinstance(row.get("chunk"), dict) else {"chunk_id": row.get("chunk_id")}
             acc.add_chunk(chunk, document, row.get("passage"))
+    # `query part`: one `document` for the whole payload, rows are its passages (chunk_id + offsets).
+    if isinstance(payload.get("document"), dict) and payload.get("command") in ("part", "query part"):
+        document = acc.add_document(payload["document"])
+        for row in payload.get("rows") or []:
+            if isinstance(row, dict) and isinstance(row.get("chunk_id"), str):
+                acc.add_chunk({"chunk_id": row["chunk_id"], "doc_id": payload["document"].get("id")}, document, row)
     if payload.get("query_type") == "survey":
         for item in payload.get("documents") or []:
             if not isinstance(item, dict) or not isinstance(item.get("doc_id"), str):

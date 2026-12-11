@@ -5,45 +5,91 @@ import pytest
 from click.testing import CliRunner
 
 from artmind import graph_query as gq
+from artmind import passages
 from artmind.cli import cli
 
-DOC = {"id": "doc1", "name": "msa.md", "title": "Master Services Agreement", "_domain": "contracts"}
-P1 = {"id": "doc1_001_p01", "chunk_id": "doc1_001", "seq": 1, "section_path": "12 Liability",
-      "section_number": "12", "section_numbers": ["12", "12.1"], "text": "## 12 Liability\n\n12.1 ..."}
+DOC = {"id": "doc1", "name": "msa.md", "title": "Master Services Agreement", "path": "contracts/msa.md",
+       "_domain": "contracts", "status": "current"}
+P1 = {"id": "doc1_001_p01", "chunk_id": "doc1_001", "seq": 1, "char_start": 0, "char_end": 10,
+      "section_path": "12 Liability", "section_number": "12", "section_numbers": ["12", "12.1"],
+      "text": "0123456789"}
+P2 = {"id": "doc1_001_p02", "chunk_id": "doc1_001", "seq": 2, "char_start": 6, "char_end": 16,
+      "section_path": "12 Liability", "section_number": "12.3", "section_numbers": ["12.3"],
+      "text": "6789abcdef"}
 
 
 @pytest.fixture
 def calls(monkeypatch):
-    sent = []
+    class Sent(list):
+        state: dict
+
+    sent = Sent()
+    state = {"passages": [P1], "docs": [DOC], "status_row": None, "successor": [], "like": []}
 
     def fake(cypher, params):
         sent.append((cypher, params))
         if "RETURN d.id AS id" in cypher:              # document lookup
-            return [DOC] if params.get("documentName") == "msa.md" else []
+            if params.get("documentName") in ("msa.md", "doc1", "dup", "doc2", "a1"):
+                return state["docs"]
+            return []
+        if "RETURN n.id AS id" in cypher:              # successor lookup
+            return state["successor"]
+        if "$splitKey" in cypher:                      # why is a section empty
+            return [state["status_row"]] if state["status_row"] else []
         if "DocPassage" in cypher:
-            return [{"passage": P1}]
-        return []                                      # closest-name lookups
+            return [{"passage": p, "total": len(state["passages"])} for p in state["passages"]]
+        if "CONTAINS toLower($fragment)" in cypher:    # closest-name lookups
+            return state["like"]
+        return []
 
     monkeypatch.setattr(gq, "_run_read_query", fake)
+    sent.state = state
     return sent
 
 
-def test_by_number(calls):
-    out = gq.part_passages(["contracts"], "msa.md", number="12.1")
+def test_by_number_includes_sub_clauses(calls):
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
     cypher, params = calls[-1]
-    assert params["number"] == "12.1" and params["docId"] == "doc1"
-    assert "$number IN p.section_numbers" in cypher
-    assert "ORDER BY p.chunk_id, p.seq" in cypher
+    assert params["number"] == "12" and params["docId"] == "doc1"
+    assert "any(n IN coalesce(p.section_numbers, []) WHERE n = $number OR n STARTS WITH $number + '.')" in cypher
+    assert "ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq" in cypher
     assert out["document"]["id"] == "doc1"
     assert [r["id"] for r in out["rows"]] == ["doc1_001_p01"]
-    assert out["text"] == P1["text"]
+    assert all("text" not in r for r in out["rows"])
+    assert out["rows"][0]["char_start"] == 0 and out["rows"][0]["char_end"] == 10
+    assert out["text"] == "0123456789"
+    assert out["truncated"] is False and out["rows_total"] == 1
 
 
-def test_by_path_fragment(calls):
+def test_trailing_dot_and_blanks_are_stripped(calls):
+    gq.part_passages(["contracts"], "msa.md", number=" 12. ")
+    assert calls[-1][1]["number"] == "12"
+    with pytest.raises(ValueError, match="exactly one"):
+        gq.part_passages(["contracts"], "msa.md", number="  ")
+    gq.part_passages(["contracts"], "msa.md", number="", path=" liability ")
+    assert calls[-1][1]["path"] == "liability"
+
+
+def test_by_path_fragment_also_searches_the_chunk_header_path(calls):
     gq.part_passages(["contracts"], "msa.md", path="12 liability")
     cypher, params = calls[-1]
     assert params["path"] == "12 liability"
-    assert "toLower(p.section_path) CONTAINS toLower($path)" in cypher
+    assert "-[:PART_OF]->(c:DocChunk)" in cypher
+    assert ("toLower(coalesce(c.header_path,'') + ' › ' + coalesce(p.section_path,'')) CONTAINS toLower($path)"
+            in cypher)
+
+
+def test_overlapping_passages_are_joined_without_repeating_text(calls):
+    calls.state["passages"] = [P1, P2]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert out["text"] == "0123456789\n\nabcdef"
+    assert [r["id"] for r in out["rows"]] == ["doc1_001_p01", "doc1_001_p02"]
+
+
+def test_passages_of_different_chunks_are_not_trimmed(calls):
+    other = {**P2, "chunk_id": "doc1_002", "id": "doc1_002_p01"}
+    calls.state["passages"] = [P1, other]
+    assert gq.part_passages(["contracts"], "msa.md", number="12")["text"] == "0123456789\n\n6789abcdef"
 
 
 def test_needs_exactly_one_of_number_or_path(calls):
@@ -53,17 +99,78 @@ def test_needs_exactly_one_of_number_or_path(calls):
         gq.part_passages(["contracts"], "msa.md", number="1", path="x")
 
 
-def test_unknown_document_returns_no_rows_and_a_warning(calls):
+def test_unknown_document_names_closest_and_a_next(calls):
+    calls.state["like"] = [{"name": "nope_policy.md"}]
     out = gq.part_passages(["contracts"], "nope.md", number="1")
     assert out["rows"] == [] and out["document"] is None
     assert any("no document" in w for w in out["warnings"])
+    assert out["closest"] == ["nope_policy.md"]
+    assert out["next"] == "artmind query part --domain contracts --document nope_policy.md --number 1 --compact"
+    like = [(c, p) for c, p in calls if "$fragment" in c]
+    assert like and like[-1][1]["fragment"] == "nope"
     assert not any("DocPassage" in c for c, _ in calls)
+
+
+def test_ambiguous_document_lists_candidates_with_a_next(calls):
+    calls.state["docs"] = [{**DOC, "id": "a1", "path": "contracts/x/msa.md"},
+                           {**DOC, "id": "b2", "path": "contracts/y/msa.md"}]
+    out = gq.part_passages(["contracts"], "dup", path="liability")
+    assert out["document"] is None and out["rows"] == []
+    assert [c["id"] for c in out["candidates"]] == ["a1", "b2"]
+    assert set(out["candidates"][0]) == {"id", "name", "path", "_domain"}
+    assert out["next"] == "artmind query part --domain contracts --document a1 --path liability --compact"
+    assert any("more than one" in w for w in out["warnings"])
+    assert "LIMIT 11" in calls[0][0]
+
+
+def test_superseded_document_warns_and_names_the_successor(calls):
+    calls.state["docs"] = [{**DOC, "status": "superseded"}]
+    calls.state["successor"] = [{"id": "doc2", "name": "msa_v2.md"}]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert out["document"]["status"] == "superseded" and out["document"]["path"] == "contracts/msa.md"
+    assert any("superseded" in w for w in out["warnings"])
+    assert out["next"] == "artmind query part --domain contracts --document doc2 --number 12 --compact"
+    assert "EXISTS { MATCH (:Document)-[:SUPERSEDES]->(d) }" in calls[0][0]
+
+
+def test_empty_result_on_stale_passages_says_to_re_embed(calls):
+    calls.state["passages"] = []
+    calls.state["status_row"] = {"total": 4, "current": 0, "sections": []}
+    out = gq.part_passages(["contracts"], "msa.md", number="9")
+    cypher, params = [c for c in calls if "$splitKey" in c[0]][-1]
+    assert params["splitKey"] == passages.split_key() and params["docId"] == "doc1"
+    assert out["passages_current"] is False
+    assert any("predate structure-aware splitting" in w and "ingest embed-passages" in w
+               for w in out["warnings"])
+
+
+def test_empty_result_on_current_passages_lists_the_sections_present(calls):
+    calls.state["passages"] = []
+    calls.state["status_row"] = {"total": 4, "current": 4, "sections": ["1", "2", "12"]}
+    out = gq.part_passages(["contracts"], "msa.md", number="9")
+    assert out["passages_current"] is True
+    assert any("no section 9" in w and "1, 2, 12" in w for w in out["warnings"])
+    assert not any("embed-passages" in w for w in out["warnings"])
 
 
 def test_cli(calls):
     result = CliRunner().invoke(cli, ["query", "part", "--domain", "contracts", "--document", "msa.md",
-                                      "--number", "12.1", "--compact"])
+                                      "--number", "12", "--compact"])
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output.strip().splitlines()[-1])
     assert payload["command"] == "query part"
     assert payload["rows"][0]["section_number"] == "12"
+
+
+def test_cli_surfaces_the_payload_next(calls):
+    calls.state["like"] = [{"name": "nope_policy.md"}]
+    result = CliRunner().invoke(cli, ["query", "part", "--domain", "contracts", "--document", "nope.md",
+                                      "--number", "1", "--compact"])
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output.strip().splitlines()[-1])
+    assert payload["next"].startswith("artmind query part") and payload["warnings"]
+
+
+def test_part_is_a_listing_command():
+    from artmind.cli_conventions import LIST_KEY
+    assert LIST_KEY["query part"] == "rows"

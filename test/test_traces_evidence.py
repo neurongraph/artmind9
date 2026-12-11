@@ -277,3 +277,21 @@ def test_find_rows_give_provenance():
          "matched": ["x"], "doc": {"id": "d1", "title": "Contract One", "domain": "banking"}}]}
     (doc,) = summarize(payload)["evidence"]["provenance"]["documents"]
     assert doc["doc_id"] == "d1" and [c["chunk_id"] for c in doc["chunks"]] == ["d1_007"]
+
+
+QUERY_PART = {
+    "command": "query part", "query_type": "graph",
+    "document": {"id": "d1", "name": "msa.md", "title": "MSA", "path": "contracts/msa.md",
+                 "_domain": "contracts", "status": "current"},
+    "rows": [{"id": "d1_003_p01", "chunk_id": "d1_003", "seq": 1, "char_start": 5, "char_end": 90,
+              "section_number": "12"}],
+    "text": "...",
+}
+
+
+def test_query_part_cites_its_document_and_chunks():
+    provenance = summarize(QUERY_PART)["evidence"]["provenance"]
+    doc = provenance["documents"][0]
+    assert doc["doc_id"] == "d1" and doc["path"] == "contracts/msa.md" and doc["domain"] == "contracts"
+    assert doc["chunks"][0]["chunk_id"] == "d1_003"
+    assert doc["chunks"][0]["passages"] == [{"char_start": 5, "char_end": 90}]

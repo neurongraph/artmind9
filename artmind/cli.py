@@ -4484,9 +4484,15 @@ def query_document_history(domain: tuple, document_name: str, known_as_of: str |
 def query_part(domain: tuple, document: str, number: str | None, path: str | None, compact: bool) -> None:
     """A clause, section, step or row of one document, by number or path.
 
-    Returns the document's passages in that section, in order, and their joined `text`.
+    Returns the document's passages in that section, in order, and their joined `text`
+    (overlap between passages trimmed; `rows` carry ids, offsets and sections, no text).
+    `--number 12` also returns passages starting inside 12.1, 12.3.1 ... A section that
+    continues into a later chunk is found by `--path` (it also matches the chunk's header
+    path), but `--number` only sees passages that carry the number (until parts, plan P5).
     Passages carry their section from the structure tree; passages cut before
     structure-aware splitting carry none until `artmind ingest embed-passages` re-cuts them.
+    A superseded document is flagged (`document.status`) with a `next` for its successor;
+    an unknown or ambiguous name returns `closest` / `candidates` and a runnable `next`.
     """
     domains = _parse_domains(domain)
     try:

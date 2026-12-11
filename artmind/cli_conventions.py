@@ -51,6 +51,7 @@ LIST_KEY: dict[str, str] = {
     "query graph pattern7": "rows",
     "query entity-context": "rows",
     "query happenings": "rows",
+    "query part": "rows",
 }
 
 SERVER_COMMANDS = frozenset({"serve", "chat-ui", "admin-ui"})

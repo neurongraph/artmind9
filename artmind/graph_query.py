@@ -2807,79 +2807,173 @@ def entity_history(
 
 
 PART_MAX_PASSAGES = 50
+PART_CANDIDATES = 10
+PART_SECTIONS_SHOWN = 20
 
 
-def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str]]:
+def _part_next(domains: list[str], document: str, number: str | None, path: str | None) -> str:
+    from artmind import hints
+    where = f"--number {hints.quote(number)}" if number else f"--path {hints.quote(path)}"
+    return f"artmind query part {hints.domain_flags(domains)} --document {hints.quote(document)} {where} --compact"
+
+
+def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str], dict]:
     """The live document named `name` (case-insensitive name, vault path or id), else a unique
-    document whose name is `name` plus a known extension; (None, warnings) when none fits."""
+    document whose name is `name` plus a known extension. Returns (document, warnings, extra);
+    `extra` holds `candidates` (ambiguous) or `closest` (no match) for the payload."""
     cypher = f"""
     MATCH (d:Document)
     WHERE {domain_predicate("d")}
       AND (toLower(d.name) = toLower($documentName) OR d.path = $documentName OR d.id = $documentName)
-    RETURN d.id AS id, d.name AS name, d.title AS title, d._domain AS _domain
-    LIMIT 2
+    RETURN d.id AS id, d.name AS name, d.title AS title, d.path AS path, d._domain AS _domain,
+           CASE WHEN EXISTS {{ MATCH (:Document)-[:SUPERSEDES]->(d) }} THEN 'superseded' ELSE 'current' END AS status
+    ORDER BY d.path
+    LIMIT {PART_CANDIDATES + 1}
     """
     rows = _run_read_query(cypher, {"domains": domains, "documentName": name})
     if len(rows) == 1:
-        return rows[0], []
+        return rows[0], [], {}
     if len(rows) > 1:
-        return None, [f"{name!r} names more than one document; pass its id"]
+        candidates = [{k: r.get(k) for k in ("id", "name", "path", "_domain")} for r in rows[:PART_CANDIDATES]]
+        return None, [f"{name!r} names more than one document; pass its id"], {"candidates": candidates}
     low = name.casefold()
     if not low.endswith(DOCUMENT_NAME_SUFFIXES):
         suffixed = _document_names_like(domains, names=[low + s for s in DOCUMENT_NAME_SUFFIXES])
         if len(suffixed) == 1:
             rows = _run_read_query(cypher, {"domains": domains, "documentName": suffixed[0]})
             if len(rows) == 1:
-                return rows[0], [f"no document named {name!r}; matched {suffixed[0]!r}"]
-    return None, [f"no document named {name!r} in {', '.join(domains)}"]
+                return rows[0], [f"no document named {name!r}; matched {suffixed[0]!r}"], {}
+    stem = name
+    for suffix in DOCUMENT_NAME_SUFFIXES:
+        if low.endswith(suffix):
+            stem = name[: -len(suffix)]
+            break
+    closest = _document_names_like(domains, fragment=stem) if stem.strip() else []
+    return None, [f"no document named {name!r} in {', '.join(domains)}"], {"closest": closest}
+
+
+def _join_part_text(passages: list[dict]) -> str:
+    """The passages' texts in order. Within one chunk, a passage that starts before the previous
+    one ended (a plain-cut overlap, a reattached table header) drops the repeated leading chars."""
+    pieces: list[str] = []
+    prev_chunk, prev_end = None, None
+    for p in passages:
+        text = p.get("text") or ""
+        start, end = p.get("char_start"), p.get("char_end")
+        if (p.get("chunk_id") == prev_chunk and isinstance(start, int) and isinstance(prev_end, int)
+                and start < prev_end):
+            text = text[prev_end - start:]
+        if text:
+            pieces.append(text)
+        prev_chunk = p.get("chunk_id")
+        prev_end = end if isinstance(end, int) else None
+    return "\n\n".join(pieces)
 
 
 def part_passages(
     domains: "str | Sequence[str]", document: str, *, number: str | None = None, path: str | None = None,
 ) -> dict:
-    """A part's text by document and clause number or path fragment (spec 2026-12-10 §9.3): the
-    document's current passages whose `section_numbers` hold `number`, or whose `section_path`
-    contains `path` (case-insensitive), in document order. `text` joins them. Part identity
+    """A part's text by document and clause number or path fragment (spec 2026-12-10 §9.3).
+
+    `number` returns the document's current passages that start in that clause or inside one of
+    its sub-clauses (`12` holds `12.1`, `12.3.1`); a clause that continues into a later chunk is
+    only seen by `number` where a passage there carries the number. `path` is a case-insensitive
+    fragment of the chunk's `header_path` joined to the passage's `section_path`, so it also finds
+    a section continuing into a later chunk. Passages come in document order; `text` joins them
+    (overlap trimmed) and the rows carry ids, offsets and sections but no text. Part identity
     (class, type, members, citations, versions) is added when parts are extracted (plan P5)."""
+    from artmind import passages as passage_module
+
     domains = normalize_domains(domains)
     document = (document or "").strip()
     if not document:
         raise ValueError("--document is required")
+    number = (number or "").strip().rstrip(".").strip() or None
+    path = (path or "").strip() or None
     if (number is None) == (path is None):
         raise ValueError("pass exactly one of --number or --path")
-    doc, warnings = _find_document(domains, document)
+    doc, warnings, extra = _find_document(domains, document)
     out = {
         **_domain_output(domains),
         "query_type": "graph",
         "parameters": {"document": document, **({"number": number} if number else {"path": path})},
         "document": doc,
         "rows": [],
+        "rows_total": 0,
+        "truncated": False,
         "text": "",
         "warnings": warnings,
+        **extra,
     }
     if doc is None:
+        if extra.get("candidates"):
+            out["next"] = _part_next(domains, extra["candidates"][0]["id"], number, path)
+        elif extra.get("closest"):
+            out["next"] = _part_next(domains, extra["closest"][0], number, path)
         return out
-    where = "$number IN p.section_numbers" if number else "toLower(p.section_path) CONTAINS toLower($path)"
-    # Chunk ids are `{doc_id}_{seq:03d}`, so ordering by chunk_id is document order.
+    if doc.get("status") == "superseded":
+        successor = _run_read_query(
+            """
+            MATCH (n:Document)-[:SUPERSEDES]->(d:Document {id: $docId})
+            RETURN n.id AS id, n.name AS name
+            ORDER BY n._valid_from DESC, n.id
+            LIMIT 1
+            """,
+            {"docId": doc["id"]},
+        )
+        note = f"{doc.get('name') or doc['id']!r} is superseded"
+        if successor:
+            note += f" by {successor[0].get('name') or successor[0]['id']!r}"
+            out["next"] = _part_next(domains, successor[0]["id"], number, path)
+        out["warnings"].append(note + "; its text may be out of date")
+    if number:
+        match = "MATCH (p:DocPassage {doc_id: $docId})"
+        where = "any(n IN coalesce(p.section_numbers, []) WHERE n = $number OR n STARTS WITH $number + '.')"
+        params = {"number": number}
+    else:
+        match = "MATCH (p:DocPassage {doc_id: $docId})-[:PART_OF]->(c:DocChunk)"
+        where = "toLower(coalesce(c.header_path,'') + ' › ' + coalesce(p.section_path,'')) CONTAINS toLower($path)"
+        params = {"path": path}
+    # Chunk ids are `{doc_id}_{seq:03d}`; the integer suffix puts document order ahead of the id text.
     rows = _run_read_query(
         f"""
-        MATCH (p:DocPassage {{doc_id: $docId}})
+        {match}
         WHERE {where}
-        RETURN p {{.id, .chunk_id, .seq, .section_path, .section_number, .section_numbers, .text}} AS passage
-        ORDER BY p.chunk_id, p.seq
-        LIMIT $limit
+        WITH p ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq
+        WITH collect(p) AS ps
+        UNWIND ps[..$limit] AS q
+        RETURN q {{.id, .chunk_id, .seq, .char_start, .char_end, .section_path, .section_number,
+                   .section_numbers, .text}} AS passage,
+               size(ps) AS total
         """,
-        {"docId": doc["id"], "limit": PART_MAX_PASSAGES + 1,
-         **({"number": number} if number else {"path": path})},
+        {"docId": doc["id"], "limit": PART_MAX_PASSAGES, **params},
     )
-    passages = [r["passage"] for r in rows[:PART_MAX_PASSAGES]]
-    out["rows"] = passages
-    out["text"] = "\n\n".join(p.get("text") or "" for p in passages)
-    if len(rows) > PART_MAX_PASSAGES:
-        out["truncated"] = True
-    if not passages:
-        out["warnings"].append("no passage of this document is in that section; passages cut before "
-                               "structure-aware splitting carry no section until `ingest embed-passages` re-cuts them")
+    found = [r["passage"] for r in rows]
+    out["rows"] = [{k: v for k, v in p.items() if k != "text"} for p in found]
+    out["rows_total"] = rows[0].get("total", len(found)) if rows else 0
+    out["truncated"] = out["rows_total"] > len(found)
+    out["text"] = _join_part_text(found)
+    if not found:
+        what = f"no section {number}" if number else f"no section matching {path!r}"
+        state = _run_read_query(
+            """
+            MATCH (p:DocPassage {doc_id: $docId})
+            RETURN count(p) AS total,
+                   sum(CASE WHEN p._split_key = $splitKey THEN 1 ELSE 0 END) AS current,
+                   [x IN collect(DISTINCT p.section_number) WHERE x IS NOT NULL][..$shown] AS sections
+            """,
+            {"docId": doc["id"], "splitKey": passage_module.split_key(), "shown": PART_SECTIONS_SHOWN},
+        )
+        row = state[0] if state else {}
+        total, current = row.get("total") or 0, row.get("current") or 0
+        out["passages_current"] = total > 0 and current == total
+        if total and current < total:
+            out["warnings"].append(
+                "passages predate structure-aware splitting; run `artmind ingest embed-passages`")
+        else:
+            sections = ", ".join(str(s) for s in row.get("sections") or [])
+            out["warnings"].append(
+                f"{what} in this document" + (f"; sections present: {sections}" if sections else ""))
     return out
 
 
