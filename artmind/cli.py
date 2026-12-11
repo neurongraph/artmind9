@@ -5149,12 +5149,24 @@ def vocabulary_group() -> None:
 
 
 def _vocabulary_load(domain: str):
+    import paths as _paths
     from artmind.vocabulary import model
 
     try:
-        return model.load(domain)
+        vocab = model.load(domain)
+        known = model.vocabulary_file(domain).is_file() or (
+            Path(_paths.DOMAIN_SCHEMAS_DIR) / f"{domain}_schema.yaml").is_file()
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
+    if not known:
+        warning = (f"unknown domain '{domain}': it has no schema and no vocabulary file, "
+                   f"so there is nothing to show or review under that name.")
+        click.echo(f"artmind: {warning}", err=True)
+        ctx = click.get_current_context(silent=True)
+        if ctx is not None:
+            meta = ctx.find_root().meta
+            meta[_UNKNOWN_DOMAIN_META] = [*meta.get(_UNKNOWN_DOMAIN_META, []), warning]
+    return vocab
 
 
 def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> None:
@@ -5168,7 +5180,12 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
         path = model.vocabulary_file(domain)
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
-    effect = Effect(summary=f"{line} in {path}", changes=[Change("vocabulary_entry", 1, [line])],
+    changes = [Change("vocabulary_entry", 1, [line])]
+    for entry in vocab.entries:  # a narrator handover also clears the old narrator's flag
+        after = next((e for e in new.entries if e.id == entry.id), None)
+        if entry.narrator and after is not None and not after.narrator:
+            changes.append(Change("vocabulary_entry", 1, [f"{entry.id} {entry.name} no longer the narrator"]))
+    effect = Effect(summary=f"{line} in {path}", changes=changes,
                     reversible=True, travels=True, records=[str(path)])
     if not dry_run:
         model.save(new)

@@ -35,10 +35,13 @@ def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = Fal
     e.aliases = _add_unique(e.aliases, aliases, exclude=[e.name])
     chosen = {normalise(a) for a in aliases}
     e.proposed_aliases = [a for a in e.proposed_aliases if normalise(a) not in chosen]
+    note = ""
     if narrator:
+        previous = next((o for o in v.entries if o.narrator and o.id != e.id), None)
         for other in v.entries:
             other.narrator = other.id == e.id
-    return _done(v, f"{e.id} {e.name} -> accepted" + (" (narrator)" if narrator else ""))
+        note = f" (narrator; was {previous.id} {previous.name})" if previous else " (narrator)"
+    return _done(v, f"{e.id} {e.name} -> accepted{note}")
 
 
 def reject(vocab: Vocabulary, entry_id: str) -> tuple[Vocabulary, str]:

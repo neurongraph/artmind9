@@ -1,4 +1,7 @@
 import yaml
+from click.testing import CliRunner
+
+from artmind.cli import cli
 
 from _vocabulary_cli import run, seed, voc_home  # noqa: F401
 
@@ -40,3 +43,23 @@ def test_a_bad_file_is_a_clean_error(voc_home):
     (voc_home / "vocabulary" / "journal.yaml").write_text("format: 9\n")
     r = run("list", "--domain", "journal", code=1)
     assert "format 1" in r.output
+
+
+def test_narrator_handover_is_named_and_counted(voc_home):
+    f = seed(voc_home, dict(MARA, narrator=True, status="accepted"), TOBIN)
+    args = ("accept", "v-b", "--domain", "journal", "--narrator")
+    dry = run(*args, "--dryRun")
+    assert dry["decision"].endswith("(narrator; was v-a Mara Quill)")
+    assert [c["count"] for c in dry["effect"]["changes"]] == [1, 1]
+    assert dry["effect"]["changes"][1]["sample"] == ["v-a Mara Quill no longer the narrator"]
+    real = run(*args)
+    assert real["effect"] == dry["effect"]
+    assert [bool(e.get("narrator")) for e in yaml.safe_load(f.read_text())["entries"]] == [False, True]
+
+
+def test_an_unknown_domain_is_warned(voc_home):
+    out = run("list", "--domain", "nosuch")
+    assert any("nosuch" in w for w in out["warnings"])
+    r = CliRunner().invoke(cli, ["vocabulary", "list", "--domain", "nosuch", "--compact"])
+    assert "artmind: unknown domain 'nosuch'" in r.stderr
+    assert run("list", "--domain", "journal")["warnings"] == []
