@@ -57,3 +57,43 @@ def test_words_override_from_schema():
     assert resolve("gestern", ANCHOR, words=words).valid_from == "2025-03-11"
     assert "yesterday" not in words["yesterday"]
     assert DEFAULT_WORDS["yesterday"] == ("yesterday",)
+
+
+def test_huge_counts_are_undated_not_raised():
+    for phrase in ("99999999999 days ago", "in 99999999999 weeks", "20000 years ago"):
+        w = resolve(phrase, ANCHOR)
+        assert w.precision == "none" and w.source == "", phrase
+
+
+@pytest.mark.parametrize("phrase,start,precision", [
+    ("3 March", "2025-03-03", "day"),
+    ("March 3", "2025-03-03", "day"),
+    ("3rd March", "2025-03-03", "day"),
+    ("Monday 3 March", "2025-03-03", "day"),
+    ("last May", "2024-05-01", "month"),
+    ("next May", "2025-05-01", "month"),
+    ("last March", "2024-03-01", "month"),
+    ("next March", "2026-03-01", "month"),
+    ("last January", "2025-01-01", "month"),
+    ("next April", "2025-04-01", "month"),
+    ("in December", "2025-12-01", "month"),
+])
+def test_dates_without_a_year(phrase, start, precision):
+    w = resolve(phrase, ANCHOR)
+    assert (w.valid_from, w.precision, w.source) == (start, precision, "phrase")
+
+
+def test_ordinal_words_are_overridable():
+    assert "ordinals" in DEFAULT_WORDS
+    words = relative_words({"temporal": {"relative_words": {"ordinals": ["te"]}}})
+    assert resolve("3te March", ANCHOR, words=words).valid_from == "2025-03-03"
+
+
+def test_impossible_day_is_undated():
+    assert resolve("31 February", ANCHOR).precision == "none"
+
+
+def test_empty_override_strings_are_ignored():
+    assert relative_words({"temporal": {"relative_words": {"yesterday": [""]}}})["yesterday"] == ("yesterday",)
+    words = relative_words({"temporal": {"relative_words": {"yesterday": ["", "gestern"]}}})
+    assert words["yesterday"] == ("gestern",)

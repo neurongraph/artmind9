@@ -30,7 +30,11 @@ DEFAULT_WORDS: dict[str, tuple[str, ...]] = {
                "september", "october", "november", "december"),
     "numbers": ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
                 "eleven", "twelve"),
+    "ordinals": ("st", "nd", "rd", "th"),
 }
+
+#: Counts above this are not a date anyone wrote; the phrase stays undated.
+MAX_COUNT = 10000
 
 
 @dataclass(frozen=True)
@@ -52,8 +56,10 @@ def relative_words(schema: dict | None) -> dict[str, tuple[str, ...]]:
     override = ((schema or {}).get("temporal") or {}).get("relative_words") if isinstance(schema, dict) else None
     if isinstance(override, dict):
         for key, value in override.items():
-            if key in words and isinstance(value, list) and value:
-                words[key] = tuple(str(v).casefold() for v in value)
+            if key in words and isinstance(value, list):
+                cleaned = tuple(str(v).strip().casefold() for v in value if str(v).strip())
+                if cleaned:
+                    words[key] = cleaned
     return words
 
 
@@ -81,6 +87,11 @@ def _alt(words, key) -> str:
 
 
 def _relative(text: str, anchor: date, words) -> When | None:
+    """Relative and year-less phrases against `anchor`. Weeks start on Monday, so "this Monday"
+    said on a Sunday is the Monday six days back. A bare month ("in December") takes the
+    anchor's year: code does not judge tense. "last/next <month>" is the most recent month
+    strictly before / next strictly after the anchor's month. A year-less day ("3 March",
+    "Monday 3 March", weekday ignored) takes the anchor's year."""
     phrase = text
     t = " ".join(text.casefold().split())
     if t in words["today"]:
@@ -95,6 +106,8 @@ def _relative(text: str, anchor: date, words) -> When | None:
         or re.fullmatch(rf"(?P<dir>{_alt(words, 'in')}) {num} {unit}", t)
     if m:
         n = _count(m["n"], words)
+        if n is None or n > MAX_COUNT:
+            return None
         sign = -1 if m["dir"] in words["ago"] else 1
         u = m["unit"]
         if u in words["day"]:
@@ -130,7 +143,22 @@ def _relative(text: str, anchor: date, words) -> When | None:
             d = _month_start(anchor.year, anchor.month + sign)
             return When(phrase, d.isoformat(), None, "month", None, "phrase")
         return When(phrase, date(anchor.year + sign, 1, 1).isoformat(), None, "year", None, "phrase")
-    m = re.fullmatch(rf"(?:{_alt(words, 'in')} )?(?P<mon>{_alt(words, 'months')})", t)
+    months = _alt(words, "months")
+    day = rf"(?P<d>\d{{1,2}})(?:{_alt(words, 'ordinals')})?"
+    skip = rf"(?:(?:{_alt(words, 'weekdays')}),? )?"
+    m = re.fullmatch(rf"{skip}{day} (?P<mon>{months})", t) or re.fullmatch(rf"{skip}(?P<mon>{months}) {day}", t)
+    if m:
+        d = date(anchor.year, words["months"].index(m["mon"]) + 1, int(m["d"]))
+        return _day(d, phrase)
+    m = re.fullmatch(rf"(?P<rel>{_alt(words, 'last')}|{_alt(words, 'next')}) (?P<mon>{months})", t)
+    if m:
+        mon = words["months"].index(m["mon"]) + 1
+        if m["rel"] in words["last"]:
+            year = anchor.year if mon < anchor.month else anchor.year - 1
+        else:
+            year = anchor.year if mon > anchor.month else anchor.year + 1
+        return When(phrase, date(year, mon, 1).isoformat(), None, "month", None, "phrase")
+    m = re.fullmatch(rf"(?:{_alt(words, 'in')} )?(?P<mon>{months})", t)
     if m:
         d = date(anchor.year, words["months"].index(m["mon"]) + 1, 1)
         return When(phrase, d.isoformat(), None, "month", None, "phrase")
@@ -151,7 +179,7 @@ def resolve(phrase: str | None, anchor: str | None, *, model_value: str | None =
     if anchor:
         try:
             found = _relative(phrase, date.fromisoformat(anchor[:10]), words)
-        except ValueError:
+        except (ValueError, OverflowError):
             found = None
         if found is not None:
             return found

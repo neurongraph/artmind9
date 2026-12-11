@@ -206,3 +206,95 @@ def test_relationships_ids_resolve_per_answer_prefix():
     answer = {"relationships": [{"source": "m1", "target": "m2", "name": "KNOWS"}]}
     rels, _ = check_relationships([answer], TEXT, SCHEMA, ents, interpreted=False)
     assert rels[0]["source_id"] == "a1_m1"
+
+
+def test_literal_candidate_link_from_the_prompt_example_shape():
+    ents, _, drops = run({"mentions": [{"m": 1, "span": "I", "link": "C1"}]})
+    assert by_name(ents)["Ash Ren"]["_vocabulary_id"] == "v-00000004" and drops.counts == {}
+
+
+def test_mention_keys_are_normalised():
+    answer = {"mentions": [{"m": "M1", "span": "Mara", "link": "@Mara Quill"},
+                           {"m": " 02 ", "span": "Northwind Harbour", "link": "@Northwind Harbour"}],
+              "occasions": [{"o": "O1", "class": "EVENT", "what": "harbour meeting", "type": "meeting",
+                             "who": [{"ref": "M1", "rel": "PARTICIPATES_IN"}],
+                             "where": [{"ref": 2, "rel": "OCCURS_AT"}]}]}
+    ents, edges, drops = run(answer)
+    assert drops.counts == {} and len(edges) == 2
+    assert {e["id"] for e in ents} == {"m1", "m2", "o1"}
+    for ref in ("m1", "M1", 1, "01"):
+        answer["occasions"][0]["who"] = [{"ref": ref, "rel": "PARTICIPATES_IN"}]
+        assert len(run(answer)[1]) == 2, ref
+
+
+def test_missing_and_duplicate_ids_are_dropped():
+    answer = {"mentions": [{"span": "Mara", "link": "@Mara Quill"},
+                           {"m": 1, "span": "Tobin Vale", "link": "@Tobin Vale"},
+                           {"m": "m1", "span": "Northwind Harbour", "link": "@Northwind Harbour"},
+                           {"m": 1, "span": "A man in a grey suit", "described": {"class": "PERSON"}}]}
+    ents, _, drops = run(answer)
+    assert [e["name"] for e in ents] == ["Tobin Vale"]
+    assert drops.counts == {"no_id": 1, "duplicate_id": 2}
+
+
+def test_described_kept_only_when_its_own_edge_resolved():
+    answer = {"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"},
+                           {"m": 2, "span": "A man in a grey suit", "described": {"class": "PERSON"}}],
+              "occasions": [{"o": 1, "class": "EVENT", "what": "watching", "type": "meeting",
+                             "who": [{"ref": "m1", "rel": "PARTICIPATES_IN"}]}]}
+    ents, _, drops = run(answer)
+    assert "A man in a grey suit" not in by_name(ents) and drops.counts == {"described_not_who": 1}
+
+
+def test_stated_needs_whole_words_and_four_words():
+    base = {"o": 1, "class": "EVENT", "what": "x", "type": "meeting", "derivation": "stated"}
+    ents, _, d = run({"occasions": [{**base, "context": "Mara met Tobin"}]})
+    assert ents[0]["_derivation"] == "inferred" and d.counts == {"downgraded": 1}
+    ents, _, d = run({"occasions": [{**base, "context": "ara met Tobin Va"}]})
+    assert ents[0]["_derivation"] == "inferred" and d.counts == {"downgraded": 1}
+    ents, _, d = run({"occasions": [{**base, "context": "Mara met Tobin Vale"}]})
+    assert ents[0]["_derivation"] == "stated" and d.counts == {}
+
+
+def test_label_of_resolves_to_a_mention_entity():
+    answer = {"mentions": [{"m": 1, "span": "I", "link": "@Ash Ren"}],
+              "labels": [{"class": "EMOTION", "value": "anxiety", "of": "M1"},
+                         {"class": "EMOTION", "value": "joy", "of": 7},
+                         {"class": "EMOTION", "value": "joy"}]}
+    ents, _, drops = run(answer)
+    labels = [e for e in ents if e["entity_class"] == "EMOTION"]
+    assert labels[0]["_label_of"] == "m1"
+    assert "_label_of" not in labels[1] and "_label_of" not in labels[2]
+    assert drops.counts == {"unlinked_endpoint": 1}
+
+
+def test_proposed_form_of_an_offered_candidate_links_to_it():
+    ents, _, drops = run({"mentions": [{"m": 1, "span": "Mara", "proposed": {"name": "Mara", "class": "PERSON"}}]})
+    e = by_name(ents)["Mara Quill"]
+    assert e["_vocabulary_id"] == "v-00000001" and "_scope" not in e and drops.counts == {}
+    ents, _, drops = run({"mentions": [{"m": 1, "span": "Mara", "proposed": {"name": "Mara", "class": "PLACE"}}]})
+    assert by_name(ents)["Mara"]["_scope"] == "document" and drops.counts == {}
+
+
+def test_occasion_cannot_be_its_own_role_endpoint():
+    answer = {"occasions": [{"o": 1, "class": "EVENT", "what": "storm", "type": "trip",
+                             "why": [{"ref": "o1", "rel": "CAUSED_BY"}]}]}
+    _, edges, drops = run(answer)
+    assert edges == [] and drops.counts == {"self_loop": 1}
+
+
+def test_relationships_skip_existing_and_reverse_pairs():
+    existing = [{"source_id": "m1", "rel_type": "KNOWS", "target_id": "m2"}]
+    answer = {"relationships": [{"source": "m1", "target": "m2", "name": "KNOWS"},
+                                {"source": "o1", "target": "o2", "name": "CAUSED_BY"},
+                                {"source": "o2", "target": "o1", "name": "CAUSED_BY"}]}
+    rels, drops = check_relationships([answer], TEXT, SCHEMA, ENTS, existing=existing)
+    assert [(r["source_id"], r["target_id"]) for r in rels] == [("o1", "o2")]
+    assert drops.counts == {}
+
+
+def test_sentence_survives_abbreviations_and_decimals():
+    t = "Intro here. Dr. Quill arrived at 3.5pm with Mara! Then left.\nNew line."
+    assert sentence(t, "Mara") == "Dr. Quill arrived at 3.5pm with Mara!"
+    assert sentence("The cat sat. Cathedral bells rang.", "cat") == "The cat sat."
+    assert sentence("A. Quill came. Done.", "came") == "A. Quill came."

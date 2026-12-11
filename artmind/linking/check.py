@@ -15,6 +15,12 @@ from artmind.vocabulary.model import classes
 
 FIRST_PERSON = frozenset({"i", "me", "my", "mine", "myself"})
 DERIVATIONS = ("stated", "inferred", "interpreted")
+#: A "stated" claim must quote at least this many words of the chunk.
+MIN_QUOTE_WORDS = 4
+#: Words that end in a full stop without ending the sentence.
+ABBREVIATIONS = frozenset({"dr", "mr", "mrs", "ms", "prof", "st", "mt", "jr", "sr", "vs", "etc",
+                           "eg", "ie", "no", "fig", "approx"})
+_STOP = re.compile(r"[.!?]+(?=\s+[A-Z]|\s*$)|\n")
 
 
 @dataclass
@@ -42,12 +48,25 @@ class Drops:
 def sentence(text: str, span: str) -> str:
     """The sentence (or line) of `text` holding `span`, at most 400 characters; `span` itself
     when it is not found."""
-    i = text.casefold().find(str(span).casefold())
-    if i < 0:
-        return str(span)
-    start = max(text.rfind(".", 0, i), text.rfind("\n", 0, i)) + 1
-    ends = [j for j in (text.find(".", i + len(span)), text.find("\n", i)) if j >= 0]
-    end = min(ends) + 1 if ends else len(text)
+    span = str(span)
+    found = re.search(rf"(?<!\w){re.escape(span)}(?!\w)", text, re.IGNORECASE) if span.strip() else None
+    if found is None:
+        return span
+    i, j = found.span()
+    starts, ends = [0], [len(text)]
+    for m in _STOP.finditer(text):
+        if m.group() == "\n":
+            starts.append(m.end())
+            ends.append(m.start())
+            continue
+        word = re.search(r"(\w+)$", text[:m.start()])
+        if m.group()[0] == "." and word and (word.group(1).casefold() in ABBREVIATIONS
+                                             or (len(word.group(1)) == 1 and word.group(1).isupper())):
+            continue
+        starts.append(m.end())
+        ends.append(m.end())
+    start = max(s for s in starts if s <= i)
+    end = min(e for e in ends if e >= j)
     return text[start:end].strip()[:400]
 
 
@@ -69,7 +88,7 @@ def _derivation(item: dict, text_n: str, interpreted: bool, drops: Drops, what: 
     value = said if said in ("stated", "inferred") else "inferred"
     if value == "stated":
         quote = normalise(item.get("context") or "")
-        if not quote or quote not in text_n:
+        if len(quote.split()) < MIN_QUOTE_WORDS or not occurs(quote, text_n):
             drops.add("downgraded", item=what)
             value = "inferred"
     if value == "stated" and interpreted:
@@ -105,22 +124,44 @@ def check_links(answers: list, chunk_text: str, schema: dict, candidates, *, anc
             ent = _mention(raw, chunk_text, text_n, by_number, name_classes, stems, drops)
             if ent is None:
                 continue
-            ent["id"] = f"{prefix}m{raw.get('m')}"
-            (described if ent.get("_described") else mentions)[str(raw.get("m"))] = ent
+            key = _key(raw.get("m"), "m")
+            if not key:
+                drops.add("no_id", item=ent["name"])
+            elif key in described or key in mentions:
+                drops.add("duplicate_id", item=ent["name"])
+            else:
+                ent["id"] = f"{prefix}m{key}"
+                (described if ent.get("_described") else mentions)[key] = ent
         for raw in _list(answer.get("labels"), drops):
             ent = _label(raw, schema, chunk_text, drops)
-            if ent is not None:
-                ent["id"] = f"{prefix}l{len(entities) + 1}"
-                entities.append(ent)
+            if ent is None:
+                continue
+            if raw.get("of") not in (None, ""):
+                k = _key(raw.get("of"), "m")
+                target = mentions.get(k) or described.get(k)
+                if target is None:
+                    drops.add("unlinked_endpoint", item=f"of {raw.get('of')}")
+                else:
+                    ent["_label_of"] = target["id"]
+            ent["id"] = f"{prefix}l{len(entities) + 1}"
+            entities.append(ent)
         occasions: dict[str, dict] = {}
         pending_roles = []
         for raw in _list(answer.get("occasions"), drops):
             occ = _occasion(raw, schema, chunk_text, text_n, anchor, words, interpreted, drops)
             if occ is None:
                 continue
-            occ["id"] = f"{prefix}o{raw.get('o')}"
-            occasions[str(raw.get("o"))] = occ
+            key = _key(raw.get("o"), "o")
+            if not key:
+                drops.add("no_id", item=occ["name"])
+                continue
+            if key in occasions:
+                drops.add("duplicate_id", item=occ["name"])
+                continue
+            occ["id"] = f"{prefix}o{key}"
+            occasions[key] = occ
             pending_roles.append((raw, occ))
+        described_ids = {e["id"] for e in described.values()}
         used_described: set[str] = set()
         for raw, occ in pending_roles:
             for role in ("who", "where", "about", "why"):
@@ -128,16 +169,25 @@ def check_links(answers: list, chunk_text: str, schema: dict, candidates, *, anc
                     edge = _role_edge(ref, role, occ, mentions, described, occasions, schema, drops)
                     if edge is not None:
                         edges.append(edge)
-                        if role == "who" and str(ref.get("ref", "")).lstrip("m") in described:
-                            used_described.add(str(ref.get("ref", "")).lstrip("m"))
-        for key, ent in described.items():
-            if key in used_described:
+                        if role == "who":
+                            used_described.update({edge["source_id"], edge["target_id"]} & described_ids)
+        for ent in described.values():
+            if ent["id"] in used_described:
                 entities.append(ent)
             else:
                 drops.add("described_not_who", item=ent["name"])
         entities.extend(mentions.values())
         entities.extend(occasions.values())
     return entities, edges, drops
+
+
+def _key(value, prefix: str) -> str:
+    """An answer's own id for a mention (`m`) or occasion (`o`), normalised: `"M1"`, `"m1"`,
+    `1`, `"01"` are all `"1"`; "" when none was given."""
+    s = "" if value is None else str(value).strip().lower()
+    if s.startswith(prefix):
+        s = s[len(prefix):].strip()
+    return str(int(s)) if s.isdigit() else s
 
 
 def _list(value, drops: Drops) -> list[dict]:
@@ -162,6 +212,12 @@ def _mention(raw, chunk_text, text_n, by_number, name_classes, stems, drops) -> 
         drops.add("span_missing", item=span)
         return None
     context = [sentence(chunk_text, span)]
+
+    def linked(cand) -> dict:
+        return {"name": cand.name, "entity_class": cand.entity_class, "type": "", "context": context,
+                "aliases": [span] if sn != normalise(cand.name) and sn not in FIRST_PERSON else [],
+                "_vocabulary_id": cand.entry_id}
+
     link = str(raw.get("link") or "").strip()
     if link:
         m = re.fullmatch(r"C(\d+)", link)
@@ -169,14 +225,17 @@ def _mention(raw, chunk_text, text_n, by_number, name_classes, stems, drops) -> 
         if cand is None or not (sn in cand.forms or (cand.narrator and sn in FIRST_PERSON)):
             drops.add("bad_link", item=span)
             return None
-        return {"name": cand.name, "entity_class": cand.entity_class, "type": "", "context": context,
-                "aliases": [span] if sn != normalise(cand.name) and sn not in FIRST_PERSON else [],
-                "_vocabulary_id": cand.entry_id}
+        return linked(cand)
     for key, extra in (("proposed", {}), ("described", {"_described": True})):
         spec = raw.get(key)
         if isinstance(spec, dict):
             cls = str(spec.get("class") or "").upper()
             name = str(spec.get("name") or span).strip() if key == "proposed" else span
+            if key == "proposed" and sn not in PRONOUNS and sn not in FIRST_PERSON:
+                same = next((c for c in by_number.values()
+                             if c.entity_class == cls and normalise(name) in c.forms), None)
+                if same is not None:
+                    return linked(same)
             bad = (cls not in name_classes or sn in PRONOUNS or sn in FIRST_PERSON
                    or (key == "proposed" and (is_filename_form(name, stems) or not occurs(normalise(name), text_n))))
             if bad:
@@ -201,8 +260,7 @@ def _label(raw, schema, chunk_text, drops) -> dict | None:
         return None
     span = str(raw.get("span") or "")
     return {"name": match, "entity_class": cls, "type": "",
-            "context": [sentence(chunk_text, span)] if span else [], "aliases": [],
-            "_label_of": raw.get("of")}
+            "context": [sentence(chunk_text, span)] if span else [], "aliases": []}
 
 
 def _occasion(raw, schema, chunk_text, text_n, anchor, words, interpreted, drops) -> dict | None:
@@ -228,15 +286,19 @@ def _occasion(raw, schema, chunk_text, text_n, anchor, words, interpreted, drops
 
 
 def _role_edge(ref, role, occ, mentions, described, occasions, schema, drops) -> dict | None:
-    key = str(ref.get("ref") or "")
+    raw_ref = ref.get("ref")
+    key = "" if raw_ref is None else str(raw_ref).strip()
     other = None
-    if key.startswith("o"):
-        other = occasions.get(key[1:]) if role in ("about", "why") else None
+    if key.lower().startswith("o"):
+        other = occasions.get(_key(key, "o")) if role in ("about", "why") else None
     else:
-        k = key.lstrip("m")
+        k = _key(key, "m")
         other = mentions.get(k) or (described.get(k) if role == "who" else None)
     if other is None:
         drops.add("unlinked_endpoint", item=key)
+        return None
+    if other is occ:
+        drops.add("self_loop", item=occ["name"])
         return None
     name = str(ref.get("rel") or "")
     direction = declared_direction(schema, other["entity_class"], occ["entity_class"], name)
@@ -254,9 +316,11 @@ def _role_edge(ref, role, occ, mentions, described, occasions, schema, drops) ->
 
 
 def check_relationships(answers: list, chunk_text: str, schema: dict, entities: list[dict], *,
-                        interpreted: bool = False) -> tuple[list[dict], Drops]:
+                        interpreted: bool = False, existing=None) -> tuple[list[dict], Drops]:
     """`(relationships, drops)` from the relationships answers of one chunk. An id resolves to
-    an entity of this chunk as given, or with any answer prefix (`a1_m1` for `m1`)."""
+    an entity of this chunk as given, or with any answer prefix (`a1_m1` for `m1`). `existing`
+    are edges already kept (the call-1 role edges): a relationship with the same
+    (source id, rel, target id) is skipped, as is the reverse of a kept same-class pair."""
     drops = Drops()
     text_n = normalise(chunk_text)
     by_id: dict[str, dict] = {}
@@ -265,7 +329,7 @@ def check_relationships(answers: list, chunk_text: str, schema: dict, entities: 
         bare = re.sub(r"^a\d+_", "", e["id"])
         by_id.setdefault(bare, e)
     rels: list[dict] = []
-    seen: set[tuple] = set()
+    seen: set[tuple] = {(e.get("source_id"), e.get("rel_type"), e.get("target_id")) for e in existing or []}
     for answer in answers:
         if not isinstance(answer, dict):
             drops.add("malformed", item="answer")
@@ -287,7 +351,7 @@ def check_relationships(answers: list, chunk_text: str, schema: dict, entities: 
                 a, b = b, a
             rel = re.sub(r"[^A-Za-z0-9_]", "_", name).upper()
             key = (a["id"], rel, b["id"])
-            if key in seen:
+            if key in seen or (a["entity_class"] == b["entity_class"] and (b["id"], rel, a["id"]) in seen):
                 continue
             seen.add(key)
             role = relationship_role(schema, a["entity_class"], b["entity_class"], rel)

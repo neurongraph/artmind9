@@ -54,3 +54,17 @@ def test_call2_lists_ids_and_declared_pairs():
 def test_prompts_are_stable():
     cands, _ = build(TEXT, vocabulary(), SCHEMA)
     assert call1(TEXT, SCHEMA, cands) == call1(TEXT, SCHEMA, cands)
+
+
+def test_call1_example_uses_candidate_ids_and_no_fixture_names():
+    p = call1("some text", SCHEMA, [])
+    assert '"link": "C1"' in p
+    assert '"link": "@' not in p and "Mara" not in p
+
+
+def test_empty_sections_are_omitted_and_no_dangling_colon():
+    other = {"entity_types": {"ACTOR": {"identity": "category", "types": ["x"]}}}
+    p = call1("text", other, [])
+    assert "NAMED CLASSES" not in p
+    assert "  ACTOR  types: x" in p
+    assert "ACTOR:" not in p

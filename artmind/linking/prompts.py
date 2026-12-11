@@ -39,7 +39,8 @@ def role_slots(schema: dict, occasion_class: str) -> dict[str, list[tuple[str, s
 
 def _describe(schema: dict, cls: str) -> str:
     decl = _types(schema).get(cls) or {}
-    line = f"  {cls}: {str(decl.get('description') or '').strip()}"
+    description = str(decl.get("description") or "").strip()
+    line = f"  {cls}: {description}" if description else f"  {cls}"
     types = class_types(decl)
     return line + (f"  types: {', '.join(types)}" if types else "")
 
@@ -64,9 +65,10 @@ def call1(text: str, schema: dict, candidates) -> str:
     sections = [
         "You link mentions in a text to a fixed list of known entities, record the occasions the text "
         "describes, and label the states it expresses. Do not invent names for known entities.",
-        "NAMED CLASSES (mentions of these):\n" + "\n".join(_describe(schema, c) for c in names),
-        "KNOWN ENTITIES (link to these by id):\n" + ("\n".join(rows) or "  (none)"),
     ]
+    if names:
+        sections.append("NAMED CLASSES (mentions of these):\n" + "\n".join(_describe(schema, c) for c in names))
+    sections.append("KNOWN ENTITIES (link to these by id):\n" + ("\n".join(rows) or "  (none)"))
     if categories:
         sections.append("LABEL CLASSES (pick a label from the class's list):\n"
                         + "\n".join(_describe(schema, c) for c in categories))
@@ -97,7 +99,7 @@ def call1(text: str, schema: dict, candidates) -> str:
     )
     sections.append(
         'Return JSON only:\n'
-        '{"mentions": [{"m": 1, "span": "<exact>", "link": "@Mara Quill"}, '
+        '{"mentions": [{"m": 1, "span": "<exact>", "link": "C1"}, '
         '{"m": 2, "span": "<exact>", "proposed": {"name": "<as written>", "class": "<CLASS>"}}, '
         '{"m": 3, "span": "<exact>", "described": {"class": "<CLASS>"}}],\n'
         ' "labels": [{"class": "<CLASS>", "value": "<from its list>", "of": 1, "span": "<exact or omit>"}],\n'
