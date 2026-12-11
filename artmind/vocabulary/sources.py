@@ -7,6 +7,8 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,56 +34,92 @@ def window_chars() -> int:
     return value
 
 
-def _staged(domain: str) -> list[Document]:
-    out = []
+_KEY_TAIL = re.compile(r"[0-9a-f]{12}")
+
+
+def _stem(folder: str) -> str:
+    head, sep, tail = folder.rpartition("~")
+    return head if sep and head and _KEY_TAIL.fullmatch(tail) else folder
+
+
+def _staged(domain: str) -> tuple[dict[str, Document], dict[str, str], int]:
+    """`{folder: Document}` for the domain's staging folders, `{folder: source_path}` where
+    `document.json` records one, and the number of unreadable `chunks.json` files. Table
+    folders are skipped: their rows are not prose."""
+    docs: dict[str, Document] = {}
+    source_of: dict[str, str] = {}
+    unreadable = 0
     for f in sorted((Path(paths.KG_DIR) / domain).glob("*/chunks.json")):
-        chunks = json.loads(f.read_text(encoding="utf-8")) or []
-        text = "\n\n".join(str(c.get("text") or "") for c in chunks if isinstance(c, dict))
         folder = f.parent.name
-        out.append(Document(folder, folder.split("~", 1)[0], text))
-    return out
-
-
-def _vault_notes(domain: str) -> tuple[list[Document], int]:
-    """Markdown notes the manifest maps to `domain`; other supported files are `unconverted`
-    (their text exists only after conversion). Nothing under `.artmind/` or a folder `ingest`
-    never ingests."""
-    from artmind import manifest
-    from artmind.ingest import NEVER_INGESTED, SUPPORTED_SUFFIXES, _parse_md_frontmatter
-
-    root = getattr(paths, "ARTMIND_VAULT_DIR", None)
-    if not root:
-        return [], 0
-    root = Path(root)
-    m = manifest.load(root)
-    docs, unconverted = [], 0
-    for f in sorted(p for p in root.rglob("*") if p.is_file()):
-        parts = f.relative_to(root).parts
-        if ".artmind" in parts or any(p in NEVER_INGESTED for p in parts):
+        try:
+            meta = json.loads((f.parent / "document.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        if not isinstance(meta, dict):
+            meta = {}
+        if meta.get("source_kind") == "table":
             continue
-        rel = f.relative_to(root).as_posix()
-        if not m.should_ingest(rel) or m.domain_for(rel) != domain:
+        try:
+            chunks = json.loads(f.read_text(encoding="utf-8"))
+            if not isinstance(chunks, list):
+                raise ValueError("chunks.json is not a list")
+        except (OSError, ValueError):
+            unreadable += 1
             continue
-        suffix = f.suffix.lower()
-        if suffix != ".md":
-            if suffix in SUPPORTED_SUFFIXES:
-                unconverted += 1
+        text = "\n\n".join(str(c.get("text") or "") for c in chunks if isinstance(c, dict))
+        if not text.strip():
             continue
-        _, body = _parse_md_frontmatter(f.read_text(encoding="utf-8", errors="replace"))
-        docs.append(Document(rel, f.stem, body))
-    return docs, unconverted
+        docs[folder] = Document(folder, _stem(folder), text)
+        if meta.get("source_path"):
+            source_of[folder] = str(meta["source_path"])
+    return docs, source_of, unreadable
 
 
 def documents(domain: str, *, match: str | None = None) -> tuple[list[Document], dict]:
-    staged = _staged(domain)
-    if staged:
-        docs, info = staged, {"source": "staging", "unconverted": 0}
-    else:
-        docs, unconverted = _vault_notes(domain)
-        info = {"source": "vault", "unconverted": unconverted}
+    """One document per mapped file the ingest walk yields for `domain`: its staged text when
+    a staging folder exists for it, else the note's own text, else (a supported non-markdown
+    file with no staging) counted `unconverted`. Staging folders no mapped file claims are
+    included too. Nothing under `.artmind/` or a folder `ingest` never walks."""
+    from artmind import manifest
+    from artmind.document_identity import document_key
+    from artmind.ingest import _parse_md_frontmatter, collect_ingest_files
+
+    staged, source_of, unreadable = _staged(domain)
+    by_source = {src: folder for folder, src in source_of.items()}
+    claimed: set[str] = set()
+    out: list[Document] = []
+    info = {"staged": 0, "vault": 0, "unconverted": 0, "unreadable": unreadable}
+    root = getattr(paths, "ARTMIND_VAULT_DIR", None)
+    if root:
+        root = Path(root)
+        m = manifest.load(root)
+        for f in collect_ingest_files(root):
+            rel = f.relative_to(root).as_posix()
+            if not m.should_ingest(rel) or m.domain_for(rel) != domain:
+                continue
+            folder = next((c for c in (by_source.get(rel), document_key(rel), document_key(rel, full=True))
+                           if c in staged and c not in claimed), None)
+            if folder:
+                claimed.add(folder)
+                out.append(staged[folder])
+                info["staged"] += 1
+            elif f.suffix.lower() == ".md":
+                _, body = _parse_md_frontmatter(f.read_text(encoding="utf-8", errors="replace"))
+                if body.strip():
+                    out.append(Document(rel, f.stem, body))
+                    info["vault"] += 1
+            else:
+                info["unconverted"] += 1
+    for folder, doc in staged.items():
+        if folder not in claimed:
+            out.append(doc)
+            info["staged"] += 1
     if match:
-        docs = [d for d in docs if fnmatch.fnmatch(d.id, match)]
-    return docs, info
+        keep = [d for d in out if fnmatch.fnmatch(d.id, match)]
+        info["staged"] = sum(1 for d in keep if d.id in staged)
+        info["vault"] = len(keep) - info["staged"]
+        out = keep
+    return out, info
 
 
 @dataclass
@@ -94,6 +132,25 @@ class Window:
         return "\n\n".join(self.parts)
 
 
+def _cut_point(para: str, size: int) -> int:
+    """Where to cut `para` so the first piece is at most `size`: the last newline, else the last
+    space that does not sit between two capitalised words (a name), else any last space, else
+    a hard cut at `size`."""
+    nl = para.rfind("\n", 1, size + 1)
+    if nl > 0:
+        return nl
+    fallback = 0
+    for i in range(min(size, len(para) - 1), 0, -1):
+        if para[i] != " ":
+            continue
+        fallback = fallback or i
+        before = para[:i].split(" ")[-1]
+        after = para[i + 1:].split(" ", 1)[0]
+        if not (before[:1].isupper() and after[:1].isupper()):
+            return i
+    return fallback or size
+
+
 def _pieces(text: str, size: int) -> list[str]:
     if len(text) <= size:
         return [text]
@@ -103,8 +160,9 @@ def _pieces(text: str, size: int) -> list[str]:
             if cur:
                 pieces.append(cur)
                 cur = ""
-            pieces.append(para[:size])
-            para = para[size:]
+            cut = _cut_point(para, size)
+            pieces.append(para[:cut])
+            para = para[cut:].lstrip(" \n")
         if cur and len(cur) + 2 + len(para) > size:
             pieces.append(cur)
             cur = ""
@@ -120,18 +178,21 @@ def windows(docs: list[Document], *, size: int) -> list[Window]:
     out: list[Window] = []
     cur = Window()
     for d in docs:
-        pieces = _pieces(d.text, size)
+        text = d.text.replace("\r\n", "\n").replace("\r", "\n")
+        if not text.strip():
+            continue
+        pieces = _pieces(text, size)
         if len(pieces) > 1:
             if cur.doc_ids:
                 out.append(cur)
                 cur = Window()
             out.extend(Window([d.id], [p]) for p in pieces)
             continue
-        if cur.doc_ids and len(cur.body) + 2 + len(d.text) > size:
+        if cur.doc_ids and len(cur.body) + 2 + len(text) > size:
             out.append(cur)
             cur = Window()
         cur.doc_ids.append(d.id)
-        cur.parts.append(d.text)
+        cur.parts.append(text)
     if cur.doc_ids:
         out.append(cur)
     return out
@@ -167,8 +228,16 @@ def _cache_file(model: str, text: str) -> Path:
     return Path(paths.LOGS_DIR) / "vocabulary-cache" / f"{cache_key(model, text)}.json"
 
 
+def _read_cache(f: Path) -> dict | None:
+    try:
+        answer = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return answer if isinstance(answer, dict) and isinstance(answer.get("things"), list) else None
+
+
 def is_cached(model: str, text: str) -> bool:
-    return _cache_file(model, text).is_file()
+    return _read_cache(_cache_file(model, text)) is not None
 
 
 def _call(model: str, text: str) -> str:
@@ -178,14 +247,28 @@ def _call(model: str, text: str) -> str:
 
 
 def ask(model: str, text: str) -> dict:
-    f = _cache_file(model, text)
-    if f.is_file():
-        return json.loads(f.read_text(encoding="utf-8"))
+    """The model's answer, cached. Only a complete answer that parses to a dict with a `things`
+    list is cached; a cut-off or malformed one returns `{}` and is asked again next time."""
     from artmind.extraction import parse_json_response
+    from artmind.llm_providers import TruncatedText
 
-    answer = parse_json_response(_call(model, text)) or {}
-    if not isinstance(answer, dict):
-        answer = {}
+    f = _cache_file(model, text)
+    cached = _read_cache(f)
+    if cached is not None:
+        return cached
+    raw = _call(model, text)
+    if isinstance(raw, TruncatedText):
+        return {}
+    answer = parse_json_response(raw)
+    if not isinstance(answer, dict) or not isinstance(answer.get("things"), list):
+        return {}
     f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(json.dumps(answer, ensure_ascii=False), encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(dir=f.parent, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(answer, fh, ensure_ascii=False)
+        os.replace(tmp, f)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     return answer
