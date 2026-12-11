@@ -180,6 +180,45 @@ def test_superseded_document_warns_and_names_the_successor(calls):
     assert "EXISTS { MATCH (:Document)-[:SUPERSEDES]->(d) }" in calls[0][0]
 
 
+def test_a_document_superseded_at_document_scope_still_returns_its_passages(calls):
+    calls.state["docs"] = [{**DOC, "status": "superseded", "retired": True}]
+    calls.state["successor"] = [{"id": "doc2", "name": "msa_v2.md"}]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert out["document"]["status"] == "superseded" and out["document"]["retired"] is True
+    assert [r["id"] for r in out["rows"]] == ["doc1_001_p01"]
+    lookup = calls[0][0]
+    assert "d:Document OR d:DocumentHistory" in lookup and "d:DocumentHistory" in lookup
+    cypher, params = [c for c in calls if "DocPassage" in c[0] and "$splitKey" not in c[0]][-1]
+    assert "DocPassageHistory" in cypher and params["docId"] == "doc1"
+    assert "(p._retired_by = 'retire' OR p._retired_by STARTS WITH 'supersede:')" in cypher
+    assert out["next"] == "artmind query part --domain contracts --document doc2 --number 12 --compact"
+    assert out["next"] != "artmind query part --domain contracts --document msa.md --number 12 --compact"
+
+
+def test_a_live_document_is_preferred_over_its_history_twin(calls):
+    calls.state["docs"] = [{**DOC, "retired": False}, {**DOC, "id": "old", "status": "superseded", "retired": True}]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert out["document"]["id"] == "doc1" and "candidates" not in out
+    cypher, _ = [c for c in calls if "DocPassage" in c[0]][-1]
+    assert "DocPassageHistory" not in cypher
+
+
+def test_a_retired_document_with_no_successor_says_retired(calls):
+    calls.state["docs"] = [{**DOC, "status": "retired", "retired": True}]
+    out = gq.part_passages(["contracts"], "msa.md", number="12")
+    assert any("retired" in w for w in out["warnings"]) and "next" not in out
+
+
+def test_closest_never_names_the_requested_document(calls):
+    calls.state["like"] = [{"name": "nope.md"}, {"name": "nope_v2.md"}]
+    out = gq.part_passages(["contracts"], "nope.md", number="1")
+    assert out["closest"] == ["nope_v2.md"]
+    assert out["next"] == "artmind query part --domain contracts --document nope_v2.md --number 1 --compact"
+    calls.state["like"] = [{"name": "NOPE.md"}]
+    out = gq.part_passages(["contracts"], "nope.md", number="1")
+    assert out["closest"] == [] and "next" not in out
+
+
 def test_empty_result_on_stale_passages_says_to_re_embed(calls):
     calls.state["passages"] = []
     calls.state["status_row"] = {"total": 4, "current": 0, "sections": []}

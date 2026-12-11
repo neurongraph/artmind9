@@ -2818,19 +2818,26 @@ def _part_next(domains: list[str], document: str, number: str | None, path: str 
 
 
 def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str], dict]:
-    """The live document named `name` (case-insensitive name, vault path or id), else a unique
+    """The document named `name` (case-insensitive name, vault path or id; a live one before its retired twin), else a unique
     document whose name is `name` plus a known extension. Returns (document, warnings, extra);
     `extra` holds `candidates` (ambiguous) or `closest` (no match) for the payload."""
     cypher = f"""
-    MATCH (d:Document)
-    WHERE {domain_predicate("d")}
+    MATCH (d)
+    WHERE (d:Document OR d:DocumentHistory) AND {domain_predicate("d")}
       AND (toLower(d.name) = toLower($documentName) OR d.path = $documentName OR d.id = $documentName)
-    RETURN d.id AS id, d.name AS name, d.title AS title, d.path AS path, d._domain AS _domain,
-           CASE WHEN EXISTS {{ MATCH (:Document)-[:SUPERSEDES]->(d) }} THEN 'superseded' ELSE 'current' END AS status
-    ORDER BY d.path
+    WITH d, d:DocumentHistory AS retired, EXISTS {{ MATCH (:Document)-[:SUPERSEDES]->(d) }} AS replaced
+    RETURN d.id AS id, d.name AS name, d.title AS title, d.path AS path, d._domain AS _domain, retired,
+           CASE WHEN replaced THEN 'superseded' WHEN retired THEN 'retired' ELSE 'current' END AS status
+    ORDER BY retired, d.path
     LIMIT {PART_CANDIDATES + 1}
     """
-    rows = _run_read_query(cypher, {"domains": domains, "documentName": name})
+
+    def lookup(documentName: str) -> list[dict]:
+        rows = _run_read_query(cypher, {"domains": domains, "documentName": documentName})
+        live = [r for r in rows if not r.get("retired")]
+        return live or rows           # a document's retired twin never competes with the live one
+
+    rows = lookup(name)
     if len(rows) == 1:
         return rows[0], [], {}
     if len(rows) > 1:
@@ -2840,7 +2847,7 @@ def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str
     if not low.endswith(DOCUMENT_NAME_SUFFIXES):
         suffixed = _document_names_like(domains, names=[low + s for s in DOCUMENT_NAME_SUFFIXES])
         if len(suffixed) == 1:
-            rows = _run_read_query(cypher, {"domains": domains, "documentName": suffixed[0]})
+            rows = lookup(suffixed[0])
             if len(rows) == 1:
                 return rows[0], [f"no document named {name!r}; matched {suffixed[0]!r}"], {}
     stem = name
@@ -2848,7 +2855,8 @@ def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str
         if low.endswith(suffix):
             stem = name[: -len(suffix)]
             break
-    closest = _document_names_like(domains, fragment=stem) if stem.strip() else []
+    closest = [n for n in (_document_names_like(domains, fragment=stem) if stem.strip() else [])
+               if n.casefold() != low]       # never the name just asked for: its `next` would loop
     return None, [f"no document named {name!r} in {', '.join(domains)}"], {"closest": closest}
 
 
@@ -2876,20 +2884,27 @@ def _section_sort_key(value) -> tuple:
     return tuple(int(n) for n in re.findall(r"\d+", str(value))), str(value)
 
 
-def _part_passage_rows(doc_id: str, *, number: str | None, path: str | None) -> list[dict]:
+#: A retired document's passages are `:DocPassageHistory`; only those its retirement or supersession
+#: moved there (`lifecycle.retire_document`) are its text; `resplit` and `version:<n>` ones are not.
+_RETIRED_WITH_DOCUMENT = "(p._retired_by = 'retire' OR p._retired_by STARTS WITH 'supersede:')"
+
+
+def _part_passage_rows(doc_id: str, *, number: str | None, path: str | None, history: bool = False) -> list[dict]:
     """One row per passage of the document in that part (`passage` + the total matched), in document
-    order, at most PART_MAX_PASSAGES."""
+    order, at most PART_MAX_PASSAGES. `history`: the document is retired, read its history passages."""
     if number:
         where = "any(n IN coalesce(p.section_numbers, []) WHERE n = $number OR n STARTS WITH $number + '.')"
         params = {"number": number}
     else:
         where = "any(x IN coalesce(p.section_paths, []) WHERE toLower(x) CONTAINS toLower($path))"
         params = {"path": path}
+    label = "DocPassageHistory" if history else "DocPassage"
+    retired_filter = f" AND {_RETIRED_WITH_DOCUMENT}" if history else ""
     # Chunk ids are `{doc_id}_{seq:03d}`; the integer suffix puts document order ahead of the id text.
     return _run_read_query(
         f"""
-        MATCH (p:DocPassage {{doc_id: $docId}})
-        WHERE {where}
+        MATCH (p:{label} {{doc_id: $docId}})
+        WHERE {where}{retired_filter}
         WITH p ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq
         WITH collect(p) AS ps
         UNWIND ps[..$limit] AS q
@@ -2943,22 +2958,23 @@ def part_passages(
         elif extra.get("closest"):
             out["next"] = _part_next(domains, extra["closest"][0], number, path)
         return out
-    if doc.get("status") == "superseded":
+    if doc.get("status") in ("superseded", "retired"):
         successor = _run_read_query(
             """
-            MATCH (n:Document)-[:SUPERSEDES]->(d:Document {id: $docId})
+            MATCH (n:Document)-[:SUPERSEDES]->(d {id: $docId})
             RETURN n.id AS id, n.name AS name
             ORDER BY n._valid_from DESC, n.id
             LIMIT 1
             """,
             {"docId": doc["id"]},
         )
-        note = f"{doc.get('name') or doc['id']!r} is superseded"
+        note = f"{doc.get('name') or doc['id']!r} is {doc['status']}"
         if successor:
             note += f" by {successor[0].get('name') or successor[0]['id']!r}"
             out["next"] = _part_next(domains, successor[0]["id"], number, path)
         out["warnings"].append(note + "; its text may be out of date")
-    rows = _part_passage_rows(doc["id"], number=number, path=path)
+    history = bool(doc.get("retired"))
+    rows = _part_passage_rows(doc["id"], number=number, path=path, history=history)
     found = [r["passage"] for r in rows]
     out["rows"] = [{**{k: v for k, v in p.items() if k != "text"}, "text": text}
                    for p, text in zip(found, _trim_part_texts(found))]
@@ -2968,11 +2984,12 @@ def part_passages(
         what = f"no section {number}" if number else f"no section matching {path!r}"
         state = _run_read_query(
             """
-            MATCH (p:DocPassage {doc_id: $docId})
+            MATCH (p:%s {doc_id: $docId})%s
             RETURN count(p) AS total,
                    sum(CASE WHEN p._split_key = $splitKey THEN 1 ELSE 0 END) AS current,
                    [x IN collect(DISTINCT p.section_number) WHERE x IS NOT NULL][..$shown] AS sections
-            """,
+            """ % ("DocPassageHistory" if history else "DocPassage",
+                   f" WHERE {_RETIRED_WITH_DOCUMENT}" if history else ""),
             {"docId": doc["id"], "splitKey": passage_module.split_key(), "shown": PART_SECTIONS_SHOWN},
         )
         row = state[0] if state else {}
