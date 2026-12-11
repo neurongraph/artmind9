@@ -29,11 +29,14 @@ class Document:
     text: str
     normalised: str = field(init=False, repr=False, compare=False)
     words: frozenset = field(init=False, repr=False, compare=False)
+    capitalised: frozenset = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         # Computed once: admission looks every form up in every document.
         object.__setattr__(self, "normalised", normalise(self.text))
-        object.__setattr__(self, "words", frozenset(_WORD.findall(self.text)))
+        found = _WORD.findall(self.text)
+        object.__setattr__(self, "words", frozenset(found))
+        object.__setattr__(self, "capitalised", frozenset(w.casefold() for w in found if w[:1].isupper()))
 
 
 @dataclass
@@ -184,7 +187,7 @@ def group(candidates: list[Candidate], documents: list[Document]) -> list[Group]
             found = owners.get((c.entity_class, w), set())
             if len(found) == 1:
                 unions.append((i, next(iter(found))))
-            elif not found:
+            elif not multi[i]:                # bare-only: same word, one group (owned or not)
                 if (c.entity_class, w) in first_bare:
                     unions.append((i, first_bare[(c.entity_class, w)]))
                 else:
@@ -197,7 +200,13 @@ def group(candidates: list[Candidate], documents: list[Document]) -> list[Group]
     groups = []
     for members in buckets.values():
         names = Counter(normalise(candidates[i].name) for i in members)
-        best = min(names, key=lambda n: (-names[n], -len(n), n))
+        pool = Counter({n: k for n, k in names.items() if len(n.split()) >= 2})
+        if not pool:
+            pool = Counter(normalise(f) for i in members for f in candidates[i].forms
+                           if len(normalise(f).split()) >= 2)
+        if not pool:
+            pool = names
+        best = min(pool, key=lambda n: (-pool[n], -len(n), n))
         spellings: dict[str, Counter] = defaultdict(Counter)
         kin_spellings: dict[str, Counter] = defaultdict(Counter)
         for i in members:
@@ -205,24 +214,24 @@ def group(candidates: list[Candidate], documents: list[Document]) -> list[Group]
                 spellings[normalise(raw)][raw] += 1
             for raw in candidates[i].kin_forms:
                 kin_spellings[normalise(raw)][raw] += 1
-        forms = {n: min(sp, key=lambda r: (-sp[r], -len(r) if n == best else 0, r))
+        forms = {n: min(sp, key=lambda r: (-sp[r], r != r.title(), -len(r) if n == best else 0, r))
                  for n, sp in sorted(spellings.items())}
-        kin = {n: min(sp, key=lambda r: (-sp[r], r)) for n, sp in sorted(kin_spellings.items())}
+        kin = {n: min(sp, key=lambda r: (-sp[r], r != r.title(), r)) for n, sp in sorted(kin_spellings.items())}
         groups.append(Group(candidates[members[0]].entity_class, forms[best], forms, kin))
     return sorted(groups, key=lambda g: (g.entity_class, normalise(g.name), g.name))
 
 
 def _document_count(g: Group, documents: list[Document]) -> int:
     """Documents that carry the group: a multi-word form (normalised, whole words), or a
-    one-word form spelled as written -- `Will` is not every `will`."""
+    one-word form written capitalised in any case -- `Will` is not every `will`."""
     multi = [n for n in g.forms if len(n.split()) >= 2]
-    bare = [raw for n, raw in g.forms.items() if len(n.split()) == 1]
-    plain = {r for r in bare if _WORD.fullmatch(r)}
-    other = [re.compile(rf"(?<!\w){re.escape(r)}(?!\w)") for r in bare if r not in plain]
+    bare = [n for n in g.forms if len(n.split()) == 1]
+    plain = {n for n in bare if _WORD.fullmatch(n)}
+    other = [re.compile(rf"(?<!\w){re.escape(n)}(?!\w)", re.IGNORECASE) for n in bare if n not in plain]
     count = 0
     for d in documents:
-        if (any(f in d.words for f in plain) or any(f" {m} " in f" {d.normalised} " for m in multi)
-                or any(rx.search(d.text) for rx in other)):
+        if (any(f in d.capitalised for f in plain) or any(f" {m} " in f" {d.normalised} " for m in multi)
+                or any(m.group()[:1].isupper() for rx in other for m in rx.finditer(d.text))):
             count += 1
     return count
 

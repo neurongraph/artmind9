@@ -206,6 +206,31 @@ def test_a_form_listed_by_two_groups_neither_matches_nor_joins_an_entry():
     assert all(e.aliases == [] for e in by.values())
 
 
+def test_a_one_word_form_counts_by_capitalised_occurrence_in_any_case():
+    docs = [Document("a", "a", "MARA came."), Document("b", "b", "Mara left."), Document("c", "c", "mara slept."),
+            Document("d", "d", "Mara's hat.")]
+    groups = _groups([([("MARA", "PERSON", [])], docs[:1]), ([("Mara", "PERSON", [])], docs[1:2])], docs)
+    assert [g.forms for g in groups] == [{"mara": "Mara"}]          # tie -> title case
+    res = propose.admit(groups, docs, SCHEMA, Vocabulary("journal", []))
+    assert res.vocabulary.entries[0].documents == 3
+
+
+def test_a_group_with_a_full_name_is_named_by_it_even_when_bare_names_are_more_frequent():
+    docs = [Document("a", "a", "Mara Quill came. Mara left."), Document("b", "b", "Mara slept.")]
+    groups = _groups([([("Mara", "PERSON", [])] * 5 + [("Mara Quill", "PERSON", [])], docs)], docs)
+    assert [g.name for g in groups] == ["Mara Quill"]
+
+
+def test_bare_names_sharing_an_ambiguous_word_form_one_group_and_one_entry():
+    docs = [Document("a", "a", "Mara Quill and Mara Lee. Mara spoke."), Document("b", "b", "Mara Quill. Mara Lee."),
+            Document("c", "c", "Mara left.")]
+    groups = _groups([([("Mara Quill", "PERSON", []), ("Mara Lee", "PERSON", [])], docs[:2]),
+                      ([("Mara", "PERSON", [])], docs[2:]), ([("Mara", "PERSON", [])], docs[:1])], docs)
+    assert sorted(g.name for g in groups) == ["Mara", "Mara Lee", "Mara Quill"]
+    res = propose.admit(groups, docs, SCHEMA, Vocabulary("journal", []))
+    assert res.stats["added"] == 3 and res.stats["updated"] == 0
+
+
 def test_a_prefixed_kin_word_is_kin_and_never_joins_two_names():
     docs = [Document("a", "a", "My dad and Rex Lane went out."), Document("b", "b", "My dad met Ola Finch.")]
     c1, _ = propose.candidates_from_answer(answer(("Rex Lane", "PERSON", ["my dad"])), classes=["PERSON"],
