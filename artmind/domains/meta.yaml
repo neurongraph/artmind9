@@ -45,6 +45,11 @@ identities:
   category: >
     Folded by name like `name`, but a label many occasions share (an emotion,
     a mood) rather than a thing: same-as review and twins skip it.
+  part: >
+    A piece of a document found by its structure -- a numbered section, a titled
+    list, a row, a step. Keyed by its stated number, else its place in its
+    document version. The model classifies it but never names it; same-as review,
+    twins, conflicts and the vocabulary skip it.
 
 # Every entity carries these regardless of domain -- the properties an
 # extraction prompt's OUTPUT FORMAT section always emits, on top of whatever

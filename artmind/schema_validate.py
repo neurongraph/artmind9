@@ -445,9 +445,10 @@ def _temporal_document_errors(schema: dict, label: str) -> list[str]:
     return errors
 
 
-#: What a class's `identity:` may say (spec 2026-11-15 §5.3): same name is one entity
-#: (`name`), one entity per day (`occasion`), or one shared label (`category`).
-IDENTITIES = ("name", "occasion", "category")
+#: What a class's `identity:` may say (spec 2026-11-15 §5.3; spec 2026-12-10 §7.1): same name is
+#: one entity (`name`), one entity per day (`occasion`), one shared label (`category`), or a piece
+#: of a document found by its structure (`part`), keyed by its stated number or its place.
+IDENTITIES = ("name", "occasion", "category", "part")
 
 
 def class_identity(schema: dict, entity_class: str) -> str:
@@ -469,6 +470,18 @@ def classes_with_identity(schema: dict, *identities: str) -> set[str]:
     """The schema's declared classes whose `class_identity` is one of `identities`."""
     types = schema.get("entity_types") if isinstance(schema, dict) else None
     return {c for c in (types if isinstance(types, dict) else {}) if class_identity(schema, c) in identities}
+
+
+def identity_tools_apply(schema: dict, entity_class: str) -> bool:
+    """Whether same-as review, twins, conflict pairing, the vocabulary proposal and the insights
+    identity detectors consider `entity_class` (spec 2026-12-10 §7.1). Every kind but `part`:
+    a part's identity is its place in a document, never a judgement."""
+    return class_identity(schema, entity_class) != "part"
+
+
+def classes_without_identity_tools(schema: dict) -> set[str]:
+    """The schema's declared classes `identity_tools_apply` leaves out."""
+    return classes_with_identity(schema, "part")
 
 
 def identity_warnings(schema: dict, schema_name: str = "") -> list[str]:
