@@ -419,6 +419,7 @@ click.rich_click.COMMAND_GROUPS = {
     ],
     "artmind preprocess names": [{"name": "Proposals", "commands": ["list", "approve", "reject"]}],
     "artmind vocabulary": [
+        {"name": "Build", "commands": ["propose"]},
         {"name": "Read", "commands": ["list", "show"]},
         {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject"]},
     ],
@@ -5192,6 +5193,79 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
     payload = {"domain": domain, "path": str(path), "decision": line,
                "next": f"artmind vocabulary list --domain {shlex.quote(domain)} --status pending"}
     _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
+
+
+@vocabulary_group.command("propose")
+@click.option("--domain", "domain", required=True, help="Domain whose documents to read")
+@click.option("--match", "match", default=None, help="Only documents whose id matches this glob")
+@dry_run_option("Count documents, windows and LLM calls; call nothing, write nothing", legacy=False)
+@compact_option
+def vocabulary_propose(domain: str, match: str | None, dry_run: bool, compact: bool) -> None:
+    """Propose names for a domain's vocabulary from its documents: one LLM call per window of
+    text (answers cached under logs/vocabulary-cache/). Recurring names, and names of classes
+    declared `admit: always`, are added as pending; review decides the rest. The window text goes
+    to the configured provider."""
+    import paths as _paths
+    from artmind.temporal import load_schema
+    from artmind.topics.shape import estimate_cost
+    from artmind.vocabulary import model, propose, sources
+    from utils.functions import load_env, resolve_llm_model
+
+    schema = load_schema(domain, schemas_dir=Path(_paths.DOMAIN_SCHEMAS_DIR))
+    if not schema:
+        raise click.ClickException(f"no schema for {domain}")
+    classes = model.classes(schema)
+    if not classes:
+        raise click.ClickException(f"the {domain} schema declares no class with identity name; nothing to propose")
+    vocab = _vocabulary_load(domain)
+    try:
+        path = model.vocabulary_file(domain)
+        size = sources.window_chars()
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+    docs, info = sources.documents(domain, match=match)
+    wins = sources.windows(docs, size=size)
+    llm_model = resolve_llm_model(load_env())
+    prompts = [sources.prompt(domain, schema, classes, w) for w in wins]
+    uncached = [p for p in prompts if not sources.is_cached(llm_model, p)]
+    warnings = []
+    if not docs:
+        warnings.append(f"no documents for {domain}: nothing staged and no vault note mapped to it")
+    if info["unconverted"]:
+        warnings.append(f"{info['unconverted']} mapped files are not converted yet; ingest them first to include them")
+    if info["unreadable"]:
+        warnings.append(f"{info['unreadable']} staged documents could not be read and are left out")
+    effect = Effect(
+        summary=(f"propose names for {domain} from {len(docs)} documents in {len(wins)} windows "
+                 f"({len(uncached)} LLM calls); recurring names are added to {path} as pending"),
+        changes=[Change("vocabulary_proposal", len(docs), [d.id for d in docs[:5]])],
+        llm_calls=len(uncached), llm_model=llm_model,
+        est_cost_usd=estimate_cost([len(p) for p in uncached], 0) if uncached else None,
+        reversible=True, travels=True, records=[str(path)])
+    payload = {"domain": domain, "path": str(path), "classes": classes, "documents": len(docs),
+               "sources": info, "windows": len(wins), "warnings": warnings,
+               "next": f"artmind vocabulary list --domain {shlex.quote(domain)} --status pending"}
+    if dry_run:
+        _echo_json(with_effect(payload, effect, dry_run=True), compact)
+        return
+    stems = [d.stem for d in docs]
+    by_id = {d.id: d for d in docs}
+    candidates, drops = [], {}
+    for w, p in zip(wins, prompts):
+        answer = sources.ask(llm_model, p)
+        found, dropped = propose.candidates_from_answer(answer, classes=classes,
+                                                        documents=[by_id[i] for i in w.doc_ids], stems=stems)
+        candidates += found
+        for k, n in dropped.items():
+            drops[k] = drops.get(k, 0) + n
+    result = propose.admit(propose.group(candidates, docs), docs, schema, vocab)
+    if result.stats["added"] or result.stats["updated"]:
+        try:
+            model.save(result.vocabulary)
+        except model.VocabularyError as exc:
+            raise click.ClickException(str(exc)) from exc
+    payload.update({"stats": result.stats, "dropped": dict(sorted(drops.items())), "sample": result.sample[:10]})
+    _echo_json(with_effect(payload, effect), compact)
 
 
 @vocabulary_group.command("list")

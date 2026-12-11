@@ -55,7 +55,23 @@ def _class_name(raw: str, source: str, what: str = "narrator entity_class") -> s
 
 def narrator(domain: str) -> dict | None:
     """`{entity_class, name, aliases}` from the domain's config file, or None when no file or no
-    narrator is configured. Raises DomainConfigError for an unreadable file or a malformed narrator."""
+    narrator is configured. Raises DomainConfigError for an unreadable file or a malformed narrator.
+    The domain vocabulary's narrator entry (spec 2026-12-10 §10.1) wins; the plan config is the
+    fallback for vaults without one."""
+    from artmind.vocabulary import model as vocabulary
+
+    try:
+        entry = vocabulary.load(domain).narrator() if is_domain_name(domain) else None
+    except vocabulary.VocabularyError as exc:
+        raise DomainConfigError(str(exc)) from exc
+    if entry is not None:
+        seen, aliases = {entry.name.casefold()}, []
+        for alias in entry.aliases:
+            if alias.casefold() not in seen:
+                seen.add(alias.casefold())
+                aliases.append(alias)
+        return {"entity_class": _class_name(entry.entity_class, str(vocabulary.vocabulary_file(domain))),
+                "name": entry.name, "aliases": aliases}
     path = config_file(domain)
     if path is None:
         return None

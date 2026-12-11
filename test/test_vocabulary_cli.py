@@ -63,3 +63,21 @@ def test_an_unknown_domain_is_warned(voc_home):
     r = CliRunner().invoke(cli, ["vocabulary", "list", "--domain", "nosuch", "--compact"])
     assert "artmind: unknown domain 'nosuch'" in r.stderr
     assert run("list", "--domain", "journal")["warnings"] == []
+
+
+def test_propose_refuses_a_schema_with_no_name_classes(voc_home):
+    (voc_home / "schemas" / "journal_schema.yaml").write_text(
+        "domain: journal\nentity_types:\n  EMOTION: {identity: category}\n")
+    r = run("propose", "--domain", "journal", code=1)
+    assert "no class with identity name" in r.output
+
+
+def test_propose_with_no_documents_says_so(voc_home):
+    out = run("propose", "--domain", "journal", "--dryRun")
+    assert out["documents"] == 0 and out["effect"]["llm"]["calls"] == 0
+    assert any("no documents" in w for w in out["warnings"])
+
+
+def test_propose_without_a_schema_is_refused(voc_home):
+    r = run("propose", "--domain", "nowhere", "--dryRun", code=1)
+    assert "no schema" in r.output
