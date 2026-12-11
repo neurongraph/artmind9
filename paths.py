@@ -223,6 +223,10 @@ DOMAIN_INSIGHTS_DIR = _RUN.insights_config_dir
 # User data like views and insights tuning -- never seeded -- and outside
 # schemas/ so it never changes projection.schema_set_hash().
 DOMAIN_PLAN_DIR = _RUN.plan_dir
+# Domain vocabularies (spec 2026-12-10 §10.1): one <domain>.yaml per domain, the reviewed list
+# of named things a domain knows. User data like views -- never seeded -- and outside schemas/
+# so a review decision never changes projection.schema_set_hash().
+DOMAIN_VOCABULARY_DIR = _RUN.vocabulary_dir
 LOGS_DIR = _RUN.logs_dir
 # Human curation and the data-model marker sit in the run folder, beside the
 # schemas (a vault's `.artmind/`). Same file either way; the layout names it.

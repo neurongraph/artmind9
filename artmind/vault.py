@@ -155,6 +155,11 @@ class VaultLayout:
         return self.domains_dir / "plan"
 
     @property
+    def vocabulary_dir(self) -> Path:
+        """Domain vocabularies (spec 2026-12-10 §10.1): one `<domain>.yaml` each."""
+        return self.domains_dir / "vocabulary"
+
+    @property
     def topics_dir(self) -> Path:
         """Topic pages, visible in Obsidian (vault root, not `.artmind/`)."""
         return self.root / "_Topics"

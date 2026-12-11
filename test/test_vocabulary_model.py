@@ -1,0 +1,86 @@
+import pytest
+import yaml
+
+import paths
+from artmind.vocabulary import model
+from artmind.vocabulary.model import Entry, Vocabulary, VocabularyError
+
+
+@pytest.fixture
+def voc_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(paths, "DOMAIN_VOCABULARY_DIR", tmp_path / "vocabulary")
+    return tmp_path / "vocabulary"
+
+
+def test_missing_file_is_an_empty_vocabulary(voc_dir):
+    v = model.load("journal")
+    assert v.domain == "journal" and v.entries == []
+
+
+def test_round_trip_keeps_order_and_omits_empty_optionals(voc_dir):
+    v = Vocabulary("journal", [])
+    e = Entry(id=v.new_id("PERSON", "Mara Quill"), name="Mara Quill", entity_class="PERSON",
+              aliases=["Mara"], documents=3)
+    v.entries.append(e)
+    model.save(v)
+    raw = yaml.safe_load((voc_dir / "journal.yaml").read_text())
+    assert raw["format"] == model.FORMAT and raw["domain"] == "journal"
+    assert raw["entries"] == [{"id": e.id, "name": "Mara Quill", "class": "PERSON", "status": "pending",
+                               "aliases": ["Mara"], "documents": 3, "source": "proposal"}]
+    again = model.load("journal")
+    assert again.entries == [e]
+
+
+def test_ids_are_stable_and_never_collide():
+    v = Vocabulary("journal", [])
+    a = v.new_id("PERSON", "Mara Quill")
+    assert a == Vocabulary("x", []).new_id("PERSON", "mara  quill") and a.startswith("v-")
+    v.entries.append(Entry(id=a, name="Mara Quill", entity_class="PERSON"))
+    b = v.new_id("PERSON", "Mara Quill")
+    assert b != a
+
+
+def test_forms_and_lookup():
+    e = Entry(id="v-1", name="Mara Quill", entity_class="PERSON", aliases=["Mara", "M. Quill"])
+    assert e.forms() == {"mara quill", "mara", "m quill"}
+    v = Vocabulary("journal", [e])
+    assert v.by_form("PERSON", "mara") == [e] and v.by_form("ORGANIZATION", "mara") == []
+    assert v.get("v-1") is e
+    with pytest.raises(VocabularyError, match="no entry v-9"):
+        v.get("v-9")
+
+
+@pytest.mark.parametrize("entries, message", [
+    ([{"id": "v-1", "name": "A", "class": "PERSON", "status": "maybe"}], "status"),
+    ([{"id": "v-1", "name": "A", "class": "PERSON"}, {"id": "v-1", "name": "B", "class": "PERSON"}], "duplicate id"),
+    ([{"id": "v-1", "name": "", "class": "PERSON"}], "name"),
+    ([{"id": "v-1", "name": "A", "class": "PERSON", "narrator": True},
+      {"id": "v-2", "name": "B", "class": "PERSON", "narrator": True}], "one narrator"),
+    ([{"id": "v-1", "name": "A", "class": "PERSON"}, {"id": "v-2", "name": "a", "class": "PERSON"}],
+     "same name"),
+])
+def test_invalid_files_are_refused(voc_dir, entries, message):
+    voc_dir.mkdir()
+    (voc_dir / "journal.yaml").write_text(yaml.safe_dump({"format": 1, "domain": "journal", "entries": entries}))
+    with pytest.raises(VocabularyError, match=message):
+        model.load("journal")
+
+
+def test_same_name_is_allowed_with_different_disambiguators(voc_dir):
+    voc_dir.mkdir()
+    (voc_dir / "journal.yaml").write_text(yaml.safe_dump({"format": 1, "domain": "journal", "entries": [
+        {"id": "v-1", "name": "Sam Reed", "class": "PERSON", "disambiguator": "neighbour"},
+        {"id": "v-2", "name": "Sam Reed", "class": "PERSON", "disambiguator": "colleague"}]}))
+    assert len(model.load("journal").entries) == 2
+
+
+def test_bad_domain_name_is_refused():
+    with pytest.raises(VocabularyError, match="domain"):
+        model.vocabulary_file("../etc")
+
+
+def test_classes_are_the_name_identity_classes():
+    schema = {"entity_types": {
+        "PERSON": {"identity": "name"}, "EMOTION": {"identity": "category"},
+        "MEETING": {"identity": "occasion"}, "CLAUSE": {"identity": "part"}, "ORGANIZATION": {"kind": "recurrent"}}}
+    assert model.classes(schema) == ["ORGANIZATION", "PERSON"]
