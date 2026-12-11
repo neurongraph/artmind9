@@ -158,10 +158,21 @@ OCCASION_TOKEN_PATTERN = r"\d{4}(?:-\d{2}(?:-\d{2})?|-Q[1-4]|-H[12])?"
 _OCCASION_TOKEN_RE = re.compile(OCCASION_TOKEN_PATTERN)
 _ISO_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
+#: Joins a document-scoped name and its document's token inside the key's name part:
+#: `raj#d-0123456789` (spec 2026-12-10 §10.2; undated occasions, decided 2026-12-11). Never a
+#: fourth `|` part, and never with an occasion date token.
+SCOPE_SEP = "#"
+
+
+def scope_token(folder_name: str) -> str:
+    """`d-` + 10 hex of the document's staging folder name (its document key): stable across
+    re-extraction and versions of one vault file, different for every other file."""
+    return "d-" + hashlib.sha256(str(folder_name).encode("utf-8")).hexdigest()[:10]
+
 
 def aggregate_key(
     canonical_name: str | None, entity_class: str, domain: str, *,
-    identity: str | None = None, occurs_on: str | None = None,
+    identity: str | None = None, occurs_on: str | None = None, scope: str | None = None,
 ) -> tuple[str, str, str]:
     """The aggregate key: normalized canonical name, class, domain.
 
@@ -185,6 +196,8 @@ def aggregate_key(
     name = normalize_name(canonical_name)
     if occurs_on and name:
         name = f"{name}{OCCASION_SEP}{occurs_on}"
+    elif scope and name:  # a dated occasion is not scoped
+        name = f"{name}{SCOPE_SEP}{scope}"
     return (name, entity_class or "", domain or "")
 
 
@@ -307,7 +320,7 @@ def entity_id(key: tuple[str, str, str]) -> str:
 
 def observation_id(
     chunk_id: str, canonical_name: str | None, entity_class: str, domain: str, *,
-    identity: str | None = None, occurs_on: str | None = None,
+    identity: str | None = None, occurs_on: str | None = None, scope: str | None = None,
 ) -> str:
     """`sha256(chunk_id | canonical_name | entity_class | domain)`.
 
@@ -324,6 +337,8 @@ def observation_id(
         name_part = normalize_name(canonical_name)
         if occurs_on and name_part:
             name_part = f"{name_part}{OCCASION_SEP}{occurs_on}"
+        elif scope and name_part:
+            name_part = f"{name_part}{SCOPE_SEP}{scope}"
     payload = "|".join([chunk_id or "", name_part, entity_class or "", domain or ""])
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
@@ -553,8 +568,13 @@ def build_observation(
     valid_time_of_day: str | None = None,
     identity_kind: str | None = None,
     doc_valid_to: str | None = None,
+    scope: str | None = None,
 ) -> dict:
     """Build one Observation's property map. Pure -- no session, no I/O.
+
+    `scope` -- a document scope token (`scope_token`): the key's name part carries it, so a name
+    confined to this document never merges with another document's (an occasion with a date
+    token is not scoped).
 
     `entity` is one entry from `extract_kg`'s in-memory `all_entities` list;
     `canonical_name` comes from the per-document canonicalization pass.
@@ -598,11 +618,12 @@ def build_observation(
     obs_domain = entity.get("_domain") or ""
     effective_from = valid_from or doc_valid_from
     occurs_on = occasion_token(effective_from, valid_precision) if identity_kind == "occasion" else None
-    key = aggregate_key(canonical_name, entity_class, obs_domain, identity=identity, occurs_on=occurs_on)
+    key = aggregate_key(canonical_name, entity_class, obs_domain, identity=identity, occurs_on=occurs_on,
+                        scope=scope)
 
     props: dict = {
         "id": observation_id(chunk_id, canonical_name, entity_class, obs_domain, identity=identity,
-                             occurs_on=occurs_on),
+                             occurs_on=occurs_on, scope=scope),
         # Verbatim what the chunk said. Never overwritten by canonicalisation.
         "name": entity.get("name") or "",
         "canonical_name": canonical_name,

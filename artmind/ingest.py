@@ -4134,6 +4134,13 @@ def _date_chunks(chunks: list[dict], document: dict) -> list[dict]:
     ]
 
 
+def _document_scope_token(folder_name: str) -> str:
+    """The key token of a document's scoped names: from its staging folder's name."""
+    from artmind.observations import scope_token
+
+    return scope_token(folder_name)
+
+
 def _build_observations(
     entities: list[dict],
     properties: list[dict],
@@ -4142,8 +4149,14 @@ def _build_observations(
     document: dict,
     counts: dict | None = None,
     entity_observation_ids: dict[tuple[str, str], str] | None = None,
+    scope_token: str | None = None,
 ) -> tuple[list[dict], dict[str, dict[str, int]]]:
     """Turn this document version's extraction output into Observation props.
+
+    `scope_token` (linking mode only, `observations.scope_token` of the staging folder name):
+    a document-scoped name (`_scope: document`) and an undated occasion key with it, so they
+    never merge across documents (spec 2026-12-10 §10.2); a dated occasion carries its date
+    token instead.
 
     `entity_observation_ids`, when given, is filled with (chunk id, staged entity id) -> the
     id of the observation that entity became (one observation may serve several entities
@@ -4211,6 +4224,7 @@ def _build_observations(
         when = entity.get("_when") if isinstance(entity.get("_when"), dict) and not fact.valid_from else None
         when_dated = bool(when and when.get("valid_from"))
         when_undated = bool(when) and not when_dated
+        scoped = bool(scope_token) and (entity.get("_scope") == "document" or when_undated)
 
         observation = build_observation(
             entity,
@@ -4237,7 +4251,10 @@ def _build_observations(
             ),
             valid_time_of_day=fact.time_of_day or (when.get("time_of_day") if when_dated else None),
             identity_kind=identity_kind,
+            scope=scope_token if scoped else None,
         )
+        if when_undated and scoped:
+            observation["_scope"] = "document"
         # What the linking call established about the entity (spec 2026-12-10 §6, §7.4).
         for key in ("_vocabulary_id", "_scope", "_derivation", "_described"):
             if entity.get(key) not in (None, ""):
@@ -5147,6 +5164,7 @@ def extract_kg(
     all_observations, dropped_props = _build_observations(
         all_entities, all_properties, canonical_names, schema, document, counts=date_counts,
         entity_observation_ids=entity_obs_ids if linking else None,
+        scope_token=_document_scope_token(doc_kg_dir.name) if linking else None,
     )
     if linking:
         # Two occasions of one chunk can share a name: a linked edge names its endpoints by
