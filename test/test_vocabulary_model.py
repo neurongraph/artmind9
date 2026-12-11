@@ -140,3 +140,10 @@ def test_split_alias_round_trips(voc_dir):
                                      split_alias="Ay")])
     model.save(v)
     assert model.load("journal").get("v-a").split_alias == "Ay"
+
+
+def test_split_alias_is_trimmed_on_load(voc_dir):
+    voc_dir.mkdir(parents=True)
+    (voc_dir / "journal.yaml").write_text(
+        "format: 1\ndomain: journal\nentries:\n- {id: v-a, name: Ana, class: PERSON, split_alias: '  Ay '}\n")
+    assert model.load("journal").get("v-a").split_alias == "Ay"

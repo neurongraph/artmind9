@@ -146,7 +146,7 @@ def _entry(raw, source: str) -> Entry:
                  proposed_aliases=list(raw.get("proposed_aliases", [])), documents=raw.get("documents", 0),
                  source=src, disambiguator=str(raw.get("disambiguator") or ""),
                  narrator=raw.get("narrator") is True, merged_ids=list(raw.get("merged_ids", [])),
-                 split_from=str(raw.get("split_from") or ""), split_alias=raw.get("split_alias", ""))
+                 split_from=str(raw.get("split_from") or ""), split_alias=raw.get("split_alias", "").strip())
 
 
 def check(vocab: Vocabulary, source: str = "") -> None:
