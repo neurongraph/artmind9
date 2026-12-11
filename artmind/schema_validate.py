@@ -326,6 +326,9 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
     mode = schema.get("extraction")
     if mode is not None and mode not in EXTRACTION_MODES:
         errors.append(f"{label}.extraction: {mode!r} is not one of {', '.join(EXTRACTION_MODES)}")
+    if "name_titles" in schema and not (isinstance(schema["name_titles"], list)
+                                        and all(isinstance(t, str) for t in schema["name_titles"])):
+        errors.append(f"{label}.name_titles: must be a list of title words, not {schema['name_titles']!r}")
     if "preprocess" in schema:
         binding = schema["preprocess"]
         if not isinstance(binding, dict):
