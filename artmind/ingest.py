@@ -4307,6 +4307,7 @@ def extract_kg(
         logger.error("Chunks directory not found: {}", chunks_dir)
         return None
 
+    current_body = None
     if md_file.exists():
         _, current_body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
         size = chunk_size or int(load_env().get("ARTMIND_KG_CHUNK_SIZE", "6000"))
@@ -5036,6 +5037,11 @@ def extract_kg(
         "observations.json": all_observations,
     }
     staged_files[summary_tree.SUMMARIES_FILE] = summaries
+    if current_body is not None:
+        # The document's structure tree (spec 2026-12-10 §6.2): positions only, no text.
+        from artmind import structure
+
+        staged_files[structure.STRUCTURE_FILE] = structure.to_json(structure.parse(current_body))
     if context_summary is not None:
         # Written here, with the extraction it served, not when it was made: a
         # refused extraction leaves the staging folder as it was.

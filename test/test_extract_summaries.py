@@ -1,9 +1,11 @@
 """extract_kg stages summaries.json for every domain (spec 2026-11-01 §1.2). Synthetic text only."""
 import json
+from dataclasses import asdict
 
 import pytest
 
 import artmind.ingest as ing
+from artmind import structure
 from artmind import summary_tree as st
 
 
@@ -35,6 +37,16 @@ def test_a_chunks_only_note_stages_its_summaries(notes):
     assert data["chunks"][0]["summary"] == "summary of chunk_summary"
     assert data["document"]["summary"] == "summary of chunk_summary"   # one chunk: no reduce
     assert "summary_failed_chunks" not in result
+
+
+def test_a_chunks_only_note_stages_its_structure(notes):
+    body = "# Alpha\n\nA synthetic paragraph about Alpha.\n\n## Beta\n\nMore synthetic text.\n"
+    result = ing.ingest_file(_note(notes, body), "m", "notes")
+    folder = ing.extract_kg(result, "notes", max_workers=1)
+    data = json.loads((folder / "structure.json").read_text(encoding="utf-8"))
+    assert data["structure_version"] == structure.STRUCTURE_VERSION
+    assert data["nodes"] == [asdict(n) for n in structure.parse(body)]
+    assert data["nodes"]
 
 
 def test_a_second_run_reuses_the_summaries(notes, monkeypatch):

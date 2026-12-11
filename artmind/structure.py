@@ -20,6 +20,9 @@ from dataclasses import asdict, dataclass
 #: rebuilt from the body.
 STRUCTURE_VERSION = 1
 
+#: The staging file holding a document's tree, beside `chunks.json` (spec 2026-12-10 §6.2).
+STRUCTURE_FILE = "structure.json"
+
 SECTION, NUMBERED, TITLED_LIST, TITLED_ITEM, ITEM, TABLE, ROW = (
     "section", "numbered_section", "titled_list", "titled_item", "item", "table", "row")
 #: Kinds that carry a label into a node's path.
