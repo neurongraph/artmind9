@@ -106,3 +106,54 @@ def test_to_json_is_versioned_and_textless():
     assert data["structure_version"] == S.STRUCTURE_VERSION
     (node,) = data["nodes"]
     assert set(node) == {"id", "kind", "start", "end", "parent", "number", "title", "path"}
+
+
+def test_bold_label_before_a_list_is_a_titled_list():
+    body = "**Controls:**\n\n- a\n- b\n"
+    nodes = S.parse(body)
+    assert [n.kind for n in nodes] == [S.TITLED_LIST, S.ITEM, S.ITEM]
+    assert nodes[0].title == "Controls"
+
+
+def test_fenced_code_emits_nothing():
+    body = "## Setup\n\n```\n# comment\n- x\n| a |\n```\n"
+    nodes = S.parse(body)
+    assert [(n.kind, n.title) for n in nodes] == [(S.SECTION, "Setup")]
+    unclosed = S.parse("## Setup\n\n~~~\n# comment\n- x\n")
+    assert [n.kind for n in unclosed] == [S.SECTION]
+
+
+def test_fence_ends_a_list_block():
+    nodes = S.parse("- a\n  ```\n  # c\n  ```\n- b\n")
+    assert [n.kind for n in nodes] == [S.ITEM, S.ITEM]
+
+
+def test_numeric_prose_is_not_a_clause():
+    assert S.parse("1.5 million customers were affected.") == []
+    assert S.parse("12.03.2024 Meeting with the board.") == []
+    assert S.parse("3.0 release notes follow.") == []
+    assert [n.number for n in S.parse("12.1 Neither party limits.")] == ["12.1"]
+    assert [n.number for n in S.parse("12.1 (a) Neither party.")] == ["12.1"]
+
+
+def test_long_wholly_bold_paragraph_is_not_a_titled_item():
+    long = "**" + " ".join(["word"] * 12) + "**"
+    assert S.parse(long) == []
+    assert [n.title for n in S.parse("**Short title**")] == ["Short title"]
+    assert [n.title for n in S.parse("**" + " ".join(["word"] * 12) + ".**")] == [" ".join(["word"] * 12)]
+
+
+def test_heading_closing_hashes_need_whitespace():
+    assert S.parse("## C#")[0].title == "C#"
+    assert S.parse("## Title ##")[0].title == "Title"
+
+
+def test_thematic_breaks_are_not_list_items():
+    for rule in ("* * *", "- - -", "***", "---", "___"):
+        assert S.parse(f"Text\n\n{rule}\n\nMore") == []
+
+
+def test_front_matter_is_skipped_and_offsets_stay():
+    body = "---\ntitle: x\n- a\n---\n\n## Real\n"
+    (node,) = S.parse(body)
+    assert node.kind == S.SECTION and body[node.start:node.end] == "## Real"

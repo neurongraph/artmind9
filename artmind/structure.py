@@ -6,6 +6,10 @@ One deterministic pass over a document's markdown body: sections (headings), num
 items (a list item or paragraph opening with a bold title), items, tables and their rows. Each node
 records its kind, span in the text, number, title, parent and path. No text is stored: the body
 holds it. Pure: no I/O, no LLM.
+
+Callers pass the markdown body (a leading YAML front-matter block and fenced code are skipped;
+offsets still refer to the text given). Known limit, for plan P5: a plain `1. DEFINITIONS` line in a
+contract reads as an ordered list item, so the `1.1` clauses after it are not nested under it.
 """
 from __future__ import annotations
 
@@ -22,13 +26,17 @@ SECTION, NUMBERED, TITLED_LIST, TITLED_ITEM, ITEM, TABLE, ROW = (
 PATH_KINDS = (SECTION, NUMBERED, TITLED_LIST, TITLED_ITEM)
 PATH_SEP = " › "
 
-_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$")
 _LIST = re.compile(r"^([ \t]*)([-*+]|\d+[.)])[ \t]+(.*)$")
-_CLAUSE = re.compile(r"^(\d+(?:\.\d+)+)\.?[ \t]+(\S.*)$")
+_CLAUSE = re.compile(r"^(\d{1,3}(?:\.\d{1,3})+)\.?[ \t]+(?=[A-Z(\"\u201c])(\S.*)$")
 _LEADING_NUMBER = re.compile(r"^(\d+(?:\.\d+)*)\.?[ \t]+(\S.*)$")
 _TABLE = re.compile(r"^[ \t]*\|")
 _TABLE_RULE = re.compile(r"^[ \t]*\|?[ \t]*:?-{3,}")
 _BOLD_TITLE = re.compile(r"^\*\*(.+?)\*\*[ \t]*[.:\-–—]?")
+_FENCE = re.compile(r"^[ \t]*(```|~~~)")
+_BREAK = re.compile(r"^[ \t]*([-*_])([ \t]*\1){2,}[ \t]*$")
+#: A wholly bold paragraph is a title only when this short or ending in a full stop / colon.
+MAX_BARE_TITLE_WORDS = 8
 
 
 @dataclass(frozen=True)
@@ -43,7 +51,8 @@ class Node:
     path: str               # labels of the path-carrying ancestors and itself, joined by PATH_SEP
 
     def label(self) -> str:
-        return " ".join(p for p in (self.number, self.title) if p)
+        """The node's number and title, as shown in a path."""
+        return _label(self.number, self.title)
 
 
 @dataclass
@@ -51,6 +60,14 @@ class _Line:
     start: int
     end: int                # end of the line's text, newline excluded
     text: str
+
+
+def _label(number: str | None, title: str | None) -> str:
+    return " ".join(p for p in (number, title) if p)
+
+
+def _is_list(text: str) -> bool:
+    return bool(_LIST.match(text)) and not _BREAK.match(text)
 
 
 def _lines(body: str) -> list[_Line]:
@@ -69,6 +86,30 @@ def _bold_title(text: str) -> str | None:
     return title or None
 
 
+def _bare_paragraph_title(text: str) -> str | None:
+    """Title of a paragraph opening with bold. A wholly bold line counts only when it ends in a
+    full stop or colon inside the bold, or is short."""
+    stripped = text.strip()
+    m = _BOLD_TITLE.match(stripped)
+    title = _bold_title(text)
+    if not m or not title:
+        return None
+    if not stripped[m.end():].strip():
+        inner = m.group(1).strip()
+        if not (inner.endswith((".", ":")) or len(inner.split()) <= MAX_BARE_TITLE_WORDS):
+            return None
+    return title
+
+
+def _skip_fence(lines: list["_Line"], i: int) -> int:
+    """Index after the fenced block opening at line `i` (or past the body when never closed)."""
+    marker = _FENCE.match(lines[i].text).group(1)
+    for j in range(i + 1, len(lines)):
+        if lines[j].text.strip().startswith(marker):
+            return j + 1
+    return len(lines)
+
+
 def _trim_end(body: str, start: int, end: int) -> int:
     while end > start and body[end - 1].isspace():
         end -= 1
@@ -81,11 +122,19 @@ def parse(body: str) -> list[Node]:
     raw: list[dict] = []   # {kind, start, end, rank, number, title, indent}
     containers: list[dict] = []
     i, n = 0, len(lines)
+    if lines[0].text.rstrip() == "---":     # YAML front matter
+        for j in range(1, n):
+            if lines[j].text.rstrip() == "---":
+                i = j + 1
+                break
     while i < n:
         line = lines[i]
         text = line.text
         if not text.strip():
             i += 1
+            continue
+        if _FENCE.match(text):
+            i = _skip_fence(lines, i)
             continue
         heading = _HEADING.match(text)
         if heading:
@@ -98,7 +147,7 @@ def parse(body: str) -> list[Node]:
             raw.append(node)
             containers.append(node)
             nxt = _next_nonblank(lines, i + 1)
-            if nxt is not None and _LIST.match(lines[nxt].text):
+            if nxt is not None and _is_list(lines[nxt].text):
                 end_idx = _list_block_end(lines, nxt)
                 raw.append({"kind": TITLED_LIST, "start": line.start, "end": lines[end_idx].end,
                             "number": number, "title": title, "intro": True})
@@ -121,7 +170,7 @@ def parse(body: str) -> list[Node]:
                             "title": next((c for c in cells if c), None)})
             i = j + 1
             continue
-        if _LIST.match(text):
+        if _is_list(text):
             end_idx = _list_block_end(lines, i)
             _add_list(raw, lines, i, end_idx)
             i = end_idx + 1
@@ -139,14 +188,15 @@ def parse(body: str) -> list[Node]:
         while j + 1 < n and lines[j + 1].text.strip() and not _starts_block(lines[j + 1].text):
             j += 1
         nxt = _next_nonblank(lines, j + 1)
-        if text.rstrip().endswith(":") and j == i and nxt is not None and _LIST.match(lines[nxt].text):
+        bare = text.strip().strip("*_").strip()     # a bold label before a list is a title too
+        if bare.endswith(":") and j == i and nxt is not None and _is_list(lines[nxt].text):
             end_idx = _list_block_end(lines, nxt)
             raw.append({"kind": TITLED_LIST, "start": line.start, "end": lines[end_idx].end, "number": None,
-                        "title": text.strip().rstrip(":").strip() or None})
+                        "title": bare.rstrip(":").strip().strip("*_").strip() or None})
             _add_list(raw, lines, nxt, end_idx)
             i = end_idx + 1
             continue
-        title = _bold_title(text)
+        title = _bare_paragraph_title(text)
         if title:
             raw.append({"kind": TITLED_ITEM, "start": line.start, "end": lines[j].end, "number": None,
                         "title": title})
@@ -155,9 +205,9 @@ def parse(body: str) -> list[Node]:
     # container ends: the next container of the same or a higher rank, else the body's end
     for k, node in enumerate(containers):
         end = len(body)
-        for later in containers[k + 1:]:
-            if later["rank"] <= node["rank"]:
-                end = later["start"]
+        for m in range(k + 1, len(containers)):
+            if containers[m]["rank"] <= node["rank"]:
+                end = containers[m]["start"]
                 break
         node["end"] = end
 
@@ -166,12 +216,10 @@ def parse(body: str) -> list[Node]:
     stack: list[Node] = []
     for idx, r in enumerate(raw, start=1):
         start, end = r["start"], _trim_end(body, r["start"], r["end"])
-        while stack and not (stack[-1].start <= start and end <= stack[-1].end and
-                             (stack[-1].start, stack[-1].end) != (start, end) or
-                             (stack[-1].start, stack[-1].end) == (start, end) and r.get("intro")):
+        while stack and not _contains(stack[-1], start, end, bool(r.get("intro"))):
             stack.pop()
         parent = stack[-1] if stack else None
-        label = " ".join(p for p in (r.get("number"), r.get("title")) if p)
+        label = _label(r.get("number"), r.get("title"))
         parent_path = parent.path if parent else ""
         path = parent_path
         if r["kind"] in PATH_KINDS and label and not r.get("intro"):
@@ -183,8 +231,17 @@ def parse(body: str) -> list[Node]:
     return nodes
 
 
+def _contains(parent: Node, start: int, end: int, intro: bool) -> bool:
+    """Whether `parent` is the parent of a node spanning start:end. An equal span nests only for the
+    titled list a heading introduces: it covers the same text as the heading's own node."""
+    if (parent.start, parent.end) == (start, end):
+        return intro
+    return parent.start <= start and end <= parent.end
+
+
 def _starts_block(text: str) -> bool:
-    return bool(_HEADING.match(text) or _TABLE.match(text) or _LIST.match(text) or _CLAUSE.match(text))
+    return bool(_HEADING.match(text) or _TABLE.match(text) or _is_list(text) or _CLAUSE.match(text)
+                or _FENCE.match(text))
 
 
 def _next_nonblank(lines: list[_Line], i: int) -> int | None:
@@ -208,11 +265,14 @@ def _list_block_end(lines: list[_Line], i: int) -> int:
         text = lines[j].text
         if not text.strip():
             nxt = _next_nonblank(lines, j)
-            if nxt is None or not (_LIST.match(lines[nxt].text) or _indent(lines[nxt].text) > 0):
+            if nxt is None or _FENCE.match(lines[nxt].text) or not (
+                    _is_list(lines[nxt].text) or _indent(lines[nxt].text) > 0):
                 break
             j = nxt
             continue
-        if _LIST.match(text) or (_indent(text) > 0 and not _HEADING.match(text)):
+        if _FENCE.match(text):
+            break
+        if _is_list(text) or (_indent(text) > 0 and not _HEADING.match(text)):
             last = j
             j += 1
             continue
@@ -224,7 +284,7 @@ def _add_list(raw: list[dict], lines: list[_Line], first: int, last: int) -> Non
     items = []
     for k in range(first, last + 1):
         m = _LIST.match(lines[k].text)
-        if m:
+        if m and not _BREAK.match(lines[k].text):
             items.append((k, _indent(lines[k].text), m.group(2), m.group(3)))
     for pos, (k, indent, marker, rest) in enumerate(items):
         end_line = last
@@ -239,4 +299,5 @@ def _add_list(raw: list[dict], lines: list[_Line], first: int, last: int) -> Non
 
 
 def to_json(nodes: list[Node]) -> dict:
+    """The tree as staged in `structure.json`: versioned, spans and labels only, no text."""
     return {"structure_version": STRUCTURE_VERSION, "nodes": [asdict(n) for n in nodes]}
