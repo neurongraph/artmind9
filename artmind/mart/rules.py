@@ -30,8 +30,14 @@ def decide_person(text, word_list: dict) -> dict | None:
     return None
 
 
-def decide_type(value, type_dim) -> dict | None:
+def decide_type(value, type_dim, schema_families: dict | None = None) -> dict | None:
+    """The declaration's families override; then the schema's `types:` families (any class, when they agree)."""
     family = type_dim.family_of(value)
+    if not family and schema_families:
+        from artmind.schema_validate import type_key
+
+        found = {m[type_key(value)] for m in schema_families.values() if type_key(value) in m}
+        family = next(iter(found)) if len(found) == 1 else None
     return {"family": family} if family else None
 
 

@@ -55,8 +55,12 @@ def part_sentence(m: dict) -> str | None:
     """A mention's sentence: a part observation's own text read by span from its chunk (`span_start` / `span_end`
     are the observation's, `chunk_start` and `chunk_text` the chunk's), capped; any other mention keeps its first
     context sentence."""
-    text, start, end, base = m.get("chunk_text"), m.get("span_start"), m.get("span_end"), m.get("chunk_start")
-    if isinstance(text, str) and all(isinstance(x, int) for x in (start, end, base)):
+    from artmind.graph_query import _body_base
+
+    text, start, end = m.get("chunk_text"), m.get("span_start"), m.get("span_end")
+    base = _body_base({"chunk_start": m.get("chunk_start"), "chunk_end": m.get("chunk_end"),
+                       "chunk_len": len(text) if isinstance(text, str) else None})
+    if isinstance(text, str) and base is not None and isinstance(start, int) and isinstance(end, int):
         lo = max(start - base, 0)
         piece = text[lo:max(end - base, lo)].strip()
         if piece:
@@ -76,11 +80,12 @@ def mentions(domains, classes) -> list[dict]:
            CASE WHEN o._span_start IS NOT NULL THEN o._span_start END AS span_start,
            CASE WHEN o._span_start IS NOT NULL THEN o._span_end END AS span_end,
            CASE WHEN o._span_start IS NOT NULL THEN c.char_start END AS chunk_start,
+           CASE WHEN o._span_start IS NOT NULL THEN c.char_end END AS chunk_end,
            CASE WHEN o._span_start IS NOT NULL THEN c.text END AS chunk_text"""
     rows = graph_query._run_read_query(cypher, {"domains": list(domains), "classes": list(classes)})
     for r in rows:
         r["sentence"] = part_sentence(r)
-        for k in ("span_start", "span_end", "chunk_start", "chunk_text"):
+        for k in ("span_start", "span_end", "chunk_start", "chunk_end", "chunk_text"):
             r.pop(k, None)
     return rows
 

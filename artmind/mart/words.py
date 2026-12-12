@@ -24,18 +24,17 @@ def add_vocabulary_aliases(word_list: dict, entries) -> dict:
     own name or an alias is already a kinship word (`Mother`) gives its other aliases (`Mummy`) the same levels.
     An alias that is already a word keeps its shipped levels. Returns a new list; `entries` hold `name`, `aliases`,
     `status`."""
-    from artmind.mart import rules
-
-    exact = dict(word_list.get("exact") or {})
+    shipped = dict(word_list.get("exact") or {})
+    exact = dict(shipped)
     for e in entries:
         if getattr(e, "status", "accepted") != "accepted":
             continue
         forms = [e.name, *e.aliases]
-        levels = next((lv for lv in (rules.decide_person(f, word_list) for f in forms) if lv), None)
+        levels = next((shipped[k] for k in (str(f).strip().lower() for f in forms) if k in shipped), None)
         if not levels:
             continue
         levels = {k: v for k, v in levels.items() if v}
-        for f in forms:
+        for f in e.aliases:  # aliases only: the entry's own name is never a kin word
             key = str(f).strip().lower()
             if key and key not in exact and key not in (word_list.get("patterns") or {}):
                 exact[key] = dict(levels)

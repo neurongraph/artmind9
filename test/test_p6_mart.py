@@ -143,14 +143,14 @@ def test_family_comes_from_the_schema_with_the_declaration_as_override():
 # --- part sentences -------------------------------------------------------------------------------------
 
 def test_part_mention_sentence_is_its_span_in_the_chunk():
-    row = {"sentence": "ctx", "span_start": 110, "span_end": 125, "chunk_start": 100,
+    row = {"sentence": "ctx", "span_start": 110, "span_end": 125, "chunk_start": 100, "chunk_end": 131,
            "chunk_text": "0123456789The clause text. tail"}
     assert mg.part_sentence(row) == "The clause text"
     assert mg.part_sentence({**row, "span_start": None}) == "ctx"
 
 
 def test_part_sentence_is_capped():
-    row = {"sentence": None, "span_start": 0, "span_end": 5000, "chunk_start": 0, "chunk_text": "x" * 5000}
+    row = {"sentence": None, "span_start": 0, "span_end": 5000, "chunk_start": 0, "chunk_end": 5000, "chunk_text": "x" * 5000}
     assert len(mg.part_sentence(row)) == mg.PART_SENTENCE_CHARS
 
 
@@ -174,3 +174,111 @@ def test_vocabulary_aliases_join_the_kinship_words():
     assert "mummy" not in base["exact"]  # base untouched
     pending = SimpleNamespace(name="Zed", aliases=["Dad"], status="pending")
     assert "zed" not in words.add_vocabulary_aliases(base, [pending])["exact"]
+
+
+# --- review fixes -----------------------------------------------------------------------------------------
+
+def test_part_sentence_skips_a_reattached_table_header():
+    # chunk text = 8-char header + body; body starts at char_start 100, so index 0 is body offset 92
+    row = {"sentence": "ctx", "span_start": 100, "span_end": 110, "chunk_start": 100, "chunk_end": 120,
+           "chunk_text": "|a|b|\n--" + "0123456789" + "abcdefghij"}
+    assert mg.part_sentence(row) == "0123456789"
+
+
+def test_part_sentence_falls_back_when_the_chunk_is_unanchored():
+    row = {"sentence": "ctx", "span_start": 0, "span_end": 5, "chunk_start": -1, "chunk_end": -1, "chunk_text": "abcdef"}
+    assert mg.part_sentence(row) == "ctx"
+
+
+def test_mentions_cypher_returns_chunk_end_and_size(monkeypatch):
+    calls = []
+    monkeypatch.setattr(graph_query, "_run_read_query", lambda c, p: calls.append(c) or [])
+    mg.mentions(["j"], ["EVENT"])
+    assert "c.char_end" in calls[0]
+
+
+def test_one_key_with_stated_and_inferred_edges_is_stated():
+    for order in (("inferred", "stated"), ("stated", "inferred")):
+        edges = [_edge("PERSON", "ATTENDED", "who", derivation=d) for d in order]
+        out = links.link_all([], edges, {}, PersonDim("PERSON"), PlaceDim("PLACE"), {})
+        assert len(out) == 1 and out[0]["derivation"] == "stated"
+
+
+def test_same_chunk_links_are_inferred():
+    facts = [{"key": "f1", "class": "EVENT", "dim_props": {}}]
+    out = links.link_all(facts, [], {"PLACE": [{"fact_key": "f1", "member_key": "p1"}]}, PersonDim("PERSON"),
+                         PlaceDim("PLACE", same_chunk=True), {"PLACE": []})
+    assert out[0]["role"] == "same_chunk" and out[0]["derivation"] == "inferred"
+
+
+def test_several_role_classes_stop_build_enrich_and_the_hook(tmp_path, monkeypatch):
+    import click
+    import pytest
+    from artmind.mart import build, enrich, hooks
+    d = resolve_from_schema(_decl(), _schema(extra_who=True), False, False)
+    with pytest.raises(click.ClickException, match="GROUP"):
+        build.build(d, ["j"], dry_run=True)
+    with pytest.raises(click.ClickException, match="GROUP"):
+        enrich.enrich(d, ["j"], dry_run=True, use_llm=False)
+    monkeypatch.setattr(hooks, "_declared", lambda ds: list(ds))
+    monkeypatch.setattr("artmind.mart.declaration.load_declaration", lambda dom: d)
+    out = hooks.build_after(["j"])
+    assert out["j"].startswith("skipped") and "GROUP" in out["j"]
+
+
+def test_a_schema_family_type_is_decided_by_rule_with_no_llm_call(monkeypatch):
+    from artmind.mart import enrich, records, rules
+    d = _decl(person=PersonDim("PERSON"), place=PlaceDim("PLACE"))
+    resolve_from_schema(d, _schema(), True, True)
+    assert rules.decide_type("Joined", d.type, d.schema_families) == {"family": "transition"}
+    d.type.families = {"meal": ["joined"]}
+    assert rules.decide_type("joined", d.type, d.schema_families) == {"family": "meal"}  # declaration overrides
+    d.type.families = {}
+    monkeypatch.setattr(records, "load_dimensions", lambda *a, **k: {})
+    monkeypatch.setattr(mg, "members", lambda *a: [])
+    monkeypatch.setattr(mg, "happenings", lambda *a: [{"type": "joined"}, {"type": "mystery"}])
+    r = enrich.enrich(d, ["j"], dry_run=True, use_llm=True)
+    assert r["decided"]["type"] == {"rule": 1} and r["llm_calls"] == 1 and r["undecided"] == {"type": 1}
+
+
+def test_llm_allowed_families_include_the_schema_families():
+    from artmind.mart import llm
+    d = _decl()
+    resolve_from_schema(d, _schema(), True, True)
+    d.type.families = {"meal": []}
+    assert llm.allowed_families(d) == ["meal", "social", "transition"]
+
+
+def test_kinship_takes_aliases_only_and_exact_forms_only():
+    base = words.load("kinship")
+    entry = SimpleNamespace(name="Asha", aliases=["Mummy", "Mother"], status="accepted")
+    out = words.add_vocabulary_aliases(base, [entry])
+    assert "asha" not in out["exact"]
+    # a substring match is not a form match: "Brother Tom" must not lend its levels to its alias
+    e2 = SimpleNamespace(name="Tom", aliases=["Tommy", "my brother tom"], status="accepted")
+    out = words.add_vocabulary_aliases(base, [e2])
+    assert "tommy" not in out["exact"]
+
+
+def test_fact_whole_and_whole_rows_carry_derivation():
+    from artmind.mart import wholes
+    from artmind.mart.declaration import Whole
+    d = _decl()
+    d.wholes = {"trip": Whole("trip", families=["travel"])}
+    d.type.families = {"travel": ["trip"]}
+    fh = [{"entity_key": "a", "name": "A", "date": "2025-01-01", "type_family": "travel", "home_away": "away",
+           "derivation": "inferred"},
+          {"entity_key": "b", "name": "B", "date": "2025-01-02", "type_family": "travel", "home_away": "away",
+           "derivation": "stated"}]
+    out = wholes.compute(d, {"fact_happening": fh, "bridge_person": [], "bridge_place": [], "dim_person": [],
+                             "dim_place": []})
+    assert {r["entity_key"]: r["derivation"] for r in out["fact_whole"]} == {"a": "inferred", "b": "stated"}
+    assert out["whole_trip"][0]["derivation"] == "stated"
+
+
+def test_derivation_rule_uses_view_names(tmp_path, monkeypatch):
+    import paths, yaml
+    monkeypatch.setattr(paths, "DOMAIN_METADATA_DIR", tmp_path)
+    p = metadata.write("j", {"fact_happening": []})
+    text = " ".join(yaml.safe_load(p.read_text())["rules"])
+    assert "j__mart_fact_happening" in text and "j__mart_bridge_person" in text

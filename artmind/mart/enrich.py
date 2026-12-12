@@ -14,6 +14,9 @@ def _undecided(existing, dimension, key):
 
 def enrich(decl, domains, *, dry_run: bool, use_llm: bool, llm=None, limit: int | None = None,
            dimensions: tuple | list | None = None) -> dict:
+    from artmind.mart.build import require_dimensions
+
+    require_dimensions(decl)
     existing = records.load_dimensions(decl.domain, include_proposed=True)
     word_list = words.load_with_vocabulary(decl.person.words or "kinship", decl.domain, decl.person.entity_class)
     decided: dict[str, dict[str, int]] = {}
@@ -58,7 +61,7 @@ def enrich(decl, domains, *, dry_run: bool, use_llm: bool, llm=None, limit: int 
         key = f"type:{value.lower()}"
         if not _undecided(existing, "type", key):
             continue
-        levels = rules.decide_type(value, decl.type)
+        levels = rules.decide_type(value, decl.type, getattr(decl, "schema_families", None))
         if levels:
             note("type", "rule")
             if not dry_run:

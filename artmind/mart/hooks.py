@@ -2,6 +2,8 @@
 reported, never raised, so a rebuild or sync never fails because of the mart."""
 from __future__ import annotations
 
+import logging
+
 import paths
 
 
@@ -22,6 +24,13 @@ def build_after(domains) -> dict[str, str]:
     out = {}
     for d in _declared(sorted(set(domains))):
         try:
+            from artmind.mart.declaration import load_declaration
+
+            errors = getattr(load_declaration(d), "dimension_errors", None)
+            if errors:
+                logging.getLogger(__name__).warning("mart build skipped for %s: %s", d, "; ".join(errors))
+                out[d] = "skipped: " + "; ".join(errors)
+                continue
             _build(d)
             out[d] = "built"
         except Exception as e:  # never break the caller

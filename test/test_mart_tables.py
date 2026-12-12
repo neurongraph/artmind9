@@ -74,7 +74,7 @@ def test_same_chunk_places_only_when_declared():
     on = tables.assemble(_links_decl(same_chunk=True), _no_edge_happening(), MENTION, [], RECORDS, PERIODS,
                          members=PLACE_MEMBERS, same_chunk=same)
     assert on["fact_happening"][0]["place_key"] == "l2"
-    assert on["bridge_place"] == [{"entity_key": "e1", "place_key": "l2", "role": "same_chunk", "derivation": "stated"}]
+    assert on["bridge_place"] == [{"entity_key": "e1", "place_key": "l2", "role": "same_chunk", "derivation": "inferred"}]
 
 
 def test_old_declarations_keep_todays_bridges():

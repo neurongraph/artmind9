@@ -7,7 +7,9 @@ from artmind.mart import llm, records
 
 def vocabulary(decl) -> dict:
     """Levels per dimension and the closed value lists the UI offers (free text elsewhere)."""
-    families = sorted((getattr(getattr(decl, "type", None), "families", None) or {}).keys())
+    from artmind.mart.llm import allowed_families
+
+    families = allowed_families(decl)
     return {
         "levels": llm.LEVELS,
         "values": {

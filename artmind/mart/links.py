@@ -93,14 +93,17 @@ def link_all(facts: list[dict], edges: list[dict], same_chunk: dict[str, list[di
     """
     out: list[dict] = []
     dims = ((person, MIN_PERSON_NAME), (place, MIN_PLACE_NAME))
-    seen: set[tuple] = set()
+    seen: dict[tuple, int] = {}
 
     def add(fact_key, member_key, member_class, role, derivation=None):
         k = (fact_key, member_key)
+        derivation = derivation or "stated"
         if k not in seen:
-            seen.add(k)
+            seen[k] = len(out)
             out.append({"fact_key": fact_key, "member_key": member_key, "member_class": member_class, "role": role,
-                        "derivation": derivation or "stated"})
+                        "derivation": derivation})
+        elif derivation == "stated":  # one stated edge makes the link stated
+            out[seen[k]]["derivation"] = "stated"
 
     for e in edges:
         if str(e.get("rel_type") or e.get("role") or "").upper() == "HAS_MEMBER":
@@ -132,5 +135,5 @@ def link_all(facts: list[dict], edges: list[dict], same_chunk: dict[str, list[di
                     had = True
             if dim.same_chunk and not had and (f["key"], dim.entity_class) not in edged:
                 for mk in dict.fromkeys(chunk_rows.get(f["key"], [])):
-                    add(f["key"], mk, dim.entity_class, "same_chunk")
+                    add(f["key"], mk, dim.entity_class, "same_chunk", "inferred")  # co-occurrence: the text did not state the link
     return out

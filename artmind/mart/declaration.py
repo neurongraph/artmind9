@@ -207,8 +207,8 @@ def validate_declaration(decl: MartDeclaration, schema: dict) -> tuple[list[str]
     for fam in decl.type.families_by_name:
         if fam not in decl.type.families:
             errors.append(f"dimensions.type.families_by_name: {fam!r} is not declared under dimensions.type.families")
+    schema_fams = {f for m in decl.schema_families.values() for f in m.values()}
     for kind, w in decl.wholes.items():
-        schema_fams = {f for m in decl.schema_families.values() for f in m.values()}
         for fam in w.families:
             if fam not in decl.type.families and fam not in schema_fams:
                 errors.append(f"wholes.{kind}: type_family {fam!r} is not declared under dimensions.type.families")

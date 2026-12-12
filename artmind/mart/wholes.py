@@ -168,6 +168,7 @@ def compute(decl, tables) -> dict[str, list[dict]]:
             start, end = g[0]["date"], g[-1]["date"]
             rows.append({"whole_id": wid, "start": start, "end": end, "days": (_d(end) - _d(start)).days + 1,
                          "member_count": len(g), "anchor_key": anchor,
+                         "derivation": "stated" if any(f.get("derivation", "stated") != "inferred" for f in g) else "inferred",
                          "participant_keys": sorted(set().union(*(people.get(f["entity_key"], set()) for f in g)) - selfish),
                          "place_keys": sorted({pk for f in g for pk in fact_places(f)}),
                          "part_names": list(dict.fromkeys(f["name"] for f in g if f.get("name"))),
@@ -182,6 +183,7 @@ def compute(decl, tables) -> dict[str, list[dict]]:
                     role = "aftermath" if last_health and f["date"] > last_health and f.get("type_family") != "health" else "during"
                 else:
                     role = "start" if i == 0 else ("end" if i == len(g) - 1 else "during")
-                result["fact_whole"].append({"kind": kind, "whole_id": wid, "entity_key": f["entity_key"], "role": role})
+                result["fact_whole"].append({"kind": kind, "whole_id": wid, "entity_key": f["entity_key"], "role": role,
+                                           "derivation": f.get("derivation") or "stated"})
         result[f"whole_{kind}"] = rows
     return result

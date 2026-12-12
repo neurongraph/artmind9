@@ -14,11 +14,10 @@ def _generation(domains) -> int:
 
 
 def _part_classes(decl) -> list[str]:
-    from artmind.parts.classify import part_classes
-    from artmind.schema_validate import family_schema
+    from artmind.schema_validate import classes_without_identity_tools, family_schema
 
     try:
-        return part_classes(family_schema(decl.domain))
+        return sorted(classes_without_identity_tools(family_schema(decl.domain)))
     except Exception:  # an unreadable schema: no part filter (`mart validate` reports the schema)
         return []
 
@@ -44,7 +43,16 @@ def assemble_all(decl, domains) -> dict[str, list[dict]]:
     return out
 
 
+def require_dimensions(decl) -> None:
+    """Refuse to go on with a dimension class the schema leaves ambiguous (several `who` / `where` classes)."""
+    import click
+
+    if getattr(decl, "dimension_errors", None):
+        raise click.ClickException("; ".join(decl.dimension_errors))
+
+
 def build(decl, domains, *, dry_run: bool) -> dict:
+    require_dimensions(decl)
     assembled = assemble_all(decl, domains)
     result = {"domain": decl.domain, "generation": _generation(domains),
               "rows": {k: len(v) for k, v in assembled.items()}}

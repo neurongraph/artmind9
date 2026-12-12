@@ -77,6 +77,13 @@ def _call(text: str) -> str:
     return call_llm(resolve_llm_model(load_env()), text, call_type="mart_enrich", timeout=60, max_retries=1)
 
 
+def allowed_families(decl) -> list[str]:
+    """The declaration's families plus the schema's, sorted."""
+    declared = getattr(getattr(decl, "type", None), "families", None) or {}
+    schema = {f for m in (getattr(decl, "schema_families", None) or {}).values() for f in m.values()}
+    return sorted(set(declared) | schema)
+
+
 def run(decl, pending: list[dict], *, threshold: float = DEFAULT_THRESHOLD) -> dict:
     """One call per member, `ARTMIND_MART_LLM_CONCURRENCY` (default 8) at a time; a failed call
     counts as rejected and leaves the member undecided for the next run."""
@@ -86,7 +93,7 @@ def run(decl, pending: list[dict], *, threshold: float = DEFAULT_THRESHOLD) -> d
     from utils.functions import load_env, resolve_llm_model
 
     model = resolve_llm_model(load_env())
-    families = list(getattr(getattr(decl, "type", None), "families", None) or [])
+    families = allowed_families(decl)
     workers = max(1, int(os.environ.get("ARTMIND_MART_LLM_CONCURRENCY") or 8))
 
     def ask(m):
