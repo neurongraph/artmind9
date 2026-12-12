@@ -1303,7 +1303,7 @@ def rebuild_key(
 
 
 def _plan_groups(
-    keys, groups: list[list[tuple[str, str, str]]]
+    keys, groups: list[list[tuple[str, str, str]]], link_canonicals: set | None = None
 ) -> tuple[
     dict[tuple[str, str, str], tuple[str, str, str]],
     dict[tuple[str, str, str], list[tuple[str, str, str]]],
@@ -1331,6 +1331,10 @@ def _plan_groups(
                              (itself included).
       `links`            -- `(member_key, canonical_key)` pairs to `SAME_AS`.
 
+    A group whose canonical is in `link_canonicals` (`mode: link` in
+    `same_as.yaml`) links **every** member, whatever its class or domain: the
+    member keeps its own Entity (undated occasion twins, P7b).
+
     Relies on the caller's `keys` already containing every member of any
     group it touches — `affected_keys`'s set 3 guarantees this for every
     normal (document/chat-triggered) rebuild; a rebuild seeded any other way
@@ -1346,8 +1350,9 @@ def _plan_groups(
             continue
         canonical = group[0]
         merge_members = [canonical]
+        link_all = bool(link_canonicals) and canonical in link_canonicals
         for member in group[1:]:
-            if member[1] == canonical[1] and member[2] == canonical[2]:
+            if not link_all and member[1] == canonical[1] and member[2] == canonical[2]:
                 merge_members.append(member)
             else:
                 links.append((member, canonical))
@@ -1360,7 +1365,7 @@ def _plan_groups(
 
 
 def endpoint_units(
-    groups: list[list[tuple[str, str, str]]],
+    groups: list[list[tuple[str, str, str]]], link_canonicals: set | None = None,
 ) -> dict[tuple[str, str, str], tuple[str, str, str]]:
     """Pure. Where a `RELATES_TO` endpoint lands: every merge member of every
     group mapped to its canonical (same rule as `_plan_groups`).
@@ -1374,6 +1379,8 @@ def endpoint_units(
     out: dict[tuple[str, str, str], tuple[str, str, str]] = {}
     for group in groups:
         canonical = group[0]
+        if link_canonicals and canonical in link_canonicals:
+            continue  # a link member keeps its own Entity, so an edge to it stays on it
         for member in group:
             if member[1] == canonical[1] and member[2] == canonical[2]:
                 out[member] = canonical
@@ -1381,7 +1388,7 @@ def endpoint_units(
 
 
 def merge_unit(
-    key: tuple[str, str, str], groups: list[list[tuple[str, str, str]]]
+    key: tuple[str, str, str], groups: list[list[tuple[str, str, str]]], link_canonicals: set | None = None,
 ) -> tuple[list[tuple[str, str, str]], dict[tuple[str, str, str], tuple[str, str, str]]]:
     """`(member_keys, unit_of)` for one key, planned exactly as `rebuild`
     plans it: every raw key whose observations feed `key`'s Entity, and the
@@ -1390,8 +1397,8 @@ def merge_unit(
     -- the same observation set the rebuild aggregates."""
     touching = [group for group in groups if key in group]
     in_scope = {member for group in touching for member in group} | {key}
-    _unit_of, members_of, _ = _plan_groups(in_scope, touching)
-    return members_of.get(key, [key]), endpoint_units(groups)
+    _unit_of, members_of, _ = _plan_groups(in_scope, touching, link_canonicals)
+    return members_of.get(key, [key]), endpoint_units(groups, link_canonicals)
 
 
 def _sync_same_as_links_batch(tx, links: list[tuple[tuple[str, str, str], tuple[str, str, str]]]) -> None:
@@ -1492,12 +1499,15 @@ def apply_retractions(
 
 def rebuild(
     tx, keys, *, same_as_groups: list[list[tuple[str, str, str]]] | None = None, synthesis_loader=None,
-    recorded_at: str | None = None,
+    recorded_at: str | None = None, link_canonicals: set | None = None,
 ) -> dict:
     """Rebuild the given aggregate keys inside the caller's transaction.
 
     `same_as_groups` defaults to `same_as.load_groups()` — pass an explicit
     (possibly filtered) list only when the caller has one in hand already.
+    `link_canonicals` (canonicals of `mode: link` groups) defaults to
+    `same_as.link_canonicals()`; a caller reading groups from elsewhere (`vault
+    sync`, from git text) passes its own.
     `synthesis_loader(keys) -> dict[key, dict]` is the synthesize seam, called
     once for the whole batch -- absent, every description falls back to the
     winner observation's. `recorded_at` (UTC; default now) stamps entities
@@ -1516,9 +1526,13 @@ def rebuild(
         from artmind import same_as
 
         same_as_groups = same_as.load_groups()
+    if link_canonicals is None:
+        from artmind import same_as
 
-    unit_of, members_of, links = _plan_groups(keys, same_as_groups)
-    endpoint_of = endpoint_units(same_as_groups)
+        link_canonicals = same_as.link_canonicals()
+
+    unit_of, members_of, links = _plan_groups(keys, same_as_groups, link_canonicals)
+    endpoint_of = endpoint_units(same_as_groups, link_canonicals)
 
     sorted_keys = sorted(keys)
     effective_keys = [k for k in sorted_keys if unit_of.get(k) in (None, k)]
@@ -1663,7 +1677,9 @@ def rebuild(
     return summary
 
 
-def plan_rebuild(tx, keys, *, same_as_groups: list[list[tuple[str, str, str]]] | None = None) -> dict:
+def plan_rebuild(
+    tx, keys, *, same_as_groups: list[list[tuple[str, str, str]]] | None = None, link_canonicals: set | None = None,
+) -> dict:
     """What `rebuild` would report for `keys`, from reads alone. The `--dryRun` path.
 
     Runs `rebuild`'s own planning steps (`_plan_groups`, the batched observation
@@ -1675,7 +1691,11 @@ def plan_rebuild(tx, keys, *, same_as_groups: list[list[tuple[str, str, str]]] |
         from artmind import same_as
 
         same_as_groups = same_as.load_groups()
-    unit_of, members_of, _links = _plan_groups(keys, same_as_groups)
+    if link_canonicals is None:
+        from artmind import same_as
+
+        link_canonicals = same_as.link_canonicals()
+    unit_of, members_of, _links = _plan_groups(keys, same_as_groups, link_canonicals)
     sorted_keys = sorted(keys)
     effective_keys = [k for k in sorted_keys if unit_of.get(k) in (None, k)]
     folded_keys = [k for k in sorted_keys if unit_of.get(k) not in (None, k)]
@@ -1707,12 +1727,13 @@ def plan_full_rebuild(domains: list[str] | None = None) -> dict:
     from artmind.graph_query import neo4j_session
 
     groups = same_as.load_groups()
+    link = same_as.link_canonicals()
     with neo4j_session() as session:
         keys = session.execute_read(lambda tx: all_keys(tx, domains))
         batches = batch_keys(sorted(keys), groups, REBUILD_BATCH)
         totals = {"rebuilt": 0, "deleted": 0, "absent": 0, "keys": 0, "batches": len(batches)}
         for batch in batches:
-            summary = session.execute_read(lambda tx: plan_rebuild(tx, batch, same_as_groups=groups))
+            summary = session.execute_read(lambda tx: plan_rebuild(tx, batch, same_as_groups=groups, link_canonicals=link))
             for name in ("rebuilt", "deleted", "absent", "keys"):
                 totals[name] += summary[name]
     totals["domains"] = sorted({k[2] for k in keys if k[2]})
@@ -1774,7 +1795,10 @@ def full_rebuild(tx, domains: list[str] | None = None, *, synthesis_loader=None)
     groups = same_as.load_groups()
     keys = all_keys(tx, domains)
     logger.info("Full projection rebuild over {} key(s)", len(keys))
-    summary = rebuild(tx, keys, same_as_groups=groups, synthesis_loader=synthesis_loader)
+    summary = rebuild(
+        tx, keys, same_as_groups=groups, synthesis_loader=synthesis_loader,
+        link_canonicals=same_as.link_canonicals(),
+    )
     if domains is None:
         record_rebuild(tx, same_as_hash=same_as.content_hash(), schema_hash=schema_set_hash())
     return summary
@@ -1815,7 +1839,9 @@ def batch_keys(keys, groups: list[list[tuple]], size: int = REBUILD_BATCH) -> li
     return batches
 
 
-def rebuild_in_batches(keys, groups: list | None = None, *, size: int | None = None) -> dict:
+def rebuild_in_batches(
+    keys, groups: list | None = None, *, size: int | None = None, link_canonicals: set | None = None,
+) -> dict:
     """Rebuild `keys`, one write transaction per batch of `size` (default
     `REBUILD_BATCH`).
 
@@ -1832,12 +1858,15 @@ def rebuild_in_batches(keys, groups: list | None = None, *, size: int | None = N
     `groups` are the same-as groups to batch and rebuild with. None reads
     `same_as.yaml` from disk -- right for `ingest table2graph`, wrong for
     `vault sync`, which passes the file as committed at `head` so an
-    uncommitted edit never reaches the graph (spec 2026-09-26 §6 A1).
+    uncommitted edit never reaches the graph (spec 2026-09-26 §6 A1). `link_canonicals`
+    likewise (None: the file's).
     """
     from artmind import same_as
     from artmind.graph_query import neo4j_session
 
     groups = same_as.load_groups() if groups is None else groups
+    if link_canonicals is None:
+        link_canonicals = same_as.link_canonicals()
     batches = batch_keys(keys, groups, REBUILD_BATCH if size is None else size)
     totals = {"rebuilt": 0, "deleted": 0, "absent": 0, "keys": 0, "batches": len(batches)}
     with neo4j_session() as session:
@@ -1847,7 +1876,7 @@ def rebuild_in_batches(keys, groups: list | None = None, *, size: int | None = N
                 # UTC now, not any commit's timestamp: the entity first exists in this pass.
                 summary = session.execute_write(
                     lambda tx: rebuild(
-                        tx, batch, same_as_groups=groups,
+                        tx, batch, same_as_groups=groups, link_canonicals=link_canonicals,
                         synthesis_loader=lambda ks: load_synthesis_batch(tx, ks),
                     )
                 )
@@ -1889,7 +1918,7 @@ def full_rebuild_batched(domains: list[str] | None = None) -> dict:
     with neo4j_session() as session:
         keys = session.execute_read(lambda tx: all_keys(tx, domains))
     logger.info("Full projection rebuild over {} key(s), in batches of {}", len(keys), REBUILD_BATCH)
-    summary = rebuild_in_batches(sorted(keys), groups)
+    summary = rebuild_in_batches(sorted(keys), groups, link_canonicals=same_as.link_canonicals())
     summary["domains"] = sorted({k[2] for k in keys if k[2]})
     if domains is None:
         with neo4j_session() as session:

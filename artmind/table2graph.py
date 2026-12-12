@@ -1409,7 +1409,7 @@ def write_staged(staged: dict, report: dict, directory: Path) -> None:
     )
 
 
-def _rebuild_in_batches(keys: list, groups: list | None = None) -> dict:
+def _rebuild_in_batches(keys: list, groups: list | None = None, link_canonicals: set | None = None) -> dict:
     """The projection rebuild for a committed table, one transaction per batch.
 
     This departs from a document commit, whose rebuild runs inside the same
@@ -1417,11 +1417,11 @@ def _rebuild_in_batches(keys: list, groups: list | None = None) -> dict:
     batching itself is `projection.rebuild_in_batches`, shared with the full
     rebuild; this wrapper only pins the batch size to this module's
     `REBUILD_BATCH`, read at call time, and keeps the name `vault_sync` and
-    `update` import. `groups`: see `projection.rebuild_in_batches`.
+    `update` import. `groups`, `link_canonicals`: see `projection.rebuild_in_batches`.
     """
     from artmind import projection
 
-    return projection.rebuild_in_batches(keys, groups, size=REBUILD_BATCH)
+    return projection.rebuild_in_batches(keys, groups, size=REBUILD_BATCH, link_canonicals=link_canonicals)
 
 
 def effect_for(tables: list[dict], reports: list[dict]):

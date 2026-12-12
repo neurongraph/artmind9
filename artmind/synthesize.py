@@ -164,7 +164,9 @@ def synthesize_key(
         from artmind import same_as
 
         same_as_groups = same_as.load_groups()
-    member_keys, unit_of = projection.merge_unit(key, same_as_groups)
+    from artmind import same_as as _same_as
+
+    member_keys, unit_of = projection.merge_unit(key, same_as_groups, _same_as.link_canonicals())
     key_str = key_string(key)
     with neo4j_session() as session:
         observations = session.execute_read(

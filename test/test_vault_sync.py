@@ -372,7 +372,7 @@ def test_two_clones_a_domain_change_leaves_the_document_live_in_the_new_domain(t
 
     monkeypatch.setattr(ing, "_write_to_neo4j", fake_write)
     monkeypatch.setattr(ing, "retract_document", fake_retract)
-    monkeypatch.setattr(t2g, "_rebuild_in_batches", lambda keys, groups=None: {})
+    monkeypatch.setattr(t2g, "_rebuild_in_batches", lambda keys, groups=None, link_canonicals=None: {})
     monkeypatch.setattr(ing, "_sweep_embeddings", lambda domain, keys: 0)
     monkeypatch.setattr(ing, "_sweep_passages", lambda **kw: 0)
     _patch_structured_text_dir(monkeypatch, b)
@@ -815,7 +815,7 @@ def _patch_ingest_and_projection(monkeypatch, deferred_keys_by_doc=None, retract
         result = (retract_results or {}).get(doc_id, {"affected_keys": []})
         return {"doc_id": doc_id, "domain": domain, **result}
 
-    def _fake_rebuild_in_batches(keys, groups=None):
+    def _fake_rebuild_in_batches(keys, groups=None, link_canonicals=None):
         calls["rebuild_in_batches"].append(sorted(keys))
         calls["rebuild_groups"].append(groups)
         return {"rebuilt": len(keys), "deleted": 0, "absent": 0, "keys": len(keys), "batches": 1}
@@ -3677,7 +3677,7 @@ def test_a_failed_union_rebuild_does_not_strand_a_synthesis_key_on_the_retry(rep
     write_state(VaultLayout(repo), {"last_synced_commit": base})
     _patch_ingest_and_projection(monkeypatch)
 
-    def _boom(keys, groups=None):
+    def _boom(keys, groups=None, link_canonicals=None):
         raise RuntimeError("union rebuild failed")
 
     monkeypatch.setattr(t2g, "_rebuild_in_batches", _boom)
@@ -3710,7 +3710,7 @@ def test_conflicts_are_applied_after_the_projection_rebuild(repo, monkeypatch, c
     _patch_ingest_and_projection(monkeypatch, deferred_keys_by_doc={"doc1": [["a", "POLICY", "x"]]})
     monkeypatch.setattr(
         t2g, "_rebuild_in_batches",
-        lambda keys, groups=None: curation_graph.events.append(("rebuild", len(keys))) or {"keys": len(keys)},
+        lambda keys, groups=None, link_canonicals=None: curation_graph.events.append(("rebuild", len(keys))) or {"keys": len(keys)},
     )
 
     vs.sync(repo, bootstrap_empty=True)
@@ -4126,7 +4126,7 @@ def test_sync_applies_a_synthesis_before_the_rebuild_and_rebuilds_its_key(repo, 
         return real_run(cypher, **params)
 
     curation_graph.run = _run
-    monkeypatch.setattr(t2g, "_rebuild_in_batches", lambda keys, groups=None: order.append(("rebuild", sorted(keys))) or {})
+    monkeypatch.setattr(t2g, "_rebuild_in_batches", lambda keys, groups=None, link_canonicals=None: order.append(("rebuild", sorted(keys))) or {})
 
     vs.sync(repo, bootstrap_empty=True)
 

@@ -851,6 +851,18 @@ def same_as_groups_at(vault_dir: Path, rev: str) -> list[list[tuple[str, str, st
     return same_as.parse_groups(_show(vault_dir, rev, rel), source=f"{rel} at {rev[:12]}")
 
 
+def link_canonicals_at(vault_dir: Path, rev: str) -> set[tuple[str, str, str]]:
+    """The canonicals of the `mode: link` groups as committed at `rev` (same source rules as `same_as_groups_at`)."""
+    from artmind import same_as
+
+    rel = _same_as_relpath(vault_dir)
+    if rel is None:
+        return same_as.link_canonicals()
+    if rev == EMPTY_TREE_SHA:
+        return set()
+    return same_as.link_canonicals_from_text(_show(vault_dir, rev, rel), source=f"{rel} at {rev[:12]}")
+
+
 def _group_identity(group: list[tuple[str, str, str]]) -> tuple:
     """A group as a comparable value: its canonical and its member set. Member
     order in the file carries no meaning; which member is canonical does."""
@@ -1681,7 +1693,10 @@ def sync(
 
         head_groups = same_as_groups_at(vault_dir, head)
         all_keys = projection.affected_keys(incoming=sorted(all_keys), same_as_groups=head_groups)
-        projection_summary = _rebuild_in_batches(sorted(all_keys), groups=head_groups)
+        projection_summary = _rebuild_in_batches(
+            sorted(all_keys), groups=head_groups,
+            link_canonicals=link_canonicals_at(vault_dir, head),
+        )
     else:
         projection_summary = {"rebuilt": 0, "deleted": 0, "absent": 0, "keys": 0, "batches": 0}
 

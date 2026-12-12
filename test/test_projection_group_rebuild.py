@@ -440,3 +440,58 @@ def test_merge_unit_resolves_endpoints_through_every_group():
 
     assert member_keys == [parent]
     assert unit_of.get(alias) == canonical
+
+
+# ── link-mode groups (P7b): every member links, none merges ─────────────────
+
+
+def test_a_link_group_of_one_class_links_and_never_merges():
+    from artmind.projection import _plan_groups, endpoint_units
+    c = ("count of 40~2026-03-02", "ASSESSMENT", "ops")
+    m = ("count of 40#d-aaaaaaaaaa", "ASSESSMENT", "ops")
+    unit_of, members_of, links = _plan_groups({c, m}, [[c, m]], link_canonicals={c})
+    assert unit_of == {} and members_of == {}
+    assert links == [(m, c)]
+    assert endpoint_units([[c, m]], link_canonicals={c}) == {}
+
+
+def test_without_link_canonicals_the_same_group_merges_as_before():
+    from artmind.projection import _plan_groups
+    c = ("count of 40~2026-03-02", "ASSESSMENT", "ops")
+    m = ("count of 40#d-aaaaaaaaaa", "ASSESSMENT", "ops")
+    unit_of, members_of, links = _plan_groups({c, m}, [[c, m]])
+    assert unit_of == {c: c, m: c} and links == []
+
+
+def test_merge_unit_does_not_map_a_link_member():
+    from artmind.projection import merge_unit
+    c = ("count of 40~2026-03-02", "ASSESSMENT", "ops")
+    m = ("count of 40#d-aaaaaaaaaa", "ASSESSMENT", "ops")
+    members, unit_of = merge_unit(c, [[c, m]], link_canonicals={c})
+    assert members == [c] and unit_of == {}
+
+
+def test_rebuild_of_a_link_group_keeps_both_entities_and_writes_the_edge():
+    c = ("count of 40~2026-03-02", "ASSESSMENT", "ops")
+    m = ("count of 40#d-aaaaaaaaaa", "ASSESSMENT", "ops")
+    tx = FakeTx(observations_by_key={
+        key_string(c): [_o(id="o1", entity_class="ASSESSMENT", domain="ops", _domain="ops")],
+        key_string(m): [_o(id="o2", entity_class="ASSESSMENT", domain="ops", _domain="ops")],
+    })
+    rebuild(tx, {c, m}, same_as_groups=[[c, m]], link_canonicals={c})
+    merge_calls = tx.calls_matching("MERGE (e:Entity {_id: row.id})")
+    assert {row["id"] for row in merge_calls[0][1]["rows"]} == {entity_id(c), entity_id(m)}
+    same_as_calls = tx.calls_matching("MERGE (m)-[:SAME_AS]->(c)")
+    assert same_as_calls[0][1]["rows"] == [{"member": entity_id(m), "canonical": entity_id(c)}]
+
+
+def test_rebuild_defaults_link_canonicals_from_the_file(monkeypatch, tmp_path):
+    from artmind import same_as
+    c = ("count of 40~2026-03-02", "ASSESSMENT", "ops")
+    m = ("count of 40#d-aaaaaaaaaa", "ASSESSMENT", "ops")
+    path = tmp_path / "same_as.yaml"
+    same_as.save_groups([[c, m]], path, link={c})
+    monkeypatch.setattr(same_as, "SAME_AS_PATH", path)
+    tx = FakeTx(observations_by_key={key_string(c): [_o(id="o1")], key_string(m): [_o(id="o2")]})
+    rebuild(tx, {c, m})
+    assert tx.calls_matching("MERGE (m)-[:SAME_AS]->(c)")
