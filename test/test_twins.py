@@ -28,6 +28,25 @@ def test_a_different_value_rules_a_candidate_out():
     assert twins.decide(undated, [DATED_40]).action == "none"
 
 
+def test_a_value_whose_words_contain_the_other_is_compatible_not_a_contradiction():
+    undated = row("u40", "security potential impact count of 40", None, who=["sec"],
+                  props={"count": 40, "source_team": "Security", "basis": "potentially affected"})
+    dated = row("c40", "security logs identify 40 affected customers", "2026-03-02", who=["sec"],
+                props={"count": 40, "source_team": "Security", "basis": "potentially affected customers"})
+    ev = twins.score(undated, dated)
+    assert ev["values"] == 2 and ev["values_differ"] == 0 and ev["values_compatible"] == 1
+    assert twins.decide(undated, [dated]).action == "link"
+
+
+def test_numbers_and_one_word_codes_must_match_exactly():
+    assert not twins.values_compatible("120", "120 customers")
+    assert not twins.values_compatible("pending", "pending review")
+    assert not twins.values_compatible(40, 41)
+    assert twins.values_compatible("Service disabled and logs preserved",
+                                   "Customer-document export service disabled and logs preserved")
+    assert not twins.values_compatible("reconciliation finding", "forensic referral")
+
+
 def test_an_exact_name_links_without_roles():
     a = row("u", "service disabled and logs preserved", None)
     b = row("c", "service disabled and logs preserved", "2026-03-02")

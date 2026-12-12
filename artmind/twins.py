@@ -72,6 +72,17 @@ def _norm(value) -> str:
     return str(value).strip().casefold()
 
 
+def values_compatible(a, b) -> bool:
+    """Two unequal values that state the same thing at different lengths ("potentially affected" and
+    "potentially affected customers"): the shorter has at least two words, every one of them is in the
+    longer, and both carry the same numbers. A number, a one-word code or a different number never is."""
+    wa, wb = _words(str(a)), _words(str(b))
+    short, long_ = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    if len(short) < 2 or not short <= long_:
+        return False
+    return {w for w in wa if w.isdigit()} == {w for w in wb if w.isdigit()}
+
+
 class WorkerRunning(ValueError):
     """The ingest worker is running; a real sweep must wait."""
 
@@ -100,13 +111,15 @@ def score(member: dict, candidate: dict) -> dict | None:
     mtoken = member.get("token")
     if mtoken is not None and not token_contains(mtoken, ctoken):
         return None
-    values = differ = 0
+    values = differ = compatible = 0
     mprops, cprops = member.get("props") or {}, candidate.get("props") or {}
     for key in mprops.keys() & cprops.keys():
         if mprops[key] is None or cprops[key] is None:
             continue
         if _norm(mprops[key]) == _norm(cprops[key]):
             values += 1
+        elif values_compatible(mprops[key], cprops[key]):
+            compatible += 1  # neither evidence nor a contradiction
         else:
             differ += 1
     doc_dates = [str(d)[:10] for d in member.get("doc_dates") or [] if d]
@@ -116,7 +129,7 @@ def score(member: dict, candidate: dict) -> dict | None:
         # No date on the mentioning document: the time rule cannot be checked, so never link on it.
         "document_date_unknown": not doc_dates,
         "who_where": bool(set(member.get("who_where") or []) & set(candidate.get("who_where") or [])),
-        "values": values, "values_differ": differ,
+        "values": values, "values_differ": differ, "values_compatible": compatible,
         "name": round(name_similarity(member["name"], candidate["name"]), 3),
         "name_exact": _norm(member["name"]) == _norm(candidate["name"]),
         "about": bool(set(member.get("about") or []) & set(candidate.get("about") or [])),
