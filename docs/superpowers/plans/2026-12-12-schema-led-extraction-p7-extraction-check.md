@@ -33,7 +33,9 @@ reconstruction check, run like `retrieval eval`).
    every staged observation and relationship names a chunk of its own folder). That is exactly what the
    graph holds *from this chunk* (its `EXTRACTED_FROM` observations), without the facts other chunks add
    to the same entity, which would inflate recall. It also makes the check hermetic, cheap and identical
-   for an open-mode vault ("today") and a linking-mode vault ("v2"), which §13 compares.
+   for an open-mode vault ("today") and a linking-mode vault ("v2"), which §13 compares. Spec §13 says
+   "from its graph neighbourhood"; staging was confirmed by the user on 2026-12-12. Loss at commit or
+   projection is a separate measure (`review sample` reports it), not this one.
 2. **What the writer sees.** Per entity: class, name, type, date and precision, `description`, declared
    property values (every key not `_`-prefixed and not in `observations.OBSERVATION_OWN_KEYS`), and
    `[inferred]` when `_derivation` is `inferred`. Per relationship: source name, relationship name, target
