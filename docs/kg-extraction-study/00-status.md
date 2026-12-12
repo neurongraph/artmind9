@@ -220,7 +220,7 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
   by term, meetings view, same-day occasion identity, mart happening facts (note 12).
 - [x] E2 (built P4a as who/where/about/why role edges) Always emit occasion who/where as PARTICIPATES_IN / OCCURS_AT (narrator for first person): the
   presence path; C already reaches 82 % of A's trip notes with presence paths (note 12).
-- [~] E3 (types declared and checked in P4a/P5a; families on mart rows in P6 Task 4) Type for every mart mention: EMOTION has none in C (84 rows); named-class entities get none in
+- [x] E3 (types declared and checked in P4a/P5a; built P6 Task 4: mart rows take `family` from the schema's `types:` map, declaration overrides) Type for every mart mention: EMOTION has none in C (84 rows); named-class entities get none in
   banking B (all 116 rows null family) (note 11).
 - [x] E4 (built as parts, P5a/P5b) Structure-anchored rule units (D1, D2) (note 11).
 - [x] E4b ~~Cross-version unit matcher~~ dropped by D2a; only units with their own code key on it.
@@ -234,11 +234,11 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
 - [x] E10 (dropped 2026-12-12: study arm superseded by the built pipeline) Re-extract journal B if kept (341 malformed predicates, pre-fix) (note 12).
 
 **artmind bugs found** (outside the study; not fixed, user said not now 2026-12-10)
-- [ ] F1 (→ P6 Task 10) `ingest unsupersede` cannot undo a cross-domain supersession (note 10).
-- [ ] F2 (→ P6 Task 9: proposals) Adjudicator `superseded` verdict retires unrelated documents (3 of 3 wrong); make it a proposal
+- [x] F1 (built P6 Task 10: `--domain` repeatable, `--id RECORD_ID`, restore with the document's own domain) `ingest unsupersede` cannot undo a cross-domain supersession (note 10).
+- [x] F2 (built P6 Task 9: `ingest supersession-proposals list|accept|reject`; `list --applied` for earlier ones) Adjudicator `superseded` verdict retires unrelated documents (3 of 3 wrong); make it a proposal
   or require a declaration / title family (note 10).
-- [ ] F3 (→ P6 Task 11; schema declaration in P8) Banking schema: nested-object property `response_time` dropped (note 10).
-- [ ] F4 (→ P6 Task 7) `create-view` skill: warn against single-predicate and name-substring views (note 12).
+- [x] F3 (built P6 Task 11: `{value, unit}` flattens to one value; schema declaration still in P8) Banking schema: nested-object property `response_time` dropped (note 10).
+- [x] F4 (built P6 Task 7: `views validate|test|save` lint warnings; create-view guidance) `create-view` skill: warn against single-predicate and name-substring views (note 12).
 
 **Verification and benchmarks**
 - [ ] V1 (→ P9 verification) Re-run the check sets of notes 11 (banking) and 12 (journal) on every new arm.

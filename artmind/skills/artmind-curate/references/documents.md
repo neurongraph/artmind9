@@ -44,7 +44,24 @@ Check `effect`: both names must have resolved to the documents the user meant. `
 
 Fix one written the wrong way round: `artmind ingest unsupersede --domain <d> --newer "<as asserted>"
 --older "<as asserted>" --dryRun`, then the real run, then `ingest supersede` the right way.
-`unsupersede` restores the older document when no other supersession points at it.
+`unsupersede` restores the older document when no other supersession points at it. Give every domain
+the two documents sit in (`--domain banking.products,banking.reference`), or undo one record by its id
+(`--id <record id>`), whatever its domains.
+
+### Supersession proposals
+
+`detect-conflicts` never retires a document. A `superseded` verdict becomes a proposal for a person:
+
+```bash
+artmind ingest supersession-proposals list --domain <d> --compact
+artmind ingest supersession-proposals accept <id> [--newer "<name or id>"] --dryRun   # then without --dryRun
+artmind ingest supersession-proposals reject <id>
+```
+
+Accept only when one document really is a newer version of the other. A shared topic or a later date is
+not enough. `--newer` is required when the proposal's direction is undecided. Once per vault, review the
+supersessions the adjudicator applied before proposals existed:
+`ingest supersession-proposals list --applied`. Each row carries its `unsupersede --id` undo.
 
 Check the result with `artmind query document-history --domain <d> --documentName "<name>"
 --compact`.

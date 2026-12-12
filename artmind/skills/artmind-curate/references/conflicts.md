@@ -17,6 +17,9 @@ artmind ingest detect-conflicts --domain <a> --domain <b> --maxPairs 20 --dryRun
 artmind ingest detect-conflicts --domain <a> --domain <b> --fromFile conflicts.json
 ```
 
+A `superseded` verdict is written as a supersession proposal (`superseded_proposed` in the report), never
+applied: see documents.md, "Supersession proposals".
+
 Run name clustering on each domain first (same-as.md) so pairing works on de-duplicated entities.
 `sameas propose` also writes conflicts when its verdict is "conflicting claims". Pairing follows the
 same scope rule as `sameas propose`: one leaf domain compares inside it, several domains compare

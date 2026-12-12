@@ -18,7 +18,7 @@ commit series on its own branch, merged to master only when its plan is done.
 | P4a | **Linking pipeline** (`2026-12-11-schema-led-extraction-p4a-linking.md`, built) | §6.1, §6.3 (items 1, 2, 4), §6.4, §6.6, §6.8, §7.4, §7.6, §8.1 | P1, P3 | `extraction: linking` switch; per-chunk candidates; call 1 linking (mentions, labels, occasions with role edges; proposed and described names document-scoped) and call 2 relationships as the `entities` / `relationships` steps; code checks + drop log (`drops.json`, job row, `job-status`); `_derivation`; occasion dates by code first (C6), undated occasions precision `none`; `role` / `_derivation` merged on `RELATES_TO`; no canonicalisation call in linking mode; deletes `artmind/experiments/`. |
 | P4b | **Document identity and vocabulary upkeep** (`2026-12-11-schema-led-extraction-p4b-document-identity.md`, built) | §6.3 (item 3), §6.7, §10.2 promotion, §10.3, §10.4 (ingest reporting) | P4a | document-scoped candidates across chunks; proposed-name variant folding by code + narrowed canonicalisation call (C3) with described-person same-as (B7); staged observations rekeyed after review decisions (`merged_ids`, `split_from`/`split_alias`) with dry-run effect; promotion (C1c); pending names in `ingest sync` / `job-status`; `retrieve_vocabulary` / `named_classes` retired for every caller; dotted-child vocabulary decided; alias-equals-other-name check; `vocabulary propose`'s except narrowed; occasion `:Entity` `_derivation` merge. |
 | P5 | Parts (split: **P5a** (`2026-12-12-schema-led-extraction-p5a-parts.md`, built 2026-12-12) = identifier keys, candidates, classification, keys, members; **P5b** (`2026-12-12-schema-led-extraction-p5b-citations-and-part-lookup.md`, built 2026-12-12) = part links, citations, `query part` identity + trim, title-like clause openers in `structure.py`) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations; **`artmind-query` skill**: when to use `query part` for clause text, history across versions and `AMENDS` ("what amended 12.3"), and listing questions ("all approval thresholds") answered from part entities by class / type / family rather than vector search. |
-| P6 | Readers (`2026-12-12-schema-led-extraction-p6-readers.md`) | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed; **`artmind-query` skill** (and its references) updated to match: stated vs inferred (reading the tag, "the documents state" vs "it appears", `--inferred`); presence and participation questions through the who / where / about / why roles and occasions, never named predicates (WENT_TO); occasions named by what happened, undated ones confined to their document, happenings by role; identity (narrator from the vocabulary, document-scoped names until promoted, described people linked only by same-as review, why `entity-resolve` can show a scoped twin); general phrasings ("obligations", "authority limits") mapped to type families. Lands before P9's benchmark runs, which measure it. |
+| P6 | **Readers** (`2026-12-12-schema-led-extraction-p6-readers.md`, built 2026-12-12; study bugs F1-F3 folded in as Tasks 9-11) | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed; **`artmind-query` skill** (and its references) updated to match: stated vs inferred (reading the tag, "the documents state" vs "it appears", `--inferred`); presence and participation questions through the who / where / about / why roles and occasions, never named predicates (WENT_TO); occasions named by what happened, undated ones confined to their document, happenings by role; identity (narrator from the vocabulary, document-scoped names until promoted, described people linked only by same-as review, why `entity-resolve` can show a scoped twin); general phrasings ("obligations", "authority limits") mapped to type families. Lands before P9's benchmark runs, which measure it. |
 | P7 | Extraction check | §6.8, §13 | P4 | `artmind extraction check` (sampled reconstruction) and drop-log summary in a new `extraction` group. |
 | P8 | Schema rework | §11 | P1, P4, P5 | all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
 | P9 | Rollout and verification | §12, §13 | all | data-model bump with v1 read-only gate (C9); v2 vault procedure and carry-over commands; verification runs on banking, journal, contracts, fiction, sales against §13's pass lines (C10). |
@@ -182,6 +182,41 @@ numbered section; passages re-cut once on upgrade). The `artmind-query` skill ha
 - **Nothing run yet.** P5b was not run against a real vault or model: links, citations, the projection edges and the
   `part` block are covered by hermetic tests only. Run one contracts document in linking mode on a private vault
   before P6 relies on citation edges.
+
+## Carried forward from P6 (built, 2026-12-12)
+
+P6 built the schema readers (`declares_roles`, `role_classes`, `family_classes_types`, `stated_predicate`), happenings
+by role and stated by default (`--inferred`), `role` / `derivation` / `part` on entity and pattern rows, the mart by role
+with a `derivation` column and schema families, insights (narrator anchor, transition family, role classes, parts and
+`HAS_MEMBER` skipped), the content-dated share and role-carrying shapes in the catalogue, `families` in orient peel 2,
+role steps in answerability, view lint warnings, the query and create-view skill text, and F1-F3 (supersession
+proposals, cross-domain `unsupersede` / `supersede` and `--id`, measure-shaped values).
+
+- **P8, legacy fallbacks (16 sites, `git grep -n 'legacy: removed in P8'`).** Each keeps the pre-contract reading for a
+  schema that declares no roles or no `transition` family:
+  - `graph_query.py`: `HAPPENING_PEOPLE_CLASSES` / `HAPPENING_PLACE_CLASSES` and the per-edge role-or-class predicates in
+    `happenings` (4 lines: the two params and the two `*_where` clauses). They also cover role-less edges on a roles schema whose
+    data is still open-mode.
+  - `mart/declaration.py`: the default `PERSON` / `LOCATION` dimension classes, the role-less early return and the
+    no-role-class warning (4); `mart/links.py`: role-less edges linked by class (1).
+  - `insights/profile.py`: the `type == self` anchor; `detectors/communities.py`: `PERSON`; `detectors/same_as.py`:
+    `PERSON` kinship; `detectors/transitions.py`: `TRANSITION_VERBS` + `extra_verbs`; `narrate.py`:
+    `ORGANIZATION` / `LOCATION` shared context (5).
+- **Visible on the next refresh.** `DETECTORS_VERSION` 4 makes every vault's next `insights refresh` a full run (with
+  narration calls). Part-class findings show as resolved, and transitions change where the schema declares the family.
+  `CATALOGUE_FORMAT` 6 discards cached catalogues once.
+- **Adjudicator supersessions applied before F2.** They stay applied. Each vault's owner reviews them with
+  `ingest supersession-proposals list --applied` and undoes wrong ones (`unsupersede --id`). A Curate pane for
+  proposals is left to P9's Curate work.
+- **Lint is textual.** View warnings read the masked Cypher. They cannot tie a `name CONTAINS` to the variable bound to
+  an occasion class, and they warn on any `entity_class = $param` when the schema has an occasion class.
+- **Hierarchy rows.** The hierarchy Cypher returns `role` on `via` rows, but the `parents` / `back_edges` payload dicts
+  do not show it yet.
+- **Single part rows.** No `next` pointing at `query part` was added for a single part row. The row's `part` block
+  names its place.
+- **Nothing run yet.** P6 was not run against a real vault, Neo4j or model. Every reader's Cypher is checked by text
+  and params on a mocked session only. Before P9 measures P6, run `query happenings`, `mart build` and
+  `insights refresh --noNarrate` on one linking-mode private vault.
 
 ## Cross-plan rules
 
