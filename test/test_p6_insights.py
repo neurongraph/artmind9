@@ -318,3 +318,12 @@ def test_fingerprint_follows_the_narrator_and_accepted_aliases(tmp_path, monkeyp
     _save_vocab(tmp_path / "vocab", monkeypatch,
                 [_entry("v-1", "Harbour Hall", aliases=["Pier"], cls="VENUE", documents=9)])
     assert go("2026-10-17T14:00:00Z") == "up_to_date"  # a field insights does not read
+
+
+def test_entity_evidence_folds_link_members_into_their_canonical():
+    # P7b Task 8e: a SAME_AS link member is not a row; its days and documents join its canonical's
+    text = " ".join(PROJECTIONS["entity_evidence"].split())
+    assert "NOT EXISTS { MATCH (e)-[:SAME_AS]->(c:Entity) WHERE c.entity_class = e.entity_class AND c._domain IN $domains }" in text
+    assert "(e)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)" in text
+    assert "x = e OR (x.entity_class = e.entity_class AND x._domain IN $domains)" in text
+    assert "$domains" in text and "$skip_classes" in text

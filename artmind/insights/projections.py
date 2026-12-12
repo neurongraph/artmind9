@@ -22,8 +22,12 @@ SKIP_PROPERTY_KEYS = ("embedding", "embedding_stale", "name_embedding", "name", 
 PROJECTIONS: dict[str, str] = {
     # One row per entity: the distinct document valid dates it was observed on.
     "entity_evidence": """
-MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)
+MATCH (e:Entity)
 WHERE e._domain IN $domains AND NOT coalesce(e.entity_class, '') IN $skip_classes
+  AND NOT EXISTS { MATCH (e)-[:SAME_AS]->(c:Entity) WHERE c.entity_class = e.entity_class AND c._domain IN $domains }
+// a SAME_AS link member (P7b) is not a row of its own: its days and documents join its canonical's
+MATCH (e)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)
+WHERE x = e OR (x.entity_class = e.entity_class AND x._domain IN $domains)
 WITH e, collect(DISTINCT o._doc_valid_from) AS days, count(DISTINCT o.doc_id) AS docs
 RETURN e._id AS _id, e.name AS name, e.entity_class AS cls, e.type AS type, days AS days, docs AS docs,
        e.key AS key

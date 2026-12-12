@@ -105,7 +105,7 @@ def _trim(findings: list[Finding], max_per_detector: int) -> list[Finding]:
 
 
 # Bump when detector logic changes; config and aliases.yaml edits are already in the fingerprint.
-DETECTORS_VERSION = 4
+DETECTORS_VERSION = 5  # 5: entity_evidence folds SAME_AS link members into their canonical (P7b)
 # A selected detector that reads another's output (brokers read communities' circles).
 DEPENDS = {
     "brokers": {"communities"},
