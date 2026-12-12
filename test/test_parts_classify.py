@@ -16,7 +16,7 @@ def _by_name(cands, name):
 
 def test_part_classes_in_schema_order():
     assert part_classes(PART_SCHEMA) == ["POLICY_PROVISION", "REQUIRED_DOCUMENTS"]
-    assert PARTS_PROMPT_VERSION == 1
+    assert PARTS_PROMPT_VERSION == 2
 
 
 def test_prompt_lists_part_classes_types_measures_and_candidates():

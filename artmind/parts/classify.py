@@ -11,11 +11,13 @@ import re
 
 from artmind.linking.check import Drops
 from artmind.parts.candidates import Candidate
-from artmind.schema_validate import class_identifier, class_identity, class_types, type_key
+from artmind.schema_validate import (
+    class_identifier, class_identity, class_types, relationship_entries, type_key,
+)
 from artmind.structure import PATH_SEP
 
 #: Bump when the prompt changes; part of the answer cache key.
-PARTS_PROMPT_VERSION = 1
+PARTS_PROMPT_VERSION = 2
 #: A candidate's shown text is cut to this many characters.
 SHOWN_CHARS = 600
 
@@ -87,7 +89,30 @@ def _class_lines(schema: dict, cls: str) -> list[str]:
     return lines
 
 
-def prompt(batch: list[Candidate], schema: dict, body: str, context_block: str = "") -> str:
+def declared_relations(schema: dict, part_class: str, target_class: str) -> list[str]:
+    """The relationship names the schema declares from `part_class` to `target_class`."""
+    decl = (schema.get("entity_types") or {}).get(part_class)
+    targets = decl.get("relates_to") if isinstance(decl, dict) else None
+    entries = targets.get(target_class) if isinstance(targets, dict) else None
+    return [e.name for e in relationship_entries(entries)]
+
+
+def _known_lines(schema: dict, known) -> list[str]:
+    lines = ["", "KNOWN NAMES (names of the domain the parts below may mention):"]
+    lines += [f"C{k.number} {k.name} ({k.entity_class})" for k in known]
+    declared = []
+    for cls in part_classes(schema):
+        for target in sorted({k.entity_class for k in known}):
+            names = declared_relations(schema, cls, target)
+            if names:
+                declared.append(f"- {cls} -> {target}: {', '.join(names)}")
+    if declared:
+        lines += ["Relationships a part of a class may have to a known name:", *declared]
+    return lines
+
+
+def prompt(batch: list[Candidate], schema: dict, body: str, context_block: str = "",
+           candidates=()) -> str:
     """The classification prompt for one batch, built from the schema only."""
     lines = ["Below are the parts of a document (clauses, sections, lists, items, table rows), each "
              "marked P<n>. Decide which of them are parts of one of these classes.", "", "Part classes:"]
@@ -95,6 +120,9 @@ def prompt(batch: list[Candidate], schema: dict, body: str, context_block: str =
         lines.extend(_class_lines(schema, cls))
     if context_block.strip():
         lines += ["", context_block.strip()]
+    known = list(candidates or ())
+    if known:
+        lines += _known_lines(schema, known)
     lines += ["", "Parts:"]
     for cand in batch:
         text = " ".join(_shown(cand, body).split())
@@ -103,10 +131,13 @@ def prompt(batch: list[Candidate], schema: dict, body: str, context_block: str =
         "",
         "Answer a JSON list with one object per part that belongs to one of the classes above:",
         '{"p": "P3", "class": "<class>", "type": "<one of the class\'s types, or omit>", '
-        '"properties": {"<property>": "<value>"}}',
+        '"properties": {"<property>": "<value>"}' + (
+            ', "links": [{"to": "C3", "relation": "<one of the relationships listed above>"}]}'
+            if known else "}"),
         "Skip the parts that belong to none. Never name or rename anything. Give a property only "
-        "when the text states it, and only the properties listed for the class. Answer with the "
-        "JSON list only.",
+        "when the text states it, and only the properties listed for the class. "
+        + ("Add a link only when the part states that relationship to the known name. " if known else "")
+        + "Answer with the JSON list only.",
     ]
     return "\n".join(lines)
 
@@ -128,12 +159,42 @@ def _declared_class(raw, classes: list[str]) -> str | None:
     return next((c for c in classes if c.casefold() == text.casefold()), None)
 
 
-def check(answer, batch: list[Candidate], schema: dict) -> tuple[dict[int, dict], Drops]:
+def _links(raw, cls: str, schema: dict, by_number: dict, drops: Drops) -> list[dict]:
+    out: list[dict] = []
+    if raw in (None, []):
+        return out
+    if not isinstance(raw, list):
+        drops.add("malformed", item=f"{cls} links")
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            drops.add("malformed", item=f"{cls} link")
+            continue
+        m = re.fullmatch(r"\s*C0*(\d+)\s*", str(item.get("to") or ""))
+        known = by_number.get(int(m.group(1))) if m else None
+        if known is None:
+            drops.add("bad_link", item=str(item.get("to")))
+            continue
+        name = re.sub(r"[^A-Za-z0-9_]", "_", str(item.get("relation") or "")).upper()
+        if name not in declared_relations(schema, cls, known.entity_class):
+            drops.add("undeclared_relationship", item=f"{cls} {item.get('relation')} {known.entity_class}")
+            continue
+        link = {"to": known.number, "relation": name}
+        if link not in out:
+            out.append(link)
+    return out
+
+
+def check(answer, batch: list[Candidate], schema: dict, candidates=None) -> tuple[dict[int, dict], Drops]:
     """`(classified, drops)` from one batch's answer: candidate `n` -> `{class, type, properties}`.
     A type outside the class's declared types is dropped (the part is kept), as is a property the
     class does not declare as a measure, closed value or identifier, or whose value fails its
-    declaration."""
+    declaration. Given `candidates` (the known names the prompt showed), each part also carries
+    `links`: `[{to: <candidate number>, relation}]` for a relationship the schema declares from its
+    class to the candidate's class; an unknown candidate is `bad_link`, an undeclared name
+    `undeclared_relationship`."""
     drops = Drops()
+    by_number = {k.number: k for k in candidates or ()}
     classified: dict[int, dict] = {}
     if not isinstance(answer, list):
         drops.add("malformed", item="answer")
@@ -193,4 +254,6 @@ def check(answer, batch: list[Candidate], schema: dict) -> tuple[dict[int, dict]
             else:
                 props[key] = text
         classified[n] = {"class": cls, "type": declared_type, "properties": props}
+        if candidates is not None:
+            classified[n]["links"] = _links(raw.get("links"), cls, schema, by_number, drops)
     return classified, drops

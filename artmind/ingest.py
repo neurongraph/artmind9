@@ -4419,10 +4419,12 @@ class _PartsFailed(Exception):
 
 def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict, chunks: list[dict],
                  observations: list[dict], prior_observations: list[dict], folder: str, title: str,
-                 filename: str, cache_dir: Path, model: str, debug_dir: Path, context_block: str):
+                 filename: str, cache_dir: Path, model: str, debug_dir: Path, context_block: str,
+                 vocabulary=None):
     """The document's parts (spec 2026-12-10 §6.5, §7.3): one classification call per batch of
     candidates (answers cached in `cache_dir`), code-built observations keyed by identifier,
-    number or path, and the members of each classified titled list.
+    number or path, the members of each classified titled list, and the links of a part to the
+    vocabulary names its batch mentions (`vocabulary`, the domain's; none = no links offered).
 
     Returns `(new_observations, new_relationships, counts, drops)`; raises `_PartsFailed` when a
     batch fails or its answer cannot be read."""
@@ -4431,6 +4433,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
         build_observation, class_kind, filter_declared, normalize_identifier, declared_property_keys,
         normalize_property_keys, property_key_rules,
     )
+    from artmind.linking import candidates as linking_candidates
     from artmind.parts import candidates as part_candidates, classify, keys, members as part_members
     from artmind.schema_validate import class_identifier, class_identity
 
@@ -4453,8 +4456,23 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                 return lists[0]
         return None
 
-    def ask(batch: list) -> list:
-        prompt = classify.prompt(batch, schema, body, context_block)
+    def known_for(batch: list) -> list:
+        """The vocabulary names found in the text the batch shows the model (narrator first)."""
+        if vocabulary is None or not vocabulary.entries:
+            return []
+        shown = "\n".join(classify._shown(c, body) for c in batch)
+        from dataclasses import replace
+
+        from artmind.vocabulary.forms import normalise, occurs
+
+        text = normalise(shown)
+        # The narrator comes first but is offered only where one of its forms is written.
+        found = [k for k in linking_candidates.build(shown, vocabulary, schema)[0]
+                 if not k.narrator or any(occurs(f, text) for f in k.forms)]
+        return [replace(k, number=i) for i, k in enumerate(found, start=1)]
+
+    def ask(batch: list, known: list) -> list:
+        prompt = classify.prompt(batch, schema, body, context_block, known)
         digest = sha256(f"{prompt}\n{model}\n{classify.PARTS_PROMPT_VERSION}".encode("utf-8")).hexdigest()
         cache_file = Path(cache_dir) / "parts" / f"{digest}.json"
         try:
@@ -4472,7 +4490,8 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                     raise _PartsFailed(
                         f"part classification of {batch[0].path or 'a part'} was cut off even alone") from e
                 half = len(batch) // 2
-                return ask(batch[:half]) + ask(batch[half:])
+                return (ask(batch[:half], known_for(batch[:half]))
+                        + ask(batch[half:], known_for(batch[half:])))
             except Exception as e:
                 raise _PartsFailed(f"part classification failed: {e}") from e
             if not ok:
@@ -4489,13 +4508,17 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
             logger.warning("could not cache the part classification: {}", e)
         return items
 
+    known_of: dict[int, dict] = {}  # candidate number -> {vocabulary candidate number -> candidate}
     for batch in classify.batches(cands, body):
-        items = ask(batch)
+        known = known_for(batch)
+        items = ask(batch, known)
         for item in items:  # property aliases, as for any extracted property bag
             if isinstance(item, dict) and isinstance(item.get("properties"), dict):
                 item["properties"] = normalize_property_keys(item["properties"], aliases, declared_keys)
-        got, batch_drops = classify.check(items, batch, schema)
+        got, batch_drops = classify.check(items, batch, schema, known if known else None)
         classified.update(got)
+        for n in got:
+            known_of[n] = {k.number: k for k in known}
         drops.extend(batch_drops)
 
     by_n = {c.n: c for c in cands}
@@ -4564,7 +4587,52 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
         new_obs.extend(member_obs)
         rels.extend(member_rels)
         member_count += len(member_rels)
+    link_count = 0
+    if vocabulary is not None:
+        mentions = [*observations, *part_obs]
+        seen_links: set[tuple] = set()
+        for cand in cands:
+            obs = by_node.get(cand.node_id)
+            info = classified.get(cand.n)
+            if obs is None or not info or not info.get("links"):
+                continue
+            for link in info["links"]:
+                known = known_of.get(cand.n, {}).get(link["to"])
+                if known is None:
+                    continue
+                same = [o for o in mentions if o.get("_vocabulary_id") == known.entry_id]
+                target = next((o for o in same if o.get("chunk_id") == obs["chunk_id"]), None) or \
+                    (same[0] if same else None)
+                if target is None:
+                    entity = {"entity_class": known.entity_class, "_domain": domain, "name": known.name,
+                              "context": [" ".join(classify._shown(cand, body).split())[:200]]}
+                    target = build_observation(
+                        entity, canonical_name=known.name, domain_props={}, doc_id=document["id"],
+                        doc_version=version, chunk_id=obs["chunk_id"], kind=class_kind(schema, known.entity_class),
+                        doc_valid_from=document.get("_valid_from"), valid_to=document.get("_valid_to"),
+                        doc_valid_to=document.get("_valid_to"),
+                        valid_time_source=document.get("_valid_time_source"),
+                        valid_precision=_document_precision(document, schema),
+                        identity_kind=class_identity(schema, known.entity_class),
+                    )
+                    target["_vocabulary_id"] = known.entry_id
+                    target["_derivation"] = "stated"
+                    new_obs.append(target)
+                    mentions.append(target)
+                triple = (obs["id"], link["relation"], target["id"])
+                if triple in seen_links:
+                    continue
+                seen_links.add(triple)
+                rels.append({
+                    "rel_type": link["relation"], "source_id": obs["id"], "source_name": obs.get("name"),
+                    "target_id": target["id"], "target_name": target.get("name"),
+                    "source_observation_id": obs["id"], "target_observation_id": target["id"],
+                    "chunk_id": obs["chunk_id"], "_derivation": "stated",
+                })
+                link_count += 1
     counts = {"candidates": len(cands), "classified": len(part_obs), "members": member_count}
+    if any(known_of.values()):  # names were offered: the count says how many were used
+        counts["links"] = link_count
     if unplaced:
         counts["unplaced"] = unplaced
         logger.warning("{}: {} part(s) lie outside every chunk's offsets and were placed in the first chunk",
@@ -5482,6 +5550,7 @@ def extract_kg(
                     folder=doc_kg_dir.name, title=str(meta.get("title") or registered_path.stem),
                     filename=registered_path.name, cache_dir=chunk_data_dir, model=text_model,
                     debug_dir=llm_debug_dir, context_block=_document_context(1),
+                    vocabulary=linking_vocab,
                 )
             except _PartsFailed as exc:
                 file_result["kg_error"] = f"{registered_path.name}: {exc}; the staged extraction is unchanged."
