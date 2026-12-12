@@ -513,6 +513,7 @@ def run_chat_ui(host: str = "127.0.0.1", port: int = DEFAULT_UI_PORT) -> None:
 
     refresh.enable_background()  # catalogue health rebuilds in the background, only in this long-lived process
     refresh.start_topic_checks(auto_refresh=False)  # daily topic plan freshness, no LLM
+    refresh.start_twin_checks()  # daily undated-twin sweep, no LLM
 
     app = create_app(SessionRegistry(client_factory=backend_factory(chat_profile(), trace=True)), trace_turns=True)
     guard_app(app, host, port)
@@ -527,6 +528,7 @@ def run_admin_ui(host: str = "127.0.0.1", port: int = DEFAULT_ADMIN_UI_PORT) -> 
     refresh.enable_background()  # catalogue health rebuilds in the background, only in this long-lived process
     # daily topic plan freshness; plans that opted in (refresh: on_stale|weekly) refresh only here
     refresh.start_topic_checks(auto_refresh=True)
+    refresh.start_twin_checks()  # daily undated-twin sweep, no LLM
 
     from artmind.webui.profiles import require_skill
 

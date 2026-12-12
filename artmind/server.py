@@ -59,6 +59,7 @@ async def _lifespan(app: FastAPI):
 
     refresh.enable_background()  # catalogue health rebuilds in the background, only in this long-lived process
     refresh.start_topic_checks(auto_refresh=False)  # daily topic plan freshness, no LLM
+    refresh.start_twin_checks()  # daily undated-twin sweep, no LLM
     yield
 
 

@@ -109,3 +109,59 @@ def start_topic_checks(auto_refresh: bool = False) -> bool:
         _topic_thread = threading.Thread(target=loop, name="topic-plan-checks", daemon=True)
         _topic_thread.start()
     return True
+
+
+TWIN_CHECK_INTERVAL_S = 24 * 3600.0
+TWIN_CHECK_FIRST_S = 600.0
+_twin_thread: threading.Thread | None = None
+
+
+def run_twin_checks() -> list[str]:
+    """One twin sweep (`twins.sweep`) per family root whose schema declares relationship roles. A
+    failure is logged and never raised; the sweep is skipped while the data model is behind.
+    Returns the roots swept."""
+    import paths
+    from artmind import data_model, twins
+    from artmind.schema_validate import declares_roles, family_schema
+
+    try:
+        files = sorted(paths.DOMAIN_SCHEMAS_DIR.glob("*_schema.yaml"))
+    except OSError:
+        return []
+    roots = sorted({f.name[: -len("_schema.yaml")].split(".", 1)[0] for f in files})
+    swept = []
+    for root in roots:
+        try:
+            if not declares_roles(family_schema(root)):
+                continue
+            data_model.require_current("sameas twins")
+            twins.sweep([root], dry_run=False)
+            swept.append(root)
+        except data_model.DataModelBehind as e:
+            logger.info("twins: sweep skipped, the data model is behind ({})", e.message)
+            return swept
+        except Exception:
+            logger.exception("twins: daily sweep of {} failed", root)
+    return swept
+
+
+def start_twin_checks() -> bool:
+    """Start the daily undated-twin sweep (links strong matches, proposes the rest; no LLM).
+    Once per process; False if already running."""
+    global _twin_thread
+    with _lock:
+        if _twin_thread is not None and _twin_thread.is_alive():
+            return False
+
+        def loop():
+            time.sleep(TWIN_CHECK_FIRST_S)
+            while True:
+                try:
+                    run_twin_checks()
+                except Exception:
+                    logger.exception("twins: daily sweep failed")
+                time.sleep(TWIN_CHECK_INTERVAL_S)
+
+        _twin_thread = threading.Thread(target=loop, name="twin-checks", daemon=True)
+        _twin_thread.start()
+    return True

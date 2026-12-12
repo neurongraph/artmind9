@@ -149,3 +149,74 @@ def test_a_member_already_in_a_same_as_group_is_left_alone(monkeypatch):
     rec = Recorder(lambda c, p: [_graph_row(dated), _graph_row(undated)])
     plan = twins.plan_sweep(["ops"], session=rec)
     assert plan["links"] == [] and plan["proposals"] == []
+
+
+# ── the daily sweep in the servers ───────────────────────────────────────────────
+
+def test_run_twin_checks_sweeps_each_family_root_that_declares_roles(monkeypatch, tmp_path):
+    import paths
+    from artmind.catalogue import refresh
+
+    for name in ("ops_schema.yaml", "ops.sub_schema.yaml", "plain_schema.yaml"):
+        (tmp_path / name).write_text("entity_types: {}\n")
+    monkeypatch.setattr(paths, "DOMAIN_SCHEMAS_DIR", tmp_path)
+    monkeypatch.setattr("artmind.schema_validate.family_schema",
+                        lambda d, **kw: ROLES_SCHEMA if d == "ops" else NO_ROLES_SCHEMA)
+    monkeypatch.setattr("artmind.data_model.require_current", lambda *a, **k: None)
+    calls = []
+    monkeypatch.setattr("artmind.twins.sweep", lambda domains, dry_run=False: calls.append((domains, dry_run)) or {})
+    refresh.run_twin_checks()
+    assert calls == [(["ops"], False)]
+
+
+def test_run_twin_checks_skips_while_the_data_model_is_behind(monkeypatch, tmp_path):
+    import paths
+    from artmind import data_model
+    from artmind.catalogue import refresh
+
+    (tmp_path / "ops_schema.yaml").write_text("entity_types: {}\n")
+    monkeypatch.setattr(paths, "DOMAIN_SCHEMAS_DIR", tmp_path)
+    monkeypatch.setattr("artmind.schema_validate.family_schema", lambda d, **kw: ROLES_SCHEMA)
+
+    def behind(*a, **k):
+        raise data_model.DataModelBehind("behind")
+
+    monkeypatch.setattr(data_model, "require_current", behind)
+    calls = []
+    monkeypatch.setattr("artmind.twins.sweep", lambda *a, **k: calls.append(a))
+    assert refresh.run_twin_checks() == []
+    assert calls == []
+
+
+def test_a_failing_sweep_is_logged_not_raised_and_the_next_domain_still_runs(monkeypatch, tmp_path):
+    import paths
+    from artmind.catalogue import refresh
+
+    for name in ("a_schema.yaml", "b_schema.yaml"):
+        (tmp_path / name).write_text("entity_types: {}\n")
+    monkeypatch.setattr(paths, "DOMAIN_SCHEMAS_DIR", tmp_path)
+    monkeypatch.setattr("artmind.schema_validate.family_schema", lambda d, **kw: ROLES_SCHEMA)
+    monkeypatch.setattr("artmind.data_model.require_current", lambda *a, **k: None)
+    seen = []
+
+    def sweep(domains, dry_run=False):
+        seen.append(domains)
+        if domains == ["a"]:
+            raise RuntimeError("neo4j down")
+        return {}
+
+    monkeypatch.setattr("artmind.twins.sweep", sweep)
+    refresh.run_twin_checks()
+    assert seen == [["a"], ["b"]]
+
+
+def test_start_twin_checks_starts_once(monkeypatch):
+    from artmind.catalogue import refresh
+
+    monkeypatch.setattr(refresh, "_twin_thread", None)
+    monkeypatch.setattr(refresh, "TWIN_CHECK_FIRST_S", 3600.0)
+    try:
+        assert refresh.start_twin_checks() is True
+        assert refresh.start_twin_checks() is False
+    finally:
+        monkeypatch.setattr(refresh, "_twin_thread", None)
