@@ -107,13 +107,13 @@ def identity_refusal(
             has_occasion = True
             tokens.add(split_occasion(name)[1])
     if has_occasion and mode == "link":
-        from artmind.twins import token_contains
+        from artmind.twins import token_contains, token_interval
 
         family = canonical[2].split(".")[0]
         if any(m[1] != canonical[1] or m[2].split(".")[0] != family for m in members):
             return "identity:occasion (link across classes)"
         canonical_token = split_occasion(canonical[0])[1]
-        if canonical_token is None:
+        if canonical_token is None or token_interval(canonical_token) is None:
             return "identity:occasion (link needs a dated canonical)"
         for member in members:
             token = split_occasion(member[0])[1]
@@ -303,8 +303,10 @@ def approval_effect(planned: list[dict]) -> Effect:
         changes=changes,
         stale_topics=topics_touching(entity_keys=keys),
         reversible=True,
-        undo="remove the group from same_as.yaml, then artmind projection rebuild"
-             + (f" --domain {domains[0]}" if len(domains) == 1 else ""),
+        undo=("artmind sameas unlink --member KEY, for each linked member" if links and not merges else
+              "remove the group from same_as.yaml, then artmind projection rebuild"
+              + (f" --domain {domains[0]}" if len(domains) == 1 else "")
+              + ("; a linked member: artmind sameas unlink --member KEY" if links else "")),
         travels=True, records=[vault_ref(RELATIVE.same_as)],
     )
 
@@ -455,6 +457,8 @@ def unlink(member: str, *, dry_run: bool = False) -> dict:
     groups = same_as.load_groups()
     link = same_as.link_canonicals()
     target = next((g for g in groups if g[0] in link and member_key in g[1:]), None) if member_key else None
+    if target is None and member_key in link:
+        raise ValueError(f"{member!r} is the canonical of a link group; unlink each member instead")
     if target is None:
         raise ValueError(f"{member!r} is not a member of a link group in same_as.yaml")
     canonical = target[0]

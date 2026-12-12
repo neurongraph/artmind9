@@ -46,3 +46,31 @@ def test_an_unknown_mode_is_a_merge_group_with_a_warning(tmp_path):
     path.write_text(LINKED.replace("mode: link", "mode: fold"), encoding="utf-8")
     assert same_as.link_canonicals(path) == set()
     assert same_as.load_groups(path)[0] == [C, M]
+
+
+def test_a_link_group_dropped_by_validation_leaves_no_link_canonical(tmp_path):
+    """A merge group claims X first; a later `mode: link` group on the same canonical is dropped, and X must not
+    stay in the link set (the surviving merge group would be planned as links)."""
+    text = """groups:
+  - canonical: "a|C|d"
+    members: ["a|C|d", "b|C|d"]
+  - canonical: "a|C|d"
+    mode: link
+    members: ["a|C|d", "c|C|d"]
+"""
+    a = ("a", "C", "d")
+    assert same_as.parse_groups(text) == [[a, ("b", "C", "d")]]
+    assert same_as.link_canonicals_from_text(text) == set()
+
+
+def test_link_then_merge_on_one_canonical_keeps_the_link_group():
+    text = """groups:
+  - canonical: "a|C|d"
+    mode: link
+    members: ["a|C|d", "b|C|d"]
+  - canonical: "a|C|d"
+    members: ["a|C|d", "c|C|d"]
+"""
+    a = ("a", "C", "d")
+    assert same_as.link_canonicals_from_text(text) == {a}
+    assert same_as.parse_groups(text) == [[a, ("b", "C", "d")]]

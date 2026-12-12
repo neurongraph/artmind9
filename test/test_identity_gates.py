@@ -392,3 +392,8 @@ def test_token_contains():
     assert token_contains("2026-Q3", "2026-08") and token_contains("2026-H2", "2026-Q4")
     assert not token_contains("2026-07", "2026-07") and not token_contains("2026-06", "2026-07-02")
     assert not token_contains("2026-07-02", "2026-07")
+
+
+def test_link_refuses_a_canonical_whose_token_does_not_parse(schema):
+    assert identity_refusal(("tennis~garbage", "ACTIVITY", "pj"), [("tennis#d-aaaaaaaaaa", "ACTIVITY", "pj")],
+                            mode="link") == "identity:occasion (link needs a dated canonical)"

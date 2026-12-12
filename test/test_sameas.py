@@ -467,3 +467,22 @@ def test_unlink_of_a_member_in_no_link_group_is_an_error():
          patch("artmind.same_as.link_canonicals", return_value=set()):
         with pytest.raises(ValueError, match="not a member of a link group"):
             sameas.unlink(sameas.key_string(LM))
+
+
+def test_unlink_of_a_canonical_says_to_unlink_each_member():
+    from artmind import sameas
+    with patch("artmind.same_as.load_groups", return_value=[[LC, LM]]), \
+         patch("artmind.same_as.link_canonicals", return_value={LC}):
+        with pytest.raises(ValueError, match="canonical of a link group; unlink each member instead"):
+            sameas.unlink(sameas.key_string(LC))
+
+
+def test_a_link_approval_undo_points_to_unlink(occasion_schema):
+    from artmind import sameas
+    prop = {"id": "pl", "status": "open", "mode": "link", "canonical": sameas.key_string(LC),
+            "members": [sameas.key_string(LC), sameas.key_string(LM)]}
+    with patch("artmind.sameas.get_proposal", return_value=prop), \
+         patch("artmind.same_as.load_groups", return_value=[]), \
+         patch("artmind.same_as.link_canonicals", return_value=set()):
+        result = approve_many(["pl"], dry_run=True)
+    assert "sameas unlink --member" in result["effect"]["undo"]

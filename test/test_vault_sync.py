@@ -803,7 +803,7 @@ def _patch_ingest_and_projection(monkeypatch, deferred_keys_by_doc=None, retract
     import artmind.ingest as ing
     import artmind.table2graph as t2g
 
-    calls = {"write_to_neo4j": [], "retract_document": [], "rebuild_in_batches": [], "rebuild_groups": [], "sweeps": []}
+    calls = {"write_to_neo4j": [], "retract_document": [], "rebuild_in_batches": [], "rebuild_groups": [], "rebuild_links": [], "sweeps": []}
 
     def _fake_write(doc_kg_dir, domain, defer_rebuild=False):
         calls["write_to_neo4j"].append((str(doc_kg_dir), domain))
@@ -818,6 +818,7 @@ def _patch_ingest_and_projection(monkeypatch, deferred_keys_by_doc=None, retract
     def _fake_rebuild_in_batches(keys, groups=None, link_canonicals=None):
         calls["rebuild_in_batches"].append(sorted(keys))
         calls["rebuild_groups"].append(groups)
+        calls["rebuild_links"].append(link_canonicals)
         return {"rebuilt": len(keys), "deleted": 0, "absent": 0, "keys": len(keys), "batches": 1}
 
     monkeypatch.setattr(ing, "_write_to_neo4j", _fake_write)
@@ -3272,6 +3273,36 @@ def test_sync_rebuilds_exactly_the_changed_groups_keys_with_the_committed_groups
     assert calls["rebuild_groups"] == [[[_key(k) for k in _ACME], [_key(k) for k in _FCA]]]
     assert (result["same_as_groups"], result["same_as_keys"]) == (1, 2)
     assert _bookmarks(repo) == (head, head)
+
+
+def _write_link_group(path, *group):
+    path.write_text("groups:\n  - canonical: \"%s\"\n    mode: link\n    members:\n%s\n" % (
+        group[0], "\n".join(f'      - "{m}"' for m in group)), encoding="utf-8")
+
+
+def test_classify_diff_sees_a_mode_only_flip(repo, monkeypatch):
+    path, base = _same_as_base(repo, monkeypatch, _ACME)
+    _write_link_group(path, *_ACME)
+    _commit_all(repo, "merge -> link")
+
+    plan = vs.classify_diff(repo, base, vs.head_sha(repo))
+
+    assert plan.same_as_keys == sorted(_key(k) for k in _ACME)
+    assert plan.same_as_groups == 2, "the merge version and the link version"
+
+
+def test_sync_passes_the_heads_link_canonicals_to_the_rebuild(repo, monkeypatch):
+    path, base = _same_as_base(repo, monkeypatch, _ACME)
+    _write_link_group(path, *_ACME)
+    _commit_all(repo, "merge -> link")
+    _write_groups(path, _ACME)   # an uncommitted flip back, which must not count
+    from artmind.vault import VaultLayout, write_state
+    write_state(VaultLayout(repo), {"last_synced_commit": base})
+    calls = _patch_ingest_and_projection(monkeypatch)
+
+    vs.sync(repo)
+
+    assert calls["rebuild_links"] == [{_key(_ACME[0])}]
 
 
 def test_sync_rebuilds_a_replayed_documents_whole_group(repo, monkeypatch):

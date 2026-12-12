@@ -863,10 +863,10 @@ def link_canonicals_at(vault_dir: Path, rev: str) -> set[tuple[str, str, str]]:
     return same_as.link_canonicals_from_text(_show(vault_dir, rev, rel), source=f"{rel} at {rev[:12]}")
 
 
-def _group_identity(group: list[tuple[str, str, str]]) -> tuple:
-    """A group as a comparable value: its canonical and its member set. Member
-    order in the file carries no meaning; which member is canonical does."""
-    return (group[0], tuple(sorted(group)))
+def _group_identity(group: list[tuple[str, str, str]], link: set | None = None) -> tuple:
+    """A group as a comparable value: its canonical, its member set and its mode. Member
+    order in the file carries no meaning; which member is canonical, and merge vs link, do."""
+    return (group[0], tuple(sorted(group)), "link" if link and group[0] in link else "merge")
 
 
 def _classify_same_as(
@@ -887,10 +887,12 @@ def _classify_same_as(
         return [], 0
     if not _diff_name_status(vault_dir, base, head, vault_dir / rel):
         return [], 0
-    before = {_group_identity(g) for g in same_as_groups_at(vault_dir, base)}
-    after = {_group_identity(g) for g in same_as_groups_at(vault_dir, head)}
+    base_link = link_canonicals_at(vault_dir, base)
+    head_link = link_canonicals_at(vault_dir, head)
+    before = {_group_identity(g, base_link) for g in same_as_groups_at(vault_dir, base)}
+    after = {_group_identity(g, head_link) for g in same_as_groups_at(vault_dir, head)}
     changed = [
-        members for _, members in sorted(before ^ after)
+        members for _, members, _mode in sorted(before ^ after)
         if any(_in_scope(key[2], domains) for key in members)
     ]
     keys = sorted({key for members in changed for key in members})

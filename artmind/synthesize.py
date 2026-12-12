@@ -160,13 +160,11 @@ def synthesize_key(
     observations alone never matches the rebuild's `_observation_set_hash`:
     the rebuild would discard the synthesis and the entity would read as
     "to synthesize" forever."""
+    from artmind import same_as
+
     if same_as_groups is None:
-        from artmind import same_as
-
         same_as_groups = same_as.load_groups()
-    from artmind import same_as as _same_as
-
-    member_keys, unit_of = projection.merge_unit(key, same_as_groups, _same_as.link_canonicals())
+    member_keys, unit_of = projection.merge_unit(key, same_as_groups, same_as.link_canonicals())
     key_str = key_string(key)
     with neo4j_session() as session:
         observations = session.execute_read(

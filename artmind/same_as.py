@@ -64,9 +64,9 @@ def _parse_key(value: str) -> tuple[str, str, str] | None:
     return (normalize_identity(name), entity_class.strip(), domain.strip())
 
 
-def validate_groups(
-    groups: list[list[tuple[str, str, str]]]
-) -> list[list[tuple[str, str, str]]]:
+def _validate_pairs(
+    pairs: list[tuple[list[tuple[str, str, str]], str]]
+) -> list[tuple[list[tuple[str, str, str]], str]]:
     """Drop overlap between groups rather than resolve it by closure.
 
     A key claimed by more than one group is a curation error, not a hint to
@@ -78,8 +78,8 @@ def validate_groups(
     a missed merge, which is visible and recoverable, not a failed commit.
     """
     claimed: set[tuple[str, str, str]] = set()
-    out: list[list[tuple[str, str, str]]] = []
-    for group in groups:
+    out: list[tuple[list[tuple[str, str, str]], str]] = []
+    for group, mode in pairs:
         canonical = group[0]
         if canonical in claimed:
             logger.warning(
@@ -99,8 +99,15 @@ def validate_groups(
         claimed.add(canonical)
         if len(kept) > 1:
             claimed.update(kept)
-            out.append(kept)
+            out.append((kept, mode))
     return out
+
+
+def validate_groups(
+    groups: list[list[tuple[str, str, str]]]
+) -> list[list[tuple[str, str, str]]]:
+    """`_validate_pairs` over groups that carry no mode."""
+    return [g for g, _ in _validate_pairs([(g, "merge") for g in groups])]
 
 
 def load_groups(path: Path | None = None) -> list[list[tuple[str, str, str]]]:
@@ -122,8 +129,14 @@ def load_groups(path: Path | None = None) -> list[list[tuple[str, str, str]]]:
     return parse_groups(text, source=str(target))
 
 
-def parse_groups(text: str | None, *, source: str = "same_as.yaml") -> list[list[tuple[str, str, str]]]:
-    """`load_groups` over the file's TEXT rather than its path.
+def parse_groups_with_modes(
+    text: str | None, *, source: str = "same_as.yaml"
+) -> list[tuple[list[tuple[str, str, str]], str]]:
+    """`load_groups` over the file's TEXT rather than its path, as `(group, mode)` pairs.
+
+    The one parse path: `mode` is `merge` or `link` per entry (an unknown mode is a merge, with a
+    warning), and the overlap rule of `validate_groups` runs on the pairs, so a mode never outlives its
+    group.
 
     `vault sync` hands this the file as committed at a revision (`git show
     <rev>:.artmind/same_as.yaml`) -- never the working tree (spec 2026-09-26
@@ -141,7 +154,7 @@ def parse_groups(text: str | None, *, source: str = "same_as.yaml") -> list[list
         logger.warning("same_as: {} is not a mapping with a 'groups' list; ignoring it", source)
         return []
 
-    groups: list[list[tuple[str, str, str]]] = []
+    pairs: list[tuple[list[tuple[str, str, str]], str]] = []
     for entry in raw.get("groups") or []:
         entry = entry or {}
         members = [_parse_key(m) for m in entry.get("members") or []]
@@ -158,8 +171,16 @@ def parse_groups(text: str | None, *, source: str = "same_as.yaml") -> list[list
             continue
         # Canonical first — the convention every consumer relies on.
         ordered = [canonical] + [m for m in members if m != canonical]
-        groups.append(ordered)
-    return validate_groups(groups)
+        mode = entry.get("mode") or "merge"
+        if mode not in GROUP_MODES:
+            logger.warning("same_as: unknown mode {!r}; the group is treated as a merge", mode)
+            mode = "merge"
+        pairs.append((ordered, mode))
+    return _validate_pairs(pairs)
+
+
+def parse_groups(text: str | None, *, source: str = "same_as.yaml") -> list[list[tuple[str, str, str]]]:
+    return [g for g, _ in parse_groups_with_modes(text, source=source)]
 
 
 #: `mode:` of a same-as group. `merge` (absent) folds same-(class, domain) members into the canonical;
@@ -167,35 +188,15 @@ def parse_groups(text: str | None, *, source: str = "same_as.yaml") -> list[list
 GROUP_MODES = ("merge", "link")
 
 
-def _raw_entries(text: str | None, source: str) -> list[dict]:
-    if not text:
-        return []
-    try:
-        raw = yaml.safe_load(text) or {}
-    except Exception as e:
-        logger.warning("same_as: could not parse {}: {}", source, e)
-        return []
-    return [e or {} for e in (raw.get("groups") or [])] if isinstance(raw, dict) else []
-
-
 def link_canonicals_from_text(text: str | None, *, source: str = "same_as.yaml") -> set[tuple[str, str, str]]:
-    """Canonicals of the groups whose `mode` is `link`, from the file's TEXT (`vault sync` reads it at a revision)."""
+    """Canonicals of the surviving groups whose `mode` is `link`, from the file's TEXT (`vault sync` reads it at a revision)."""
     return {g[0] for g in load_link_groups_from_text(text, source=source)}
 
 
 def load_link_groups_from_text(
     text: str | None, *, source: str = "same_as.yaml"
 ) -> list[list[tuple[str, str, str]]]:
-    wanted = set()
-    for entry in _raw_entries(text, source):
-        mode = entry.get("mode") or "merge"
-        if mode not in GROUP_MODES:
-            logger.warning("same_as: unknown mode {!r}; the group is treated as a merge", mode)
-            continue
-        if mode == "link" and entry.get("canonical"):
-            if key := _parse_key(entry["canonical"]):
-                wanted.add(key)
-    return [g for g in parse_groups(text, source=source) if g[0] in wanted]
+    return [g for g, mode in parse_groups_with_modes(text, source=source) if mode == "link"]
 
 
 def _read_text(target: Path) -> str:
