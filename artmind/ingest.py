@@ -4429,6 +4429,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
     from artmind.linking.check import Drops
     from artmind.observations import (
         build_observation, class_kind, filter_declared, normalize_identifier, declared_property_keys,
+        normalize_property_keys, property_key_rules,
     )
     from artmind.parts import candidates as part_candidates, classify, keys, members as part_members
     from artmind.schema_validate import class_identifier, class_identity
@@ -4436,30 +4437,64 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
     cands = part_candidates.candidates(nodes, body)
     drops = Drops()
     classified: dict[int, dict] = {}
-    for index, batch in enumerate(classify.batches(cands, body), start=1):
+    aliases, declared_keys = property_key_rules(schema)
+    counter = [0]
+
+    def as_list(answer):
+        """The answer as a list of parts, or None when its shape is wrong: a list, `{}` (nothing),
+        or a dict holding one list value (`{"parts": [...]}`)."""
+        if isinstance(answer, list):
+            return answer
+        if isinstance(answer, dict):
+            if not answer:
+                return []
+            lists = [v for v in answer.values() if isinstance(v, list)]
+            if len(answer) == 1 and len(lists) == 1:
+                return lists[0]
+        return None
+
+    def ask(batch: list) -> list:
         prompt = classify.prompt(batch, schema, body, context_block)
         digest = sha256(f"{prompt}\n{model}\n{classify.PARTS_PROMPT_VERSION}".encode("utf-8")).hexdigest()
         cache_file = Path(cache_dir) / "parts" / f"{digest}.json"
-        answer = None
         try:
             cached = json.loads(cache_file.read_text(encoding="utf-8"))
-            if isinstance(cached, dict) and "answer" in cached:
-                answer = cached["answer"]
+            if isinstance(cached, dict) and isinstance(cached.get("answer"), list):
+                return cached["answer"]
         except (OSError, ValueError):
             pass
-        if answer is None:
+        for attempt in (1, 2):  # a wrong shape is asked once more
+            counter[0] += 1
             try:
-                answer, ok = _llm_extract(f"parts_{index:02d}", model, prompt, debug_dir)
+                answer, ok = _llm_extract(f"parts_{counter[0]:02d}", model, prompt, debug_dir)
+            except _extraction.TruncatedAnswer as e:
+                if len(batch) == 1:
+                    raise _PartsFailed(
+                        f"part classification of {batch[0].path or 'a part'} was cut off even alone") from e
+                half = len(batch) // 2
+                return ask(batch[:half]) + ask(batch[half:])
             except Exception as e:
-                raise _PartsFailed(f"part classification batch {index} failed: {e}") from e
-            if not ok or not isinstance(answer, list):
-                raise _PartsFailed(f"part classification batch {index} failed or could not be read")
-            try:
-                cache_file.parent.mkdir(parents=True, exist_ok=True)
-                cache_file.write_text(json.dumps({"answer": answer}, ensure_ascii=False), encoding="utf-8")
-            except OSError as e:  # a cache, never a reason to fail the file
-                logger.warning("could not cache the part classification: {}", e)
-        got, batch_drops = classify.check(answer, batch, schema)
+                raise _PartsFailed(f"part classification failed: {e}") from e
+            if not ok:
+                raise _PartsFailed("part classification failed")
+            items = as_list(answer)
+            if items is not None:
+                break
+        else:
+            raise _PartsFailed("part classification answer could not be read")
+        try:
+            cache_file.parent.mkdir(parents=True, exist_ok=True)
+            cache_file.write_text(json.dumps({"answer": items}, ensure_ascii=False), encoding="utf-8")
+        except OSError as e:  # a cache, never a reason to fail the file
+            logger.warning("could not cache the part classification: {}", e)
+        return items
+
+    for batch in classify.batches(cands, body):
+        items = ask(batch)
+        for item in items:  # property aliases, as for any extracted property bag
+            if isinstance(item, dict) and isinstance(item.get("properties"), dict):
+                item["properties"] = normalize_property_keys(item["properties"], aliases, declared_keys)
+        got, batch_drops = classify.check(items, batch, schema)
         classified.update(got)
         drops.extend(batch_drops)
 
@@ -4474,15 +4509,19 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                               folder=folder, version=version, prior=keys.prior_titles(prior_observations))
     declared = declared_property_keys(schema)
     part_obs: list[dict] = []
+    unplaced = 0
     by_node: dict[int, dict] = {}
     seen: set[str] = set()
     for cand in cands:
         info = classified.get(cand.n)
         if info is None:
             continue
-        chunk = part_candidates.chunk_for(cand.start, chunks) or (chunks[0] if chunks else None)
+        chunk = part_candidates.chunk_for(cand.start, chunks)
         if chunk is None:
-            continue
+            chunk = chunks[0] if chunks else None
+            if chunk is None:
+                continue
+            unplaced += 1
         cls = info["class"]
         props, _ = filter_declared(dict(info["properties"]), cls, declared)
         entity = {"entity_class": cls, "_domain": domain,
@@ -4524,6 +4563,10 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
         rels.extend(member_rels)
         member_count += len(member_rels)
     counts = {"candidates": len(cands), "classified": len(part_obs), "members": member_count}
+    if unplaced:
+        counts["unplaced"] = unplaced
+        logger.warning("{}: {} part(s) lie outside every chunk's offsets and were placed in the first chunk",
+                       filename, unplaced)
     return new_obs, rels, counts, drops
 
 
@@ -5383,6 +5426,36 @@ def extract_kg(
                 rel["source_observation_id"], rel["target_observation_id"] = src, tgt
     if dropped_props:
         file_result["dropped_property_values"] = dropped_props
+    if linking:
+        # The document-scoped names this extraction proposed: distinct keys carrying a scope token.
+        from artmind.observations import SCOPE_SEP
+        from artmind.schema_validate import class_identity
+
+        file_result.pop("proposed_names", None)
+        # Names only: an undated occasion is document-keyed too, but it is not a name awaiting review.
+        scoped_keys = {o["key"] for o in all_observations
+                       if o.get("_scope") == "document" and SCOPE_SEP in o["key"].split("|", 1)[0]
+                       and class_identity(schema, o.get("entity_class") or "") == "name"}
+        if scoped_keys:
+            file_result["proposed_names"] = len(scoped_keys)
+
+    # ── an unchanged note may not shrink to nothing (spec 2026-10-18 §3.2) ────
+    # A model answering `[]` reports success, so the failed-step guard above
+    # cannot see it. Only for --reextract: the body is unchanged, so an empty
+    # answer over a non-empty one is a bad run, not a change to the note.
+    if stash is not None and not all_observations and not chunks_only:
+        prior = _staged_observation_count(doc_kg_dir)
+        if prior:
+            file_result["kg_error"] = (
+                f"Re-extraction of the unchanged document produced no observations; the previous "
+                f"{prior} are kept. Check the provider (llm_calls.log) and re-run."
+            )
+            logger.error("{}: {}", registered_path.name, file_result["kg_error"])
+            _restore_extraction_cache(stash, chunk_data_dir, doc_sha256)
+            return None
+
+    # ── the parts (spec 2026-12-10 §6.5), after the loss guard: a part never makes an empty
+    # entity extraction look whole ──
     structure_nodes = None
     file_result.pop("parts", None)
     if current_body is not None:
@@ -5419,34 +5492,6 @@ def extract_kg(
             if part_drops.counts:
                 document_drops.extend(part_drops)
                 _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
-    if linking:
-        # The document-scoped names this extraction proposed: distinct keys carrying a scope token.
-        from artmind.observations import SCOPE_SEP
-        from artmind.schema_validate import class_identity
-
-        file_result.pop("proposed_names", None)
-        # Names only: an undated occasion is document-keyed too, but it is not a name awaiting review.
-        scoped_keys = {o["key"] for o in all_observations
-                       if o.get("_scope") == "document" and SCOPE_SEP in o["key"].split("|", 1)[0]
-                       and class_identity(schema, o.get("entity_class") or "") == "name"}
-        if scoped_keys:
-            file_result["proposed_names"] = len(scoped_keys)
-
-    # ── an unchanged note may not shrink to nothing (spec 2026-10-18 §3.2) ────
-    # A model answering `[]` reports success, so the failed-step guard above
-    # cannot see it. Only for --reextract: the body is unchanged, so an empty
-    # answer over a non-empty one is a bad run, not a change to the note.
-    if stash is not None and not all_observations and not chunks_only:
-        prior = _staged_observation_count(doc_kg_dir)
-        if prior:
-            file_result["kg_error"] = (
-                f"Re-extraction of the unchanged document produced no observations; the previous "
-                f"{prior} are kept. Check the provider (llm_calls.log) and re-run."
-            )
-            logger.error("{}: {}", registered_path.name, file_result["kg_error"])
-            _restore_extraction_cache(stash, chunk_data_dir, doc_sha256)
-            return None
-
     # ── the summary tree (spec 2026-11-01 §1.2): every domain, after extraction ──
     # A chunk with no entry is retried by the next run (or `ingest summarise`); a
     # failure never fails the file.

@@ -11,6 +11,10 @@ from test_linking_extract_kg import run_extract  # noqa: F401
 
 SCHEMA = {**PART_SCHEMA, "domain": "journal"}
 
+# A linked entity, so a --reextract has entity observations (the loss guard looks only at those).
+MARA = "\nMara Quill signed it.\n"
+MENTION = {"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]}
+
 ANSWER = [
     {"p": "P4", "class": "POLICY_PROVISION", "type": "approval_threshold",
      "properties": {"amount": "£50,000", "control_code": "CTL-17"}},
@@ -92,7 +96,7 @@ def test_a_failed_batch_refuses_the_file_and_keeps_the_previous_staging(run_extr
             raise RuntimeError("provider down")
         return ANSWER
 
-    first = run_extract(POLICY, schema=SCHEMA, parts=parts, name="policy")
+    first = run_extract(POLICY + MARA, schema=SCHEMA, parts=parts, name="policy", call1=MENTION)
     before = (first.folder / "observations.json").read_bytes()
     cache = first.folder / "chunks" / first.file_result["sha256"]
     cached = sorted(p.name for p in (cache / "parts").iterdir())
@@ -112,7 +116,7 @@ def test_an_unreadable_batch_refuses_the_file(run_extract):
 
 
 def test_a_rerun_uses_the_cache_and_reextract_sets_it_aside(run_extract):
-    first = run_extract(POLICY, schema=SCHEMA, parts=ANSWER, name="policy")
+    first = run_extract(POLICY + MARA, schema=SCHEMA, parts=ANSWER, name="policy", call1=MENTION)
     assert first.parts_calls == 1
     files = list((first.folder / "chunks" / first.file_result["sha256"] / "parts").iterdir())
     assert len(files) == 1
@@ -139,3 +143,130 @@ def test_a_changed_title_in_a_new_version_gains_the_version(run_extract):
     keys = {o["_part_number"]: o["_key_identity"] for o in staged if o.get("_part_number")}
     assert keys["2.2"] == f"{folder}#2.2@2"
     assert keys["2.1"] == "ctl17"
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────
+
+def _numbers(prompt):
+    import re
+
+    return [int(n) for n in re.findall(r"^P(\d+) \[", prompt, re.M)]
+
+
+def _answer_for(prompt):
+    shown = set(_numbers(prompt))
+    return [a for a in ANSWER if int(a["p"][1:]) in shown]
+
+
+def test_the_loss_guard_ignores_parts(run_extract):
+    text = POLICY + "\nMara Quill signed it.\n"
+    state = {"empty": False}
+
+    def call1_for(chunk):
+        if state["empty"]:
+            return {}
+        return {"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]}
+
+    first = run_extract(text, schema=SCHEMA, parts=ANSWER, call1_for=call1_for, name="policy")
+    assert first.staged is not None
+    before = (first.folder / "observations.json").read_bytes()
+    state["empty"] = True
+    first.file_result["reextract"] = True
+    assert ing.extract_kg(first.file_result, "journal", max_workers=1) is None
+    assert "no observations" in first.file_result["kg_error"]
+    assert (first.folder / "observations.json").read_bytes() == before
+
+
+def test_a_wrapped_or_empty_answer_is_read(run_extract):
+    wrapped = run_extract(POLICY, schema=SCHEMA, parts={"parts": ANSWER}, name="w")
+    assert wrapped.staged is not None and wrapped.file_result["parts"]["classified"] == 4
+    for name, empty in (("e1", {}), ("e2", [])):
+        result = run_extract(POLICY, schema=SCHEMA, parts=empty, name=name)
+        assert result.staged is not None and result.file_result["parts"]["classified"] == 0
+
+
+def test_a_wrong_shape_is_retried_once(run_extract):
+    calls = []
+
+    def parts(prompt):
+        calls.append(1)
+        return "oops" if len(calls) == 1 else ANSWER
+
+    result = run_extract(POLICY, schema=SCHEMA, parts=parts, name="policy")
+    assert result.staged is not None and len(calls) == 2
+    assert result.file_result["parts"]["classified"] == 4
+
+
+def test_a_wrong_shape_twice_refuses_and_caches_nothing(run_extract):
+    result = run_extract(POLICY, schema=SCHEMA, parts=lambda prompt: "oops", name="policy")
+    assert result.staged is None and "part classification" in result.file_result["kg_error"]
+    cache = result.folder / "chunks" / result.file_result["sha256"] / "parts"
+    assert not cache.exists() or not list(cache.iterdir())
+
+
+def test_a_truncated_batch_is_split_in_half(run_extract):
+    from artmind.extraction import TruncatedAnswer
+
+    def parts(prompt):
+        if len(_numbers(prompt)) > 4:
+            raise TruncatedAnswer("parts")
+        return _answer_for(prompt)
+
+    result = run_extract(POLICY, schema=SCHEMA, parts=parts, name="policy")
+    assert result.staged is not None and result.parts_calls == 3
+    assert result.file_result["parts"] == {"candidates": 8, "classified": 4, "members": 3}
+
+
+def test_a_truncated_single_candidate_refuses_the_file(run_extract):
+    from artmind.extraction import TruncatedAnswer
+
+    def parts(prompt):
+        raise TruncatedAnswer("parts")
+
+    result = run_extract(POLICY, schema=SCHEMA, parts=parts, name="policy")
+    assert result.staged is None and "part classification" in result.file_result["kg_error"]
+
+
+def test_unplaced_candidates_are_counted_and_warned(run_extract, monkeypatch):
+    from loguru import logger
+
+    import artmind.parts.candidates as pc
+
+    monkeypatch.setattr(pc, "chunk_for", lambda start, chunks: None)
+    seen = []
+    sink = logger.add(lambda m: seen.append(str(m)), level="WARNING")
+    try:
+        result = run_extract(POLICY, schema=SCHEMA, parts=ANSWER, name="policy")
+    finally:
+        logger.remove(sink)
+    assert result.file_result["parts"]["unplaced"] == 4
+    assert sum("first chunk" in m for m in seen) == 1
+
+
+def test_property_aliases_apply_to_an_answer(run_extract):
+    schema = {**SCHEMA, "property_aliases": {"ceiling": "amount"}}
+    answer = [{"p": "P5", "class": "POLICY_PROVISION", "properties": {"ceiling": "£50,000"}}]
+    result = run_extract(POLICY, schema=schema, parts=answer, name="policy")
+    part = next(o for o in result.observations if o.get("_part_number") == "2.2")
+    assert part["amount"] == "£50,000"
+
+
+def test_a_part_is_dated_like_any_observation_of_a_dated_document(run_extract):
+    text = POLICY + "\nMara Quill signed it.\n"
+    result = run_extract(text, schema=SCHEMA, parts=ANSWER, name="policy", document_date="2025-03-10",
+                         call1={"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]})
+    part = next(o for o in result.observations if o.get("_part_number") == "2.2")
+    mara = next(o for o in result.observations if o["name"] == "Mara Quill")
+
+    def dates(o):
+        return {k: v for k, v in o.items() if k.startswith(("_valid", "_doc_valid"))}
+
+    assert dates(part) == dates(mara) and part["_valid_from"] == "2025-03-10"
+
+
+def test_call_one_never_offers_a_part_class(run_extract):
+    result = run_extract(POLICY, schema=SCHEMA, parts=ANSWER, name="policy")
+    call1 = [p for kind, p in result.prompts if kind == "call1"]
+    assert call1
+    for prompt in call1:
+        assert "POLICY_PROVISION" not in prompt and "REQUIRED_DOCUMENTS" not in prompt
