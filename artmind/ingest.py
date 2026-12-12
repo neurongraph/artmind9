@@ -4264,6 +4264,8 @@ def _build_observations(
         for key in ("_vocabulary_id", "_scope", "_derivation", "_described"):
             if entity.get(key) not in (None, ""):
                 observation[key] = entity[key]
+        if key_identity:  # an identifier-keyed entity is never document-scoped (retime and rekey agree)
+            observation.pop("_scope", None)
         # A deadline or review date is its own field, never the fact's valid time (spec §4).
         if fact.due:
             observation["_due"] = fact.due
@@ -4409,6 +4411,120 @@ def _date_counts_line(counts: dict) -> str:
 
 class _ChunksOnly(Exception):
     """Internal: leaves a fail-open `try` block that a chunks-only domain skips."""
+
+
+class _PartsFailed(Exception):
+    """A part classification batch that failed or could not be read (the file is refused)."""
+
+
+def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict, chunks: list[dict],
+                 observations: list[dict], prior_observations: list[dict], folder: str, title: str,
+                 filename: str, cache_dir: Path, model: str, debug_dir: Path, context_block: str):
+    """The document's parts (spec 2026-12-10 §6.5, §7.3): one classification call per batch of
+    candidates (answers cached in `cache_dir`), code-built observations keyed by identifier,
+    number or path, and the members of each classified titled list.
+
+    Returns `(new_observations, new_relationships, counts, drops)`; raises `_PartsFailed` when a
+    batch fails or its answer cannot be read."""
+    from artmind.linking.check import Drops
+    from artmind.observations import (
+        build_observation, class_kind, filter_declared, normalize_identifier, declared_property_keys,
+    )
+    from artmind.parts import candidates as part_candidates, classify, keys, members as part_members
+    from artmind.schema_validate import class_identifier, class_identity
+
+    cands = part_candidates.candidates(nodes, body)
+    drops = Drops()
+    classified: dict[int, dict] = {}
+    for index, batch in enumerate(classify.batches(cands, body), start=1):
+        prompt = classify.prompt(batch, schema, body, context_block)
+        digest = sha256(f"{prompt}\n{model}\n{classify.PARTS_PROMPT_VERSION}".encode("utf-8")).hexdigest()
+        cache_file = Path(cache_dir) / "parts" / f"{digest}.json"
+        answer = None
+        try:
+            cached = json.loads(cache_file.read_text(encoding="utf-8"))
+            if isinstance(cached, dict) and "answer" in cached:
+                answer = cached["answer"]
+        except (OSError, ValueError):
+            pass
+        if answer is None:
+            try:
+                answer, ok = _llm_extract(f"parts_{index:02d}", model, prompt, debug_dir)
+            except Exception as e:
+                raise _PartsFailed(f"part classification batch {index} failed: {e}") from e
+            if not ok or not isinstance(answer, list):
+                raise _PartsFailed(f"part classification batch {index} failed or could not be read")
+            try:
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(json.dumps({"answer": answer}, ensure_ascii=False), encoding="utf-8")
+            except OSError as e:  # a cache, never a reason to fail the file
+                logger.warning("could not cache the part classification: {}", e)
+        got, batch_drops = classify.check(answer, batch, schema)
+        classified.update(got)
+        drops.extend(batch_drops)
+
+    by_n = {c.n: c for c in cands}
+    identifiers: dict[int, str | None] = {}
+    for n, info in classified.items():
+        ident_key = class_identifier(schema, info["class"])
+        identifiers[n] = normalize_identifier(info["properties"].get(ident_key)) if ident_key else None
+    doc_identity = keys.document_identity(schema, title, filename, folder)
+    version = int(document.get("version") or 1)
+    key_of = keys.assign_keys(cands, nodes, identifiers=identifiers, doc_identity=doc_identity,
+                              folder=folder, version=version, prior=keys.prior_titles(prior_observations))
+    declared = declared_property_keys(schema)
+    part_obs: list[dict] = []
+    by_node: dict[int, dict] = {}
+    seen: set[str] = set()
+    for cand in cands:
+        info = classified.get(cand.n)
+        if info is None:
+            continue
+        chunk = part_candidates.chunk_for(cand.start, chunks) or (chunks[0] if chunks else None)
+        if chunk is None:
+            continue
+        cls = info["class"]
+        props, _ = filter_declared(dict(info["properties"]), cls, declared)
+        entity = {"entity_class": cls, "_domain": domain,
+                  "name": cand.name}
+        if info.get("type"):
+            entity["type"] = info["type"]
+        identity = key_of[cand.n]
+        obs = build_observation(
+            entity, canonical_name=cand.name, domain_props=props, doc_id=document["id"], doc_version=version,
+            chunk_id=chunk["id"], kind=class_kind(schema, cls), doc_valid_from=document.get("_valid_from"),
+            valid_to=document.get("_valid_to"), doc_valid_to=document.get("_valid_to"),
+            valid_time_source=document.get("_valid_time_source"),
+            valid_precision=_document_precision(document, schema),
+            identity_kind=class_identity(schema, cls), identity=identity,
+        )
+        obs["_key_identity"] = identity
+        obs["_part_kind"] = cand.kind
+        obs["_part_path"] = cand.path
+        obs["_span_start"], obs["_span_end"] = cand.start, cand.end
+        if cand.number:
+            obs["_part_number"] = cand.number
+        if obs["id"] in seen:
+            continue
+        seen.add(obs["id"])
+        part_obs.append(obs)
+        by_node[cand.node_id] = obs
+
+    new_obs = list(part_obs)
+    rels: list[dict] = []
+    member_count = 0
+    for cand in cands:
+        obs = by_node.get(cand.node_id)
+        if obs is None or cand.kind != "titled_list":
+            continue
+        member_obs, member_rels = part_members.members(
+            obs, cand, nodes, body, [*observations, *part_obs], folder=folder, version=version,
+            classified=by_node)
+        new_obs.extend(member_obs)
+        rels.extend(member_rels)
+        member_count += len(member_rels)
+    counts = {"candidates": len(cands), "classified": len(part_obs), "members": member_count}
+    return new_obs, rels, counts, drops
 
 
 def extract_kg(
@@ -5267,6 +5383,42 @@ def extract_kg(
                 rel["source_observation_id"], rel["target_observation_id"] = src, tgt
     if dropped_props:
         file_result["dropped_property_values"] = dropped_props
+    structure_nodes = None
+    file_result.pop("parts", None)
+    if current_body is not None:
+        # The document's structure tree (spec 2026-12-10 §6.2), parsed once: staged below and read
+        # by the parts step.
+        from artmind import structure
+
+        structure_nodes = structure.parse(current_body)
+    if linking and structure_nodes is not None:
+        from artmind.parts.classify import part_classes
+
+        if part_classes(schema):
+            try:
+                prior_rows = json.loads((doc_kg_dir / "observations.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                prior_rows = []
+            try:
+                part_obs, part_rels, part_counts, part_drops = _stage_parts(
+                    structure_nodes, current_body, schema=schema, domain=domain, document=document,
+                    chunks=all_chunks, observations=all_observations,
+                    prior_observations=prior_rows if isinstance(prior_rows, list) else [],
+                    folder=doc_kg_dir.name, title=str(meta.get("title") or registered_path.stem),
+                    filename=registered_path.name, cache_dir=chunk_data_dir, model=text_model,
+                    debug_dir=llm_debug_dir, context_block=_document_context(1),
+                )
+            except _PartsFailed as exc:
+                file_result["kg_error"] = f"{registered_path.name}: {exc}; the staged extraction is unchanged."
+                logger.error("{}", file_result["kg_error"])
+                _restore_extraction_cache(stash, chunk_data_dir, doc_sha256)
+                return None
+            all_observations.extend(part_obs)
+            all_relationships.extend(part_rels)
+            file_result["parts"] = part_counts
+            if part_drops.counts:
+                document_drops.extend(part_drops)
+                _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
     if linking:
         # The document-scoped names this extraction proposed: distinct keys carrying a scope token.
         from artmind.observations import SCOPE_SEP
@@ -5325,11 +5477,11 @@ def extract_kg(
         "observations.json": all_observations,
     }
     staged_files[summary_tree.SUMMARIES_FILE] = summaries
-    if current_body is not None:
+    if structure_nodes is not None:
         # The document's structure tree (spec 2026-12-10 §6.2): spans and labels, no body text.
         from artmind import structure
 
-        staged_files[structure.STRUCTURE_FILE] = structure.to_json(structure.parse(current_body))
+        staged_files[structure.STRUCTURE_FILE] = structure.to_json(structure_nodes)
     if context_summary is not None:
         # Written here, with the extraction it served, not when it was made: a
         # refused extraction leaves the staging folder as it was.

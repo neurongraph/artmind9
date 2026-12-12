@@ -109,3 +109,12 @@ def test_table2graph_keys_by_a_declared_identifier():
     people = [o for o in staged["observations"] if o["entity_class"] == "PERSON" and o.get("talent_id")]
     assert people and all(o["key"] == f"{normalize_identifier(o['talent_id'])}|PERSON|perf" for o in people)
     assert all(o["_key_identity"] == normalize_identifier(o["talent_id"]) for o in people)
+
+
+def test_an_identifier_keyed_observation_carries_no_document_scope():
+    entity = {"id": "e1", "name": "Payment to Acme", "entity_class": "TRANSACTION",
+              "chunk_id": "doc1_001", "doc_id": "doc1", "_domain": "bank", "_scope": "document"}
+    observations, _ = ing._build_observations(
+        [entity], [{"id": "e1", "properties": {"transaction_id": "TX-0042"}}], {}, SCHEMA, DOCUMENT,
+        scope_token="d-0123456789")
+    assert observations[0]["key"] == "tx42|TRANSACTION|bank" and "_scope" not in observations[0]
