@@ -227,3 +227,42 @@ def test_a_failed_transcription_fails_the_conversion(ingest_env, monkeypatch):
     monkeypatch.setattr("artmind.audio_convert.convert_audio", boom)
     body, info = ing._convert_binary_via_docling(memo, "model", key="memo")
     assert body is None and info["status"] == "failed"
+
+
+# ── html: converted in-process, never through the docling CLI ─────────────────
+
+
+@pytest.mark.parametrize("name", ["page.html", "page.htm"])
+def test_html_is_converted_in_process_not_by_the_docling_cli(ingest_env, monkeypatch, name):
+    vault, source = ingest_env
+    page = source.with_name(name)
+    page.write_text("<html><body><p>Hello.</p></body></html>", encoding="utf-8")
+    monkeypatch.setattr(ing, "run_command", lambda *a, **k: pytest.fail("the docling CLI must not run for html"))
+    seen = {}
+
+    def fake_convert(path, md_file):
+        seen["path"] = path
+        md_file.write_text("Hello.\n", encoding="utf-8")
+        return {}
+
+    monkeypatch.setattr("artmind.html_convert.convert_html", fake_convert)
+
+    body, info = ing._convert_binary_via_docling(page, "model", key="page")
+
+    assert seen["path"] == page
+    assert body == "Hello.\n"
+    assert info["conversion"]["page_check"] == "skipped"
+    assert not (ing.MARKDOWNS_DIR / "page.json").exists()
+
+
+def test_a_failed_html_conversion_fails_the_conversion(ingest_env, monkeypatch):
+    vault, source = ingest_env
+    page = source.with_name("page.html")
+    page.write_text("<p>x</p>", encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("bad html")
+
+    monkeypatch.setattr("artmind.html_convert.convert_html", boom)
+    body, info = ing._convert_binary_via_docling(page, "model", key="page")
+    assert body is None and info["status"] == "failed"
