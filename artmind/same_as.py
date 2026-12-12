@@ -162,14 +162,77 @@ def parse_groups(text: str | None, *, source: str = "same_as.yaml") -> list[list
     return validate_groups(groups)
 
 
-def save_groups(groups: list[list[tuple[str, str, str]]], path: Path | None = None) -> None:
-    """Write curated groups back to `same_as.yaml`. `group[0]` is canonical,
-    matching `load_groups`'s convention exactly, so a round-trip is stable."""
+#: `mode:` of a same-as group. `merge` (absent) folds same-(class, domain) members into the canonical;
+#: `link` keeps every member as its own Entity joined by SAME_AS (undated occasion twins, P7b).
+GROUP_MODES = ("merge", "link")
+
+
+def _raw_entries(text: str | None, source: str) -> list[dict]:
+    if not text:
+        return []
+    try:
+        raw = yaml.safe_load(text) or {}
+    except Exception as e:
+        logger.warning("same_as: could not parse {}: {}", source, e)
+        return []
+    return [e or {} for e in (raw.get("groups") or [])] if isinstance(raw, dict) else []
+
+
+def link_canonicals_from_text(text: str | None, *, source: str = "same_as.yaml") -> set[tuple[str, str, str]]:
+    """Canonicals of the groups whose `mode` is `link`, from the file's TEXT (`vault sync` reads it at a revision)."""
+    return {g[0] for g in load_link_groups_from_text(text, source=source)}
+
+
+def load_link_groups_from_text(
+    text: str | None, *, source: str = "same_as.yaml"
+) -> list[list[tuple[str, str, str]]]:
+    wanted = set()
+    for entry in _raw_entries(text, source):
+        mode = entry.get("mode") or "merge"
+        if mode not in GROUP_MODES:
+            logger.warning("same_as: unknown mode {!r}; the group is treated as a merge", mode)
+            continue
+        if mode == "link" and entry.get("canonical"):
+            if key := _parse_key(entry["canonical"]):
+                wanted.add(key)
+    return [g for g in parse_groups(text, source=source) if g[0] in wanted]
+
+
+def _read_text(target: Path) -> str:
+    try:
+        return target.read_text(encoding="utf-8") if target.exists() else ""
+    except OSError:
+        return ""
+
+
+def link_canonicals(path: Path | None = None) -> set[tuple[str, str, str]]:
+    """Canonicals of the groups whose `mode` is `link` (after `validate_groups`)."""
+    return {g[0] for g in load_link_groups(path)}
+
+
+def load_link_groups(path: Path | None = None) -> list[list[tuple[str, str, str]]]:
     target = path or SAME_AS_PATH
+    return load_link_groups_from_text(_read_text(target), source=str(target))
+
+
+def save_groups(
+    groups: list[list[tuple[str, str, str]]], path: Path | None = None, *, link: set | None = None
+) -> None:
+    """Write curated groups back to `same_as.yaml`. `group[0]` is canonical,
+    matching `load_groups`'s convention exactly, so a round-trip is stable.
+
+    `link`: canonicals whose group is written `mode: link`. None keeps the file's current link
+    canonicals, so a caller that knows nothing of links never turns one into a merge."""
+    target = path or SAME_AS_PATH
+    link = link_canonicals(target) if link is None else set(link)
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "groups": [
-            {"canonical": key_string(group[0]), "members": [key_string(m) for m in group]}
+            {
+                "canonical": key_string(group[0]),
+                **({"mode": "link"} if group[0] in link else {}),
+                "members": [key_string(m) for m in group],
+            }
             for group in groups
         ]
     }
