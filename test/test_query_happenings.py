@@ -122,7 +122,7 @@ def test_domain_scope_on_every_entity_and_with_in_exists(monkeypatch):
         assert gq.domain_predicate(var) in cypher
     assert cypher.count(gq.domain_predicate("e")) == 2      # the SAME_AS branch and the type branch
     assert cypher.count(gq.domain_predicate("n")) == 2      # participants and places
-    assert "EXISTS { MATCH (e)-[:RELATES_TO]-(:Entity {_id: $withId}) }" in cypher
+    assert "EXISTS { MATCH (e)-[r:RELATES_TO]-(:Entity {_id: $withId}) WHERE $inferred OR" in cypher
 
 
 def test_hit_limit_reached_is_reported(monkeypatch):

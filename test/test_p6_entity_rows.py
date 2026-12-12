@@ -64,3 +64,23 @@ def test_part_place_only_for_part_entities():
     assert gq.part_place({"name": "x"}) is None
     assert gq.part_place({"_part_number": "4.2", "_part_kind": "clause"}) == \
         {"number": "4.2", "path": None, "kind": "clause"}
+
+
+def test_null_counts_are_dropped_from_pattern_rows(monkeypatch):
+    rows3 = [{"entityData": {"name": "H"}, "doc_sources": [], "source_documents": [], "connections": [
+        {"rel_type": "K", "role": None, "derivation": "stated",
+         "properties": {"observation_count": 1, "doc_count": 1, "stated_count": None, "inferred_count": None}},
+        {"rel_type": "K", "role": "who", "derivation": "stated",
+         "properties": {"observation_count": 1, "doc_count": 1, "stated_count": 2, "inferred_count": None}}]}]
+    monkeypatch.setattr(gq, "_run_read_query", lambda c, p: rows3)
+    out = gq.execute_pattern("d", "pattern3", entityNameList=["H"])
+    props = [c["properties"] for c in out["rows"][0]["connections"]]
+    assert props[0] == {"observation_count": 1, "doc_count": 1}
+    assert props[1] == {"observation_count": 1, "doc_count": 1, "stated_count": 2}
+
+
+def test_hierarchy_via_and_candidates_carry_role():
+    q = gq._hierarchy_level_query("down")
+    assert "r.role AS role" in q
+    import inspect
+    assert "r.role AS role" in inspect.getsource(gq.hierarchy_edge_candidates)

@@ -1499,6 +1499,22 @@ def execute_pattern(
         summaries = list(docs.values())
     else:
         summaries = None
+    for r in rows:  # a count that is absent is left out, like entity-context's
+        if not isinstance(r, dict):
+            continue
+        for conn in r.get("connections") or []:
+            if isinstance(conn, dict):
+                for key in ("properties", "rel_properties"):
+                    bag = conn.get(key)
+                    if isinstance(bag, dict):
+                        for k in ("stated_count", "inferred_count"):
+                            if bag.get(k) is None:
+                                bag.pop(k, None)
+        bag = r.get("relProps")
+        if isinstance(bag, dict):
+            for k in ("stated_count", "inferred_count"):
+                if k in bag and bag[k] is None:
+                    bag.pop(k)
     for r in rows:  # a part entity says where it sits; the text stays with `query part`
         place = part_place(r.get("entityData")) if isinstance(r, dict) else None
         if place:
@@ -2521,8 +2537,8 @@ def timeline(
 
 
 #: Participant / place classes one hop from a happening, kept when the schema declares them.
-HAPPENING_PEOPLE_CLASSES = ("PERSON",)
-HAPPENING_PLACE_CLASSES = ("LOCATION", "PLACE")
+HAPPENING_PEOPLE_CLASSES = ("PERSON",)  # legacy: removed in P8
+HAPPENING_PLACE_CLASSES = ("LOCATION", "PLACE")  # legacy: removed in P8
 #: Names / ids a full happening row lists at most per list (distinct, sorted).
 _HAPPENING_LIST_CAP = 20
 #: Full-text hits read from `entity_name_ft`; at this many the rows may be incomplete.
@@ -2558,7 +2574,7 @@ WITH scanned, COLLECT {{
   WHERE ($inferred OR {stated_e})
     AND ($from_ IS NULL OR (NOT undated AND e._valid_from >= $from_))
     AND ($to IS NULL OR (NOT undated AND e._valid_from <= $to))
-    AND ($withId IS NULL OR EXISTS {{ MATCH (e)-[:RELATES_TO]-(:Entity {{_id: $withId}}) }})
+    AND ($withId IS NULL OR EXISTS {{ MATCH (e)-[r:RELATES_TO]-(:Entity {{_id: $withId}}) WHERE $inferred OR {stated_r} }})
   RETURN e ORDER BY undated, e._valid_from, e._valid_time_of_day, e.name
 }} AS matched
 RETURN scanned, size(matched) AS rows_total,
@@ -2614,7 +2630,7 @@ def happenings(
     where` edges when a domain's schema declares roles; otherwise the class lists.
     """
     from artmind import hints
-    from artmind.schema_validate import classes_with_identity, declares_roles, family_schema
+    from artmind.schema_validate import classes_with_identity, family_schema
     from artmind.topics.grid import count_subject
     from artmind.vector_query import _expand
 
@@ -2625,10 +2641,8 @@ def happenings(
         raise ValueError("--match contains no searchable text")
     occasion: set[str] = set()
     declared: set[str] = set()
-    by_role = False
     for domain in domains:
         schema = family_schema(domain)  # a family root carries its children's classes
-        by_role = by_role or declares_roles(schema)
         declared.update((schema.get("entity_types") or {}) if isinstance(schema, dict) else {})
         for cls in classes_with_identity(schema, "occasion"):
             try:
@@ -2654,12 +2668,12 @@ def happenings(
         "from_": from_, "to": to, "withId": with_id, "limit": limit, "width": 7 if by == "month" else 4,
         "inferred": inferred,
     }
-    if by_role:
-        people_where, places_where = "r.role = 'who'", "r.role = 'where'"
-    else:  # legacy: removed in P8
-        params["people"] = [c for c in HAPPENING_PEOPLE_CLASSES if c in declared]  # legacy: removed in P8
-        params["places"] = [c for c in HAPPENING_PLACE_CLASSES if c in declared]  # legacy: removed in P8
-        people_where, places_where = "n.entity_class IN $people", "n.entity_class IN $places"  # legacy: removed in P8
+    # Per edge: a role wins; an edge with no role (open mode, an older domain, a schema
+    # that declares none) falls back to the class lists. A call may span both kinds of domain.
+    params["people"] = [c for c in HAPPENING_PEOPLE_CLASSES if c in declared]  # legacy: removed in P8
+    params["places"] = [c for c in HAPPENING_PLACE_CLASSES if c in declared]  # legacy: removed in P8
+    people_where = "(r.role = 'who' OR (r.role IS NULL AND n.entity_class IN $people))"  # legacy: removed in P8
+    places_where = "(r.role = 'where' OR (r.role IS NULL AND n.entity_class IN $places))"  # legacy: removed in P8
     cypher = _HAPPENINGS.format(people_where=people_where, places_where=places_where,
                                 stated_e=stated_predicate("e"), stated_r=stated_predicate("r"),
                                 scope_h=domain_predicate("h"), scope_e=domain_predicate("e"),
@@ -3500,7 +3514,8 @@ def _hierarchy_level_query(direction: str) -> str:
       AND (   (r.rel_type IN $childOf  AND {child_match})
            OR (r.rel_type IN $parentOf AND {parent_match}))
       AND ($nodeLabels IS NULL OR any(l IN labels(c) WHERE l IN $nodeLabels))
-    RETURN pid AS parent_id, c {{._id, .name, .entity_class}} AS node, r.rel_type AS via
+    RETURN pid AS parent_id, c {{._id, .name, .entity_class}} AS node, r.rel_type AS via,
+           r.role AS role
     ORDER BY parent_id, node.name
     LIMIT $levelCap
     """
@@ -3526,9 +3541,10 @@ def hierarchy_edge_candidates(
       AND ($nodeLabels IS NULL OR any(l IN labels(c) WHERE l IN $nodeLabels))
     WITH r.rel_type AS relType,
          CASE WHEN startNode(r) = c THEN 'in' ELSE 'out' END AS direction,
-         c.entity_class AS neighborClass
+         c.entity_class AS neighborClass, r.role AS role
     RETURN relType AS rel_type, direction, count(*) AS count,
-           collect(DISTINCT neighborClass) AS neighbor_classes
+           collect(DISTINCT neighborClass) AS neighbor_classes,
+           collect(DISTINCT role) AS roles
     ORDER BY count DESC, relType
     """
     return _run_in_session(session, cypher, cypher_params)
