@@ -84,6 +84,26 @@ CASE-2026-041 notes): two assessments show as six entities, "service disabled" a
    group (the group goes when only the canonical is left) and rebuilds the two keys. The admin Curate pane
    shows link-mode groups with an Unlink button. Undoing an automatic link is this one command (decision 1).
 
+### Review amendments (2026-12-12, after Tasks 5-7)
+
+Tasks 9's docs state these:
+
+- **Decided pairs stay decided.** `sameas unlink` records a `rejected` link proposal for the (canonical, member)
+  pair; the sweep also reads every `rejected` and every `open` link proposal and drops those pairs before deciding.
+  A rejected pair is never linked or proposed again; an open one waits for the user and is never auto-linked and
+  never listed as new. The member may still be proposed to a different canonical.
+- **Time rule, completed.** A member whose documents carry no date cannot be checked against the time rule, so it is
+  proposed, never linked (`document_date_unknown`).
+- **Strong needs a related name.** Shared who/where plus one equal value links only when name similarity is at least
+  `PROPOSE_NAME` or at least two values are equal; otherwise it is a proposal.
+- **Chains.** Within one sweep a pair whose member is a planned canonical (or whose canonical is a planned member) is
+  skipped as "chain; resolves on the next sweep". A canonical that is itself a link member is refused with its own reason.
+- **Where the daily sweep runs (decision 5).** `serve` and `admin-ui` only, never `chat-ui`. Each pass holds an exclusive
+  non-blocking lock (`logs/twin-sweep.lock`; held elsewhere: skip the pass), skips a root swept less than 20 h ago
+  (`logs/twin-last-swept.json`), checks the data model with `stamp_fresh=False`, and a running ingest worker stops the
+  pass with a retry after 1 h.
+- A key that does not parse as `name|CLASS|domain` is skipped and counted in `skipped`.
+
 ## File structure
 
 | File | Responsibility |

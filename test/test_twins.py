@@ -220,3 +220,238 @@ def test_start_twin_checks_starts_once(monkeypatch):
         assert refresh.start_twin_checks() is False
     finally:
         monkeypatch.setattr(refresh, "_twin_thread", None)
+
+
+# ── review fixes ────────────────────────────────────────────────────────────────
+
+def _sweep_world(monkeypatch, graph, decisions=(), groups=(), link=frozenset()):
+    """A sweep over `graph` rows (Task 5 shape), with proposal rows `decisions`, patched files."""
+    monkeypatch.setattr("artmind.schema_validate.family_schema", lambda d, **kw: ROLES_SCHEMA)
+    monkeypatch.setattr("artmind.sameas._schema_for", lambda d: ROLES_SCHEMA)
+    monkeypatch.setattr("artmind.same_as.load_groups", lambda *a, **k: [list(g) for g in groups])
+    monkeypatch.setattr("artmind.same_as.link_canonicals", lambda *a, **k: set(link))
+    saved, proposals = [], []
+    monkeypatch.setattr("artmind.same_as.save_groups", lambda g, path=None, link=None: saved.append((list(g), link)))
+    monkeypatch.setattr("artmind.projection.rebuild_in_batches", lambda keys, **k: {"keys": len(keys)})
+    monkeypatch.setattr("artmind.backfill.refuse_while_worker_runs", lambda: None)
+    monkeypatch.setattr("artmind.twins.neo4j_session", lambda *a, **k: Recorder(), raising=False)
+
+    def respond(cypher, params):
+        return list(decisions) if "SameAsProposal" in cypher else [_graph_row(r) for r in graph]
+
+    rec = Recorder(respond)
+    monkeypatch.setattr("artmind.graph_query.read_session", lambda *a, **k: rec)
+    monkeypatch.setattr("artmind.graph_query.neo4j_session", lambda *a, **k: rec)
+
+    import artmind.sameas as sa
+    monkeypatch.setattr(sa, "propose", lambda session, c, m, **k: proposals.append((c, m, k)) or "pid")
+    return rec, saved, proposals
+
+
+PAIR_C = row("c", "service disabled", "2026-03-02")
+PAIR_M = row("m", "service disabled", None)
+
+
+def test_a_rejected_or_unlinked_pair_is_neither_linked_nor_proposed_again(monkeypatch):
+    dec = [{"canonical": PAIR_C["key"], "members": [PAIR_C["key"], PAIR_M["key"]], "status": "rejected"}]
+    rec, saved, proposals = _sweep_world(monkeypatch, [PAIR_C, PAIR_M], dec)
+    plan = twins.plan_sweep(["ops"], session=rec)
+    assert plan["links"] == [] and plan["proposals"] == []
+    assert twins.sweep(["ops"], dry_run=True)["links"] == []
+
+
+def test_the_member_can_still_be_linked_to_a_different_canonical(monkeypatch):
+    other = row("c2", "service disabled", "2026-03-05")
+    dec = [{"canonical": PAIR_C["key"], "members": [PAIR_C["key"], PAIR_M["key"]], "status": "rejected"}]
+    rec, _, _ = _sweep_world(monkeypatch, [PAIR_C, other, PAIR_M], dec)
+    plan = twins.plan_sweep(["ops"], session=rec)
+    assert [(x["member"], x["canonical"]) for x in plan["links"]] == [(PAIR_M["key"], other["key"])]
+
+
+def test_an_open_proposal_waits_and_is_not_listed_again(monkeypatch):
+    dec = [{"canonical": PAIR_C["key"], "members": [PAIR_C["key"], PAIR_M["key"]], "status": "open"}]
+    rec, saved, proposals = _sweep_world(monkeypatch, [PAIR_C, PAIR_M], dec)
+    result = twins.sweep(["ops"], dry_run=False)
+    assert result["links"] == [] and result["proposals"] == [] and saved == [] and proposals == []
+    kinds = {c["kind"]: c["count"] for c in result["effect"]["changes"]}
+    assert kinds == {"same_as_link": 0, "same_as_proposal": 0}
+
+
+def test_the_decisions_query_reads_link_proposals_with_both_statuses(monkeypatch):
+    rec, _, _ = _sweep_world(monkeypatch, [PAIR_C, PAIR_M])
+    twins.plan_sweep(["ops"], session=rec)
+    q = rec.queries_containing("SameAsProposal")
+    assert len(q) == 1 and "p.mode = 'link'" in q[0][0] and "'rejected'" in q[0][0] and "'open'" in q[0][0]
+
+
+def test_chain_year_month_day_links_one_pair_and_defers_the_other(monkeypatch):
+    # Y~M and M~D are each unique and strong; Y and D differ on `extra`, so Y never matches D.
+    shared = {"count": 40, "source_team": "Security"}
+    y = row("y", "service disabled", "2026", who=["sec"], props={**shared, "extra": 1})
+    mth = row("mo", "service disabled", "2026-03", who=["sec"], props=shared)
+    d = row("d", "service disabled", "2026-03-02", who=["sec"], props={**shared, "extra": 2})
+    rec, saved, _ = _sweep_world(monkeypatch, [y, mth, d])
+    result = twins.sweep(["ops"], dry_run=False)
+    assert len(result["links"]) == 1
+    assert [s["reason"] for s in result["skipped"]] == ["chain; resolves on the next sweep"]
+    assert len(saved[0][0]) == 1
+
+
+def test_a_canonical_that_is_a_link_member_is_refused_with_its_own_reason(monkeypatch):
+    c, m = tuple(PAIR_C["key"].split("|")), tuple(PAIR_M["key"].split("|"))
+    top = ("service disabled~2026-03", "ASSESSMENT", "ops")
+    _sweep_world(monkeypatch, [PAIR_C, PAIR_M], groups=[[top, c]], link={top})
+    item = {"member": PAIR_M["key"], "canonical": PAIR_C["key"], "member_name": "x", "canonical_name": "y",
+            "evidence": {}}
+    monkeypatch.setattr("artmind.twins.plan_sweep", lambda *a, **k: {
+        "links": [item], "proposals": [], "ambiguous": 0, "scanned": 2, "classes": ["ASSESSMENT"],
+        "warnings": [], "skipped": []})
+    result = twins.sweep(["ops"], dry_run=True)
+    assert result["links"] == [] and [s["reason"] for s in result["skipped"]] == [
+        "canonical is itself a member of a link group"]
+
+
+def test_a_canonical_in_a_merge_group_is_refused(monkeypatch):
+    c = tuple(PAIR_C["key"].split("|"))
+    other = ("service disabled~2026-03-02 (alt)", "ASSESSMENT", "ops")
+    _sweep_world(monkeypatch, [PAIR_C, PAIR_M], groups=[[c, other]])
+    result = twins.sweep(["ops"], dry_run=True)
+    assert result["links"] == [] and [s["reason"] for s in result["skipped"]] == [
+        "canonical already in a merge group"]
+
+
+def test_a_member_that_heads_a_group_is_left_alone(monkeypatch):
+    m = tuple(PAIR_M["key"].split("|"))
+    x = ("something else", "ASSESSMENT", "ops")
+    rec, _, _ = _sweep_world(monkeypatch, [PAIR_C, PAIR_M], groups=[[m, x]])
+    assert twins.plan_sweep(["ops"], session=rec)["links"] == []
+
+
+def test_a_new_member_joins_an_existing_link_group(monkeypatch):
+    c = tuple(PAIR_C["key"].split("|"))
+    old = ("service disabled#d-oldoldoldo", "ASSESSMENT", "ops")
+    _, saved, _ = _sweep_world(monkeypatch, [PAIR_C, PAIR_M], groups=[[c, old]], link={c})
+    twins.sweep(["ops"], dry_run=False)
+    groups, link = saved[0]
+    assert groups == [[c, old, tuple(PAIR_M["key"].split("|"))]] and link == {c}
+
+
+def test_a_second_run_changes_nothing(monkeypatch):
+    c, m = tuple(PAIR_C["key"].split("|")), tuple(PAIR_M["key"].split("|"))
+    _sweep_world(monkeypatch, [PAIR_C, PAIR_M], groups=[[c, m]], link={c})
+    result = twins.sweep(["ops"], dry_run=False)
+    assert result["links"] == [] and result["proposals"] == [] and "projection" not in result
+
+
+def test_propose_returning_none_is_not_counted(monkeypatch):
+    a = row("u", "removal of two failed download events", None)
+    b = row("c", "two failed download events sent", "2026-03-05")
+    rec, _, proposals = _sweep_world(monkeypatch, [a, b])
+    import artmind.sameas as sa
+    monkeypatch.setattr(sa, "propose", lambda *a, **k: None)
+    result = twins.sweep(["ops"], dry_run=False)
+    assert result["proposed"] == 0
+
+
+def test_a_no_evidence_rival_does_not_stop_a_strong_link():
+    undated = row("u", "service disabled", None)
+    strong = row("c1", "service disabled", "2026-03-02")
+    rival = row("c2", "unrelated payment batch", "2026-03-03")
+    d = twins.decide(undated, [strong, rival])
+    assert d.action == "link" and d.canonical["_id"] == "c1"
+
+
+def test_no_document_date_proposes_instead_of_linking():
+    a = row("u", "service disabled", None, doc_dates=())
+    b = row("c", "service disabled", "2026-03-02")
+    d = twins.decide(a, [b])
+    assert d.action == "propose" and d.evidence["document_date_unknown"] is True
+
+
+def test_who_where_and_one_value_with_an_unrelated_name_is_only_a_proposal():
+    a = row("u", "alpha", None, who=["sec"], props={"count": 40})
+    b = row("c", "zulu quebec", "2026-03-02", who=["sec"], props={"count": 40})
+    assert twins.decide(a, [b]).action == "propose"
+    a2 = row("u", "alpha", None, who=["sec"], props={"count": 40, "source_team": "Security"})
+    b2 = row("c", "zulu quebec", "2026-03-02", who=["sec"], props={"count": 40, "source_team": "Security"})
+    assert twins.decide(a2, [b2]).action == "link"
+
+
+def test_an_unparseable_key_is_skipped_and_counted_not_fatal(monkeypatch):
+    bad = {**row("x", "a|b", "2026-03-02"), "key": "a|b|c|d"}
+    rec, _, _ = _sweep_world(monkeypatch, [bad, PAIR_C, PAIR_M])
+    plan = twins.plan_sweep(["ops"], session=rec)
+    assert plan["skipped"] == [{"member": "a|b|c|d", "reason": "key does not parse as name|CLASS|domain"}]
+    assert len(plan["links"]) == 1
+    assert twins.sweep(["ops"], dry_run=True)["skipped"][0]["member"] == "a|b|c|d"
+
+
+# ── the daily loop: lock, stamp, retry ────────────────────────────────────────────
+
+def _loop_world(monkeypatch, tmp_path):
+    import paths
+    from artmind.catalogue import refresh
+
+    (tmp_path / "schemas").mkdir()
+    (tmp_path / "schemas" / "ops_schema.yaml").write_text("entity_types: {}\n")
+    monkeypatch.setattr(paths, "DOMAIN_SCHEMAS_DIR", tmp_path / "schemas")
+    monkeypatch.setattr(paths, "LOGS_DIR", tmp_path / "logs")
+    monkeypatch.setattr("artmind.schema_validate.family_schema", lambda d, **kw: ROLES_SCHEMA)
+    monkeypatch.setattr("artmind.data_model.require_current", lambda *a, **k: None)
+    return refresh
+
+
+def test_the_loop_checks_the_data_model_without_stamping_a_fresh_vault(monkeypatch, tmp_path):
+    refresh = _loop_world(monkeypatch, tmp_path)
+    seen = []
+    monkeypatch.setattr("artmind.data_model.require_current", lambda *a, **k: seen.append(k))
+    monkeypatch.setattr("artmind.twins.sweep", lambda *a, **k: {})
+    refresh.run_twin_checks()
+    assert seen == [{"stamp_fresh": False}]
+
+
+def test_a_root_swept_less_than_20_hours_ago_is_skipped(monkeypatch, tmp_path):
+    refresh = _loop_world(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr("artmind.twins.sweep", lambda d, dry_run=False: calls.append(d) or {})
+    assert refresh.run_twin_checks() == ["ops"]
+    assert refresh.run_twin_checks() == [] and calls == [["ops"]]
+    import json, time
+    stamp = tmp_path / "logs" / "twin-last-swept.json"
+    stamp.write_text(json.dumps({"ops": time.time() - 21 * 3600}))
+    assert refresh.run_twin_checks() == ["ops"]
+
+
+def test_a_held_lock_skips_the_pass(monkeypatch, tmp_path):
+    import fcntl
+
+    refresh = _loop_world(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr("artmind.twins.sweep", lambda d, dry_run=False: calls.append(d) or {})
+    (tmp_path / "logs").mkdir()
+    with open(tmp_path / "logs" / "twin-sweep.lock", "a+") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert refresh.run_twin_checks() == []
+    assert calls == []
+
+
+def test_a_running_worker_stops_the_pass_and_asks_for_a_one_hour_retry(monkeypatch, tmp_path):
+    refresh = _loop_world(monkeypatch, tmp_path)
+    monkeypatch.setattr("artmind.backfill.refuse_while_worker_runs",
+                        lambda: (_ for _ in ()).throw(ValueError("the ingest worker is running")))
+    monkeypatch.setattr("artmind.twins.plan_sweep", lambda *a, **k: pytest_fail())
+    assert refresh.run_twin_checks() == []
+    assert refresh._twin_retry.is_set() and refresh.TWIN_RETRY_S == 3600.0
+    assert not (tmp_path / "logs" / "twin-last-swept.json").exists()
+
+
+def pytest_fail():
+    raise AssertionError("the sweep must stop before planning")
+
+
+def test_chat_ui_does_not_start_the_twin_sweep():
+    import inspect
+    from artmind.webui import app
+
+    assert "start_twin_checks" not in inspect.getsource(app.run_chat_ui)
+    assert "start_twin_checks" in inspect.getsource(app.run_admin_ui)

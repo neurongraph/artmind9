@@ -72,6 +72,10 @@ def _norm(value) -> str:
     return str(value).strip().casefold()
 
 
+class WorkerRunning(ValueError):
+    """The ingest worker is running; a real sweep must wait."""
+
+
 @dataclass(frozen=True)
 class Decision:
     action: str  # "link" | "propose" | "none"
@@ -109,6 +113,8 @@ def score(member: dict, candidate: dict) -> dict | None:
     cdate = _date_of(candidate)
     return {
         "after_document": bool(doc_dates and cdate and cdate > max(doc_dates)),
+        # No date on the mentioning document: the time rule cannot be checked, so never link on it.
+        "document_date_unknown": not doc_dates,
         "who_where": bool(set(member.get("who_where") or []) & set(candidate.get("who_where") or [])),
         "values": values, "values_differ": differ,
         "name": round(name_similarity(member["name"], candidate["name"]), 3),
@@ -118,8 +124,9 @@ def score(member: dict, candidate: dict) -> dict | None:
 
 
 def _strong(ev: dict) -> bool:
-    return bool((ev["who_where"] and ev["values"] >= 1) or ev["name_exact"]
-                or (ev["name"] >= STRONG_NAME and ev["who_where"]))
+    # who/where plus one equal value is enough only with a related name (or a second equal value).
+    return bool((ev["who_where"] and ev["values"] >= 1 and (ev["name"] >= PROPOSE_NAME or ev["values"] >= 2))
+                or ev["name_exact"] or (ev["name"] >= STRONG_NAME and ev["who_where"]))
 
 
 def _worth_proposing(ev: dict) -> bool:
@@ -145,13 +152,18 @@ def decide(member: dict, dated: list[dict]) -> Decision:
         return Decision("none")
     if len(worth) == 1:
         candidate, ev = worth[0]
-        if _strong(ev) and not ev["after_document"]:
+        if _strong(ev) and not ev["after_document"] and not ev["document_date_unknown"]:
             return Decision("link", candidate, ev)
     best, ev = max(worth, key=lambda x: (x[1]["values"], x[1]["who_where"], x[1]["name"], x[0]["key"]))
     return Decision("propose", best, ev, ambiguous=len(worth) - 1)
 
 
 # ── the sweep (design note 4) ─────────────────────────────────────────────────────
+
+def _key(value: str):
+    parts = str(value).split("|")
+    return tuple(parts) if len(parts) == 3 else None
+
 
 _CANDIDATES_CYPHER = """
 MATCH (e:Entity)
@@ -169,11 +181,12 @@ RETURN e._id AS _id, e.key AS key, e.name AS name, e.entity_class AS cls, e._dom
 """
 
 
-def load_candidates(session, domains, classes, props=()) -> list[dict]:
+def load_candidates(session, domains, classes, props=(), skipped: list | None = None) -> list[dict]:
     """Every occasion Entity of `classes` in `domains` (family roll-up included), in the row shape
     `decide` reads. `linked` is true for an entity that is already a member of a `SAME_AS` link (an
     outgoing edge): a canonical that other twins link to stays a candidate, so a third document's
-    mention can join the same one."""
+    mention can join the same one. A row whose key is not `name|CLASS|domain` (a name holding `|`) is
+    left out and appended to `skipped` as `{"member": key, "reason": ...}`."""
     from artmind.graph_query import domain_predicate
     from artmind.observations import split_occasion
 
@@ -184,7 +197,12 @@ def load_candidates(session, domains, classes, props=()) -> list[dict]:
     out = []
     for r in rows:
         key = r.get("key") or ""
-        token = split_occasion(key.split("|")[0])[1]
+        parsed = _key(key)
+        if parsed is None:
+            if skipped is not None:
+                skipped.append({"member": key, "reason": "key does not parse as name|CLASS|domain"})
+            continue
+        token = split_occasion(parsed[0])[1]
         out.append({
             "_id": r["_id"], "key": key, "name": r.get("name") or "", "cls": r.get("cls"),
             "domain": r.get("domain"), "token": token, "valid_from": r.get("valid_from"),
@@ -223,37 +241,56 @@ def _scan_scope(domains) -> tuple[list[str], list[str], list[str]]:
     return sorted(classes), sorted(props), warnings
 
 
-def _group_claims() -> tuple[set, set]:
-    """(every key in any same_as.yaml group, keys that are a non-canonical member)."""
+_DECISIONS_CYPHER = """
+MATCH (p:SameAsProposal)
+WHERE p.mode = 'link' AND p.status IN ['rejected', 'open']
+RETURN p.canonical AS canonical, p.members AS members, p.status AS status
+"""
+
+
+def load_decisions(session) -> set[tuple[str, str]]:
+    """(canonical key, member key) pairs the sweep must not decide again: a link proposal the user
+    rejected (an `unlink` records one too) and one still open (it waits for the user and is never
+    linked automatically). Another canonical for the same member is a different pair."""
+    pairs: set[tuple[str, str]] = set()
+    for r in session.run(_DECISIONS_CYPHER).data():
+        canonical = r.get("canonical")
+        for member in r.get("members") or []:
+            if canonical and member and member != canonical:
+                pairs.add((canonical, member))
+    return pairs
+
+
+def _group_claims() -> tuple[set, set, set]:
+    """(every key in any same_as.yaml group, keys that are a non-canonical member, group canonicals)."""
     from artmind import same_as
 
     groups = same_as.load_groups()
-    return {k for g in groups for k in g}, {k for g in groups for k in g[1:]}
-
-
-def _key(value: str):
-    parts = str(value).split("|")
-    return tuple(parts) if len(parts) == 3 else None
+    return ({k for g in groups for k in g}, {k for g in groups for k in g[1:]}, {g[0] for g in groups})
 
 
 def plan_sweep(domains, session=None) -> dict:
     """Find twins in `domains`: `{"links": [...], "proposals": [...], "ambiguous": n, "scanned": n,
-    "classes": [...], "warnings": [...]}`. Reads only. A link or proposal row is
+    "classes": [...], "warnings": [...], "skipped": [...]}`. Reads only. A link or proposal row is
     `{member, canonical, member_name, canonical_name, evidence}` (keys are `name|CLASS|domain`)."""
     from artmind.graph_query import read_session
 
     domains = [domains] if isinstance(domains, str) else list(domains)
     classes, props, warnings = _scan_scope(domains)
     plan = {"links": [], "proposals": [], "ambiguous": 0, "scanned": 0, "classes": classes,
-            "warnings": warnings}
+            "warnings": warnings, "skipped": []}
     if not classes:
         return plan
+
+    def load(s):
+        return (load_candidates(s, domains, classes, props, plan["skipped"]), load_decisions(s))
+
     if session is None:
         with read_session() as s:
-            rows = load_candidates(s, domains, classes, props)
+            rows, blocked = load(s)
     else:
-        rows = load_candidates(session, domains, classes, props)
-    _, members_in_files = _group_claims()
+        rows, blocked = load(session)
+    _, members_in_files, canonicals_in_files = _group_claims()
     for r in rows:
         if _key(r["key"]) in members_in_files:
             r["linked"] = True
@@ -264,9 +301,9 @@ def plan_sweep(domains, session=None) -> dict:
     for group in by_scope.values():
         dated = [r for r in group if r["token"]]
         for member in group:
-            if member["linked"]:
+            if member["linked"] or _key(member["key"]) in canonicals_in_files:
                 continue
-            d = decide(member, dated)
+            d = decide(member, [c for c in dated if (c["key"], member["key"]) not in blocked])
             if d.action == "none":
                 continue
             plan["ambiguous"] += d.ambiguous
@@ -291,6 +328,8 @@ def _reason(evidence: dict) -> str:
         parts.append(f"name similarity {evidence['name']}")
     if evidence.get("after_document"):
         parts.append("twin dated after the mentioning document")
+    if evidence.get("document_date_unknown"):
+        parts.append("the mentioning document has no date")
     return "undated twin: " + ", ".join(parts)
 
 
@@ -309,25 +348,37 @@ def sweep(domains, *, dry_run: bool = False) -> dict:
     if not dry_run:
         from artmind.backfill import refuse_while_worker_runs
 
-        refuse_while_worker_runs()
+        try:
+            refuse_while_worker_runs()
+        except ValueError as e:
+            raise WorkerRunning(str(e)) from e
     plan = plan_sweep(domains)
-    skipped: list[dict] = []
+    skipped: list[dict] = list(plan.get("skipped") or [])
 
     groups = same_as.load_groups()
     link = set(same_as.link_canonicals())
     claimed = {k for g in groups for k in g}
+    members_of_links = {k for g in groups if g[0] in link for k in g[1:]}
     acceptable_links, acceptable_proposals = [], []
+    planned_members: set = set()
+    planned_canonicals: set = set()
     for item in plan["links"]:
         c, m = _key(item["canonical"]), _key(item["member"])
         refusal = identity_refusal(c, [m], mode="link")
+        if refusal is None and (m in planned_canonicals or c in planned_members):
+            refusal = "chain; resolves on the next sweep"
         if refusal is None and m in claimed:
             refusal = "member already in a same-as group"
+        if refusal is None and c in members_of_links:
+            refusal = "canonical is itself a member of a link group"
         if refusal is None and c in claimed and c not in link:
             refusal = "canonical already in a merge group"
         if refusal:
             skipped.append({**{k: item[k] for k in ("member", "canonical")}, "reason": refusal})
             continue
         claimed.add(m)
+        planned_members.add(m)
+        planned_canonicals.add(c)
         acceptable_links.append(item)
     for item in plan["proposals"]:
         c, m = _key(item["canonical"]), _key(item["member"])

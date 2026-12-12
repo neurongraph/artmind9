@@ -447,6 +447,25 @@ def _unlink_effect(member: str, canonical: str, removed_group: bool) -> Effect:
     )
 
 
+def _record_unlink(canonical: tuple[str, str, str], member: tuple[str, str, str]) -> None:
+    """A rejected link proposal for the pair, so the twin sweep never links or proposes it again
+    (the member can still be proposed to a different canonical)."""
+    canonical_str, member_str = key_string(canonical), key_string(member)
+    members = sorted({canonical_str, member_str})
+    now = datetime.now(timezone.utc).isoformat()
+    with neo4j_session() as session:
+        session.run(
+            """
+            MERGE (p:SameAsProposal {id: $id})
+            SET p.status = 'rejected', p.canonical = $canonical, p.members = $members, p.mode = 'link',
+                p.source = 'unlink', p.reason = 'unlinked by the user', p.resolved_at = $now,
+                p.resolution_reason = 'unlinked'
+            ON CREATE SET p.detected_at = $now
+            """,
+            id=proposal_id(canonical_str, members, "link"), canonical=canonical_str, members=members, now=now,
+        )
+
+
 def unlink(member: str, *, dry_run: bool = False) -> dict:
     """Remove `member` (a `name|CLASS|domain` key) from its link-mode group in `same_as.yaml` and rebuild
     the member's and the canonical's keys. A group left with only its canonical is removed. The member
@@ -476,6 +495,7 @@ def unlink(member: str, *, dry_run: bool = False) -> dict:
     else:
         new_groups.insert(groups.index(target), kept)
     same_as.save_groups(new_groups, link=new_link)
+    _record_unlink(canonical, member_key)
     result["projection"] = projection.rebuild_in_batches([member_key, canonical])
     logger.info("sameas: unlinked {} from {}", member, key_string(canonical))
     return result

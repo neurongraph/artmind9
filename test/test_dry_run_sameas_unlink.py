@@ -62,3 +62,19 @@ def test_real_run_saves_without_the_member_and_rebuilds_member_then_canonical(wo
 def test_a_member_in_no_link_group_exits_1(world):
     result = _run("--member", "nobody|ASSESSMENT|ops", "--dryRun")
     assert result.exit_code == 1 and "not a member of a link group" in result.output
+
+
+def test_a_real_unlink_records_a_rejected_link_proposal_for_the_pair(world):
+    recorder, _, _ = world
+    _run("--member", key_string(M))
+    writes = recorder.queries_containing("MERGE (p:SameAsProposal")
+    assert len(writes) == 1
+    params = writes[0][1]
+    assert params["canonical"] == key_string(C) and params["members"] == sorted([key_string(C), key_string(M)])
+    assert "p.status = 'rejected'" in writes[0][0] and "p.mode = 'link'" in writes[0][0]
+
+
+def test_a_dry_run_unlink_records_nothing(world):
+    recorder, _, _ = world
+    _run("--member", key_string(M), "--dryRun")
+    assert recorder.queries_containing("SameAsProposal") == []
