@@ -64,3 +64,33 @@ def test_same_chunk_members_join_through_the_fact_chunks(monkeypatch):
     assert "d.entity_class = $dim" in cypher and "f.entity_class IN $facts" in cypher
     assert params == {"domains": ["j"], "facts": ["EVENT"], "dim": "LOCATION"}
     assert out == [{"fact_key": "f", "member_key": "m"}]
+
+
+# --- linked twins (P7b, Task 8d) ---------------------------------------------------------------------------
+
+
+def _flat(s):
+    return " ".join(s.split())
+
+
+def test_happenings_skip_link_members_and_add_their_evidence_to_the_canonical(monkeypatch):
+    calls = _capture(monkeypatch, [])
+    mg.happenings(["j"], ["EVENT"])
+    cypher, params = calls[0]
+    flat = _flat(cypher)
+    assert _flat(graph_query.member_hidden("e")) in flat          # a member is not a row of its own
+    # the canonical's evidence is its own and its in-scope members' (same class, in the domain scope)
+    assert "(e)<-[:SAME_AS*0..1]-(x:Entity)" in flat
+    assert graph_query.domain_predicate("x") in flat and "x.entity_class = e.entity_class" in flat
+    assert "OPTIONAL MATCH (x)-[:AGGREGATES]->(o:Observation)" in flat
+    assert params["domains"] == ["j"]
+
+
+def test_mentions_are_keyed_by_the_canonical(monkeypatch):
+    calls = _capture(monkeypatch, [])
+    mg.mentions(["j"], ["EVENT"])
+    cypher, params = calls[0]
+    flat = _flat(cypher)
+    assert _flat(graph_query.canonical_of("e")) in flat
+    assert ".key AS entity_key" in flat and "e.key AS entity_key" not in flat
+    assert params["domains"] == ["j"]

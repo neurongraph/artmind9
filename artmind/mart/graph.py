@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from artmind import graph_query
-from artmind.graph_query import domain_predicate
+from artmind.graph_query import canonical_of, domain_predicate, member_hidden
 
 
 def members(domains, entity_class) -> list[dict]:
@@ -20,8 +20,11 @@ def happenings(domains, classes, dim_props=()) -> list[dict]:
     """Every fact entity of `classes`. `dim_props`: the property names the declaration says name dimension members;
     each fact's values for them come back in `dim_props` (links, spec 2026-11-19)."""
     cypher = f"""
-    MATCH (e:Entity) WHERE {domain_predicate("e")} AND e.entity_class IN $classes
-    OPTIONAL MATCH (e)-[:AGGREGATES]->(o:Observation)
+    MATCH (e:Entity) WHERE {domain_predicate("e")} AND e.entity_class IN $classes AND {member_hidden("e")}
+    // a SAME_AS link member (P7b) is not a fact of its own: its evidence joins its canonical's
+    OPTIONAL MATCH (e)<-[:SAME_AS*0..1]-(x:Entity)
+    WHERE x = e OR (x.entity_class = e.entity_class AND {domain_predicate("x")})
+    OPTIONAL MATCH (x)-[:AGGREGATES]->(o:Observation)
     WITH e, collect(o.id) AS obs, collect(o.chunk_id) AS chunks, collect(DISTINCT o.doc_id) AS docs,
          min(o._valid_from) AS first, max(o._valid_from) AS last
     RETURN e.key AS key, e.name AS name, e.entity_class AS class, e._valid_from AS date, e._valid_precision AS precision,
@@ -73,8 +76,9 @@ def mentions(domains, classes) -> list[dict]:
     MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)
     WHERE {domain_predicate("e")} AND e.entity_class IN $classes
     OPTIONAL MATCH (o)-[:EXTRACTED_FROM]->(c:DocChunk)
-    WITH e, o, head(collect(c)) AS c
-    RETURN o.id AS id, e.key AS entity_key, e.entity_class AS class, o._valid_from AS date, o.type AS type,
+    WITH e, o, head(collect(c)) AS c, {canonical_of("e")} AS canon
+    // a link member's observations are reported under its canonical's key (P7b)
+    RETURN o.id AS id, canon.key AS entity_key, e.entity_class AS class, o._valid_from AS date, o.type AS type,
            coalesce(o._derivation, 'stated') AS derivation,
            o.doc_id AS doc_id, o.chunk_id AS chunk_id, head(coalesce(o.context, [])) AS sentence,
            CASE WHEN o._span_start IS NOT NULL THEN o._span_start END AS span_start,
