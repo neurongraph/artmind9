@@ -4417,6 +4417,46 @@ class _PartsFailed(Exception):
     """A part classification batch that failed or could not be read (the file is refused)."""
 
 
+def _stage_citations(part_obs: list[dict], body: str, *, schema: dict, doc_identity: str,
+                     filename: str) -> dict:
+    """Clause citations in `body` (spec 2026-12-10 §8.3), stored as `"<rel_type> <identity>"` strings in
+    a sorted `_cites` list on the innermost classified part containing each; the projection rebuild
+    resolves them to the cited part's Entity. Returns `{found, stored, unresolved, no_source}`, `{}`
+    when the body cites nothing."""
+    from artmind.document_entity import references
+    from artmind.parts import citations
+    from artmind.schema_validate import citation_amend_phrases, citation_words
+
+    found = citations.find(body, citation_words(schema))
+    if not found:
+        return {}
+    phrases = citation_amend_phrases(schema)
+    own_numbers = {str(o["_part_number"]) for o in part_obs if o.get("_part_number")}
+    own_references = references(filename)
+    opening = references(body[:1500])
+    cites: dict[int, set[str]] = {}
+    counts = {"found": len(found), "stored": 0, "unresolved": 0, "no_source": 0}
+    for cit in found:
+        holders = [o for o in part_obs
+                   if o.get("_span_start") is not None and o["_span_start"] <= cit.start < o["_span_end"]]
+        if not holders:
+            counts["no_source"] += 1
+            continue
+        source = min(holders, key=lambda o: o["_span_end"] - o["_span_start"])
+        identity = citations.resolve(
+            cit, own_identity=doc_identity, own_references=own_references, own_numbers=own_numbers,
+            opening_references=opening)
+        if identity is None:
+            counts["unresolved"] += 1
+            continue
+        cites.setdefault(id(source), set()).add(f"{citations.kind(body, cit, phrases)} {identity}")
+        counts["stored"] += 1
+    for o in part_obs:
+        if id(o) in cites:
+            o["_cites"] = sorted(cites[id(o)])
+    return counts
+
+
 def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict, chunks: list[dict],
                  observations: list[dict], prior_observations: list[dict], folder: str, title: str,
                  filename: str, cache_dir: Path, model: str, debug_dir: Path, context_block: str,
@@ -4600,6 +4640,9 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
         part_obs.append(obs)
         by_node[cand.node_id] = obs
 
+    citation_counts = _stage_citations(
+        part_obs, body, schema=schema, doc_identity=doc_identity, filename=filename)
+
     new_obs = list(part_obs)
     rels: list[dict] = []
     member_count = 0
@@ -4657,6 +4700,8 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                 })
                 link_count += 1
     counts = {"candidates": len(cands), "classified": len(part_obs), "members": member_count}
+    if citation_counts:
+        counts["citations"] = citation_counts
     if names_offered:  # names were offered: the count says how many were used
         counts["links"] = link_count
     if unplaced:

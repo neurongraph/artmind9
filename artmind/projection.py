@@ -76,6 +76,8 @@ _OBSERVATION_SYSTEM_KEYS = frozenset(
         "_part_path",
         "_span_start",
         "_span_end",
+        # Clause citations (spec 2026-12-10 §8.3): `"<rel_type> <identity>"` strings, resolved to edges at rebuild.
+        "_cites",
     }
 )
 # A part's place in the body, carried onto its Entity from the winning observation (text is read by span).
@@ -1032,6 +1034,80 @@ def _write_relates_to_batch(tx, rows: list[dict]) -> None:
     )
 
 
+def _domain_root(domain: str | None) -> str:
+    return (domain or "").split(".")[0]
+
+
+def _write_citation_edges(tx, domains: set[str], rebuilt_ids: set[str], unit_of: dict) -> int:
+    """Clause citations (spec 2026-12-10 §8.3) as `RELATES_TO {rel_type: AMENDS|REFERS_TO}` edges from the
+    citing part's Entity to the cited part's.
+
+    A part observation carries `_cites`: `"<rel_type> <identity>"` strings. The cited Entity is the one in
+    the same domain family whose `key` starts with `<normalised identity>|` (the key `build_observation`
+    composes from `_key_identity`: `normalize_identity`, then `|class|domain`). `_delete_relates_to_batch`
+    has already removed every edge touching a rebuilt entity, so writing those whose citing or cited
+    Entity was rebuilt this pass is idempotent and drops a citation a new version no longer makes. One read
+    of the family's citing observations, one resolving query, one write. Returns how many citations of a
+    rebuilt citing entity have no cited Entity yet (it resolves at the rebuild after that document lands)."""
+    from artmind.observations import normalize_identity
+
+    roots = sorted({_domain_root(d) for d in domains})
+    if not roots or not rebuilt_ids:
+        return 0
+    rows = tx.run(
+        "MATCH (o:Observation) WHERE o._cites IS NOT NULL AND split(coalesce(o._domain, ''), '.')[0] IN $roots "
+        "RETURN o.key AS key, o._cites AS cites, o._domain AS domain, o.doc_id AS doc_id, "
+        "o.chunk_id AS chunk_id",
+        roots=roots,
+    ).data()
+    wanted: list[tuple[str, str, str, str, dict]] = []  # (src eid, rel_type, prefix, root, row)
+    for row in rows:
+        parsed = _parse_key(row.get("key"))
+        if not parsed or not isinstance(row.get("cites"), list):
+            continue
+        src = entity_id(unit_of.get(parsed, parsed))
+        for cite in row["cites"]:
+            rel_type, _, identity = str(cite).partition(" ")
+            if not rel_type or not identity:
+                continue
+            wanted.append((src, rel_type, normalize_identity(identity) + "|", _domain_root(row.get("domain")), row))
+    if not wanted:
+        return 0
+    probes = sorted({(prefix, root) for _, _, prefix, root, _ in wanted})
+    found: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for hit in tx.run(
+        "UNWIND $probes AS p MATCH (t:Entity) "
+        "WHERE t.key STARTS WITH p.prefix AND split(coalesce(t._domain, ''), '.')[0] = p.root "
+        "RETURN p.prefix AS prefix, p.root AS root, t._id AS id",
+        probes=[{"prefix": p, "root": r} for p, r in probes],
+    ).data():
+        found[(hit["prefix"], hit["root"])].add(hit["id"])
+    edges: dict[tuple[str, str, str], dict] = {}
+    unresolved: set[tuple[str, str, str]] = set()
+    for src, rel_type, prefix, root, row in wanted:
+        targets = found.get((prefix, root), set()) - {src}
+        if not targets:
+            if src in rebuilt_ids:
+                unresolved.add((src, rel_type, prefix))
+            continue
+        for tgt in targets:
+            if src not in rebuilt_ids and tgt not in rebuilt_ids:
+                continue
+            edge = edges.setdefault((src, tgt, rel_type), {"observations": set(), "chunk_ids": set(), "doc_ids": set()})
+            edge["observations"].add((row.get("key"), row.get("chunk_id"), row.get("doc_id")))
+            if row.get("chunk_id"):
+                edge["chunk_ids"].add(row["chunk_id"])
+            if row.get("doc_id"):
+                edge["doc_ids"].add(row["doc_id"])
+    _write_relates_to_batch(tx, [
+        {"src": src, "tgt": tgt, "rel_type": rel_type, "observation_count": len(e["observations"]),
+         "chunk_ids": sorted(e["chunk_ids"]), "doc_ids": sorted(e["doc_ids"]), "role": None,
+         "_derivation": "stated", "stated_count": len(e["observations"]), "inferred_count": 0}
+        for (src, tgt, rel_type), e in sorted(edges.items())
+    ])
+    return len(unresolved)
+
+
 def _sync_relates_to(
     tx, keys: list[tuple[str, str, str]], eid: str, unit_of: dict[tuple[str, str, str], tuple[str, str, str]]
 ) -> int:
@@ -1561,6 +1637,8 @@ def rebuild(
                 continue
             relates_to_rows[(src, eid, rel_type)] = {"src": src, "tgt": eid, "rel_type": rel_type, **_edge_agg(agg)}
     _write_relates_to_batch(tx, list(relates_to_rows.values()))
+    summary["citations_unresolved"] = _write_citation_edges(
+        tx, {k[2] for k in sorted_keys}, {eid for eid, _ in relates_to_context}, unit_of)
 
     _sync_same_as_links_batch(tx, links)
 
@@ -1773,6 +1851,8 @@ def rebuild_in_batches(keys, groups: list | None = None, *, size: int | None = N
                 ) from e
             for field_name in ("rebuilt", "deleted", "absent", "keys"):
                 totals[field_name] += summary.get(field_name, 0)
+            if summary.get("citations_unresolved"):  # only when there are some: the plugin reads this JSON
+                totals["citations_unresolved"] = totals.get("citations_unresolved", 0) + summary["citations_unresolved"]
             logger.info("projection: rebuilt batch {}/{} ({} key(s))", number, len(batches), len(batch))
     return totals
 
