@@ -112,3 +112,14 @@ def test_same_as_links_name_each_far_node_s_role():
     assert "WHEN startNode(r) = e THEN 'canonical' ELSE 'member'" in flat
     assert ".same_as_role" in flat or "same_as_role:" in flat
     assert out["m1"][0]["same_as_role"] == "canonical"
+
+
+def test_catalogue_types_count_canonicals_once_and_bump_the_cache_format():
+    from artmind.catalogue import parts
+    from artmind.catalogue.model import CATALOGUE_FORMAT
+
+    flat = " ".join(parts._TYPES_CYPHER.split())
+    # a link member is not counted when its canonical is in scope; the canonical counts once
+    assert " ".join(gq.member_hidden("e").split()) in flat
+    assert gq.domain_predicate("e") in parts._TYPES_CYPHER
+    assert CATALOGUE_FORMAT == 7  # 7: types count a linked twin once (P7b); an older cache file is discarded

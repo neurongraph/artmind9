@@ -15,7 +15,7 @@ from loguru import logger
 from artmind import graph_query
 from artmind.catalogue import stamp as stamps
 from artmind.catalogue.model import DocRecord, NameEntry
-from artmind.graph_query import domain_predicate
+from artmind.graph_query import domain_predicate, member_hidden
 
 NAME_INDEX_MAX = 20_000
 RELATIONS_MAX = 50
@@ -80,7 +80,7 @@ LIMIT $limit
 
 _TYPES_CYPHER = f"""
 MATCH (e:Entity)
-WHERE {domain_predicate("e")} AND e.entity_class IS NOT NULL
+WHERE {domain_predicate("e")} AND e.entity_class IS NOT NULL AND {member_hidden("e")}
 WITH e.entity_class AS cls,
      CASE WHEN e.type IS NULL THEN null ELSE toLower(trim(toString(e.type))) END AS t,
      coalesce(e._valid_time_source IN ['property', 'phrase', 'model'], false) AS dated

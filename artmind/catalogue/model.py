@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CATALOGUE_FORMAT = 6
+CATALOGUE_FORMAT = 7
 
 #: The parts, in display order, and the DomainCatalogue fields each one fills.
 PART_FIELDS: dict[str, tuple[str, ...]] = {

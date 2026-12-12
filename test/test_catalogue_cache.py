@@ -348,7 +348,7 @@ def test_an_empty_domain_has_a_zero_share(graph, monkeypatch):
 
 
 def test_the_format_is_six(graph):
-    assert catalogue.CATALOGUE_FORMAT == 6  # 6: shapes carry role and structural (P6); 5: levels part
+    assert catalogue.CATALOGUE_FORMAT == 7  # 7: types count a linked twin once (P7b); 6: shapes carry role and structural (P6); 5: levels part
 
 
 def test_document_dates_are_read_from_the_stored_property(graph):

@@ -91,7 +91,7 @@ def test_parts_are_registered_keyed_on_the_graph_and_round_trip(graph):
         assert parts.part_key(p, fp) == [5, 3, 2, 1]
     cat = cache.build("journal", fp, ("shapes", "types", "versions", "time"))
     again = DomainCatalogue.from_json(json.loads(json.dumps(cat.to_json())))
-    assert again == cat and CATALOGUE_FORMAT == 6
+    assert again == cat and CATALOGUE_FORMAT == 7
 
 
 def test_levels_part_counts_the_ladder_and_round_trips(graph, monkeypatch):
