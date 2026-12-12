@@ -579,6 +579,12 @@ insights-config-check domain:
 retrieval-eval *args:
     uv run artmind retrieval eval {{args}}
 
+extraction-drops domain *args:
+    uv run artmind extraction drops --domain {{domain}} {{args}}
+
+extraction-check domain *args:
+    uv run artmind extraction check --domain {{domain}} {{args}}
+
 # ── artmind traces ───────────────────────────────────────────────────────────
 
 # recorded admin-console/benchmark turns, newest first  (usage: just traces-list [rating])

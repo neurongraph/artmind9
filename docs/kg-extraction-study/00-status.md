@@ -212,7 +212,7 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
   undeclared relationship, unlinked endpoint, undeclared property, parse failure), counts per reason in
   `job-status`; plus an on-demand, sampled reconstruction check (a model that never saw the source
   regenerates a chunk's claims from the graph; share of claims, roles and dates that survive), run like
-  `retrieval eval`, not part of ingest. Gives V1/V3 an extraction-recall number.
+  `retrieval eval`, not part of ingest. Gives V1/V3 an extraction-recall number. (built P7: `artmind extraction drops`, `artmind extraction check`)
 - [x] B10 **Decided 2026-12-10: b, no prose mode.** Behaviours hang off existing declarations: identity kinds
   (part, occasion), roles (B1, B7), preprocess bindings (condensing). `create-schema` guidance says which
   to use for dense, narrative and promotional text.

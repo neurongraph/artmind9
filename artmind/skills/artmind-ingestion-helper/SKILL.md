@@ -706,6 +706,21 @@ as a note beside the binary, and that note is what gets ingested; the binary its
 a document. Re-runs never overwrite a note the user edited: the new text appears as
 `_Inbox/<note> (regenerated).md` to merge by hand. See `docs/ingestion-paths.md`.
 
+### M. How much did extraction drop? / Is extraction losing facts?
+
+- `artmind extraction drops --domain <d>` — per reason, its count and share of items. A reason in
+  `over_threshold` (above 5 %) needs an explanation: `undeclared_relationship` usually means the schema
+  lacks a relationship the text has; `unlinked_endpoint` means an endpoint was not a mention of the
+  document. `--samples 5` shows the items (names the model wrote). Only `extraction: linking` domains
+  log drops.
+- `artmind extraction check --domain <d> --dryRun` first: it shows the sample, the LLM calls (two per
+  chunk) and the cost. Then run it without `--dryRun`. It sends sampled chunk text to the configured
+  provider. Read `summary.claims`, `summary.roles`, `summary.dates` (shares recovered).
+- To compare two vaults over the same notes: run `check` in the first, then in the second with
+  `--sampleFrom <first run file> --compare <first run file>`.
+- From a Claude Code shell, unset `ANTHROPIC_BASE_URL` for the run (`env -u ANTHROPIC_BASE_URL artmind
+  extraction check ...`), as for any real LLM step.
+
 ---
 
 ## Full Pipeline Reference (happy path)
