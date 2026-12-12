@@ -270,3 +270,12 @@ def test_call_one_never_offers_a_part_class(run_extract):
     assert call1
     for prompt in call1:
         assert "POLICY_PROVISION" not in prompt and "REQUIRED_DOCUMENTS" not in prompt
+
+
+def test_structure_keyed_parts_are_marked_and_identifier_keyed_ones_are_not(run_extract):
+    result = run_extract(POLICY, schema=SCHEMA, parts=ANSWER, name="policy")
+    parts = [o for o in result.observations if o.get("_part_kind")]
+    by_identifier = [o for o in parts if o["_key_identity"] == "ctl17"]
+    assert by_identifier and all("_key_source" not in o for o in by_identifier)
+    by_structure = [o for o in parts if o["_key_identity"] != "ctl17"]
+    assert by_structure and all(o.get("_key_source") == "part" for o in by_structure)
