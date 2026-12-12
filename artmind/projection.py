@@ -66,8 +66,19 @@ _OBSERVATION_SYSTEM_KEYS = frozenset(
         "_record_time_approx",
         # Merged onto the Entity by its own policy (stated > interpreted > inferred).
         "_derivation",
+        # Parts (spec 2026-12-10 §6.5, §7.3): the key is the Entity's `key`, the member marker stays on
+        # the observation; the part's place in the body is copied from the winner (`_PART_PLACE_KEYS`).
+        "_key_identity",
+        "_member_of",
+        "_part_kind",
+        "_part_number",
+        "_part_path",
+        "_span_start",
+        "_span_end",
     }
 )
+# A part's place in the body, carried onto its Entity from the winning observation (text is read by span).
+_PART_PLACE_KEYS = ("_part_kind", "_part_number", "_part_path", "_span_start", "_span_end")
 # Merged by their own named policy rather than by shape.
 _SPECIAL_KEYS = frozenset({"name", "entity_class", "_domain", "type", "description", "context", "aliases"})
 
@@ -494,6 +505,9 @@ def merge_observations(
         props["_valid_time_source"] = winner["_valid_time_source"]
     for field in ("_valid_precision", "_valid_time_of_day"):
         if winner.get(field):
+            props[field] = winner[field]
+    for field in _PART_PLACE_KEYS:
+        if winner.get(field) not in (None, ""):
             props[field] = winner[field]
 
     return {
