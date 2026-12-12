@@ -71,7 +71,9 @@ _SHAPES_CYPHER = f"""
 MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE {domain_predicate("a")} AND r.rel_type IS NOT NULL
   AND a.entity_class IS NOT NULL AND b.entity_class IS NOT NULL
-RETURN a.entity_class AS src, r.rel_type AS rel, b.entity_class AS dst, count(r) AS n
+WITH a.entity_class AS src, r.rel_type AS rel, b.entity_class AS dst, r.role AS role, count(r) AS c
+WITH src, rel, dst, sum(c) AS n, collect({{role: role, c: c}}) AS roles
+RETURN src, rel, dst, n, roles
 ORDER BY n DESC, rel, src, dst
 LIMIT $limit
 """
@@ -81,7 +83,7 @@ MATCH (e:Entity)
 WHERE {domain_predicate("e")} AND e.entity_class IS NOT NULL
 WITH e.entity_class AS cls,
      CASE WHEN e.type IS NULL THEN null ELSE toLower(trim(toString(e.type))) END AS t,
-     coalesce(e._valid_time_source = 'property', false) AS dated
+     coalesce(e._valid_time_source IN ['property', 'phrase', 'model'], false) AS dated
 WITH cls, t, count(*) AS n, sum(CASE WHEN dated THEN 1 ELSE 0 END) AS d
 RETURN cls, collect({{type: t, n: n}}) AS types, sum(n) AS total, sum(d) AS dated
 """
@@ -201,9 +203,17 @@ def build_time(domain: str) -> dict:
     }}
 
 
+def _shape_role(roles) -> str | None:
+    """The most common non-null role among a shape's edges (ties: the smaller name)."""
+    counted = {r["role"]: int(r.get("c") or 0) for r in roles or () if r.get("role")}
+    return min(counted, key=lambda k: (-counted[k], k)) if counted else None
+
+
 def build_shapes(domain: str) -> dict:
+    """(src, rel, dst, count, role, structural): `role` the shape's most common edge role, `structural`
+    true for HAS_MEMBER (a list's membership, not a statement)."""
     return {"shapes": tuple(
-        (r["src"], r["rel"], r["dst"], int(r["n"]))
+        (r["src"], r["rel"], r["dst"], int(r["n"]), _shape_role(r.get("roles")), r["rel"] == "HAS_MEMBER")
         for r in _run(_SHAPES_CYPHER, {"domains": [domain], "limit": SHAPES_MAX})
     )}
 

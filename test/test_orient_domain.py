@@ -9,7 +9,7 @@ def _cat(**kw):
     base = dict(
         domain="journal", fingerprint=(5, 8, 3, 0, ""), built_at="t",
         classes=(("EVENT", 6, "x"), ("PERSON", 2, "y")),
-        shapes=(("PERSON", "VISITED", "PLACE", 7),),
+        shapes=(("PERSON", "VISITED", "PLACE", 7, "where", False), ("LIST", "HAS_MEMBER", "ITEM", 2, None, True)),
         types=(("EVENT", {"total": 6, "distinct": 3, "dated": 5, "top": [["visit", 3], ["party", 2]]}),
                ("PERSON", {"total": 2, "distinct": 0, "dated": 0, "top": []})),
         versions=(),
@@ -48,7 +48,9 @@ def test_classes_merge_schema_and_measured_types(no_views):
 
 def test_relations_topic_plans_insights_and_no_structured_key(no_views):
     out = block.build_block(_cat(), FACTS, card={}, warnings=[])
-    assert out["relations"] == [{"from": "PERSON", "rel": "VISITED", "to": "PLACE", "count": 7}]
+    assert out["relations"] == [
+        {"from": "PERSON", "rel": "VISITED", "to": "PLACE", "count": 7, "role": "where"},
+        {"from": "LIST", "rel": "HAS_MEMBER", "to": "ITEM", "count": 2, "role": None, "structural": True}]
     assert out["levels"] == {"n": 6, "focused_entities": 6, "anchor_entities": 2, "views": 0, "passages": 30,
                              "document_summaries": 3, "chunk_summaries": 9,
                              "topic_plans": [{"slug": "t", "topic": "Lakeport visits", "subjects": ["s1"],

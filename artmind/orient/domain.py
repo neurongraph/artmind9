@@ -88,7 +88,9 @@ def build_block(cat, facts: dict | None, *, card: dict, warnings: list) -> dict:
     else:
         warnings.append(f"{d}: classes not read")
     if cat.has("shapes"):
-        out["relations"] = [{"from": s, "rel": r, "to": t, "count": n} for s, r, t, n in cat.shapes]
+        out["relations"] = [
+            {"from": s, "rel": r, "to": t, "count": n, "role": role, **({"structural": True} if structural else {})}
+            for s, r, t, n, role, structural in cat.shapes]
     else:
         warnings.append(f"{d}: shapes not read")
     if cat.has("stores") and (cat.stores or {}).get("structured_tables"):

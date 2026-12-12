@@ -42,7 +42,8 @@ def graph(monkeypatch):
 
 def test_shapes_are_class_rel_class_with_counts(graph):
     out = parts.build_shapes("journal")
-    assert out == {"shapes": (("PERSON", "VISITED", "PLACE", 7), ("PERSON", "KNOWS", "PERSON", 3))}
+    assert out == {"shapes": (("PERSON", "VISITED", "PLACE", 7, None, False),
+                          ("PERSON", "KNOWS", "PERSON", 3, None, False))}
     cypher, params = graph.calls[0]
     assert params == {"domains": ["journal"], "limit": parts.SHAPES_MAX}
     assert "a.entity_class" in cypher and "b.entity_class" in cypher and "_domain IN $domains" in cypher
@@ -55,7 +56,7 @@ def test_types_top_values_distinct_and_dated_share(graph):
     person = dict(out)["PERSON"]
     assert person == {"total": 2, "distinct": 0, "dated": 0, "top": []}  # a null type is no value
     cypher, _ = graph.calls[0]
-    assert "toLower(trim(toString(e.type)))" in cypher and "_valid_time_source = 'property'" in cypher
+    assert "toLower(trim(toString(e.type)))" in cypher and "_valid_time_source IN ['property', 'phrase', 'model']" in cypher
 
 
 def test_types_keep_only_values_on_two_or_more_entities_and_cap(graph, monkeypatch):
@@ -90,7 +91,7 @@ def test_parts_are_registered_keyed_on_the_graph_and_round_trip(graph):
         assert parts.part_key(p, fp) == [5, 3, 2, 1]
     cat = cache.build("journal", fp, ("shapes", "types", "versions", "time"))
     again = DomainCatalogue.from_json(json.loads(json.dumps(cat.to_json())))
-    assert again == cat and CATALOGUE_FORMAT == 5
+    assert again == cat and CATALOGUE_FORMAT == 6
 
 
 def test_levels_part_counts_the_ladder_and_round_trips(graph, monkeypatch):

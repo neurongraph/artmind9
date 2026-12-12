@@ -4,8 +4,11 @@ traversal a question needs? Pure; no I/O except `load_pattern_arg`'s @file.
 A pattern is a JSON list: node and relationship steps alternate, starting and
 ending with a node; `require` steps follow.
 
-    [{"class": "PERSON", "name": "Mira"}, {"rel": "WENT_TO", "dir": "out"},
-     {"class": "LOCATION"}, {"require": {"edge": 0, "properties": ["date"]}}]
+    [{"class": "TRIP", "name": "Lake week"}, {"role": "where", "dir": "any"},
+     {"class": "PLACE"}, {"require": {"edge": 0, "properties": ["date"]}}]
+
+A relationship step is `{"role": R}` (any edge whose properties.role is R) or
+`{"rel": TYPE}` (the edge's rel_type); both take `dir`.
 
 `class`, `name`, `rel` compare case-insensitively; `dir` is out|in|any
 (default out); `require` indexes node / relationship steps from 0. A
@@ -21,7 +24,7 @@ MAX_EXPLORED = 100_000
 _DIRS = ("out", "in", "any")
 _SKIP_RELS = frozenset({"extracted_from"})
 _NODE_KEYS = frozenset({"class", "name"})
-_REL_KEYS = frozenset({"rel", "dir"})
+_REL_KEYS = frozenset({"rel", "role", "dir"})
 _REQUIRE_KEYS = frozenset({"node", "edge", "properties"})
 
 
@@ -153,6 +156,8 @@ def match(pattern, subgraph: dict, *, limit: int = MAX_MATCHES, max_explored: in
             if truncated:
                 return
             if "rel" in rel and _cf(rel["rel"]) != _cf(edge.get("rel_type")):
+                continue
+            if "role" in rel and _cf(rel["role"]) != _cf((edge.get("properties") or {}).get("role")):
                 continue
             node = nodes.get(other)
             if node is None or not _node_ok(node_steps[i], node) or node in path_nodes:

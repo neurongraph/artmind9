@@ -15,6 +15,11 @@ from typing import Callable
 from artmind.temporal import _entity_temporal_mapping, load_schema, parse_valid
 
 
+# Sources that resolved a date from the fact's own content (a property, a phrase, the model);
+# `undated`, `default_ingestion` and a document's date do not count.
+CONTENT_DATED_SOURCES = frozenset({"property", "phrase", "model"})
+
+
 def staging_folders(domain: str) -> list[Path]:
     """The document staging folders of `domain` and its dotted children (as property-audit)."""
     from artmind import ingest
@@ -65,7 +70,7 @@ def audit_folders(folders: list[Path], schema: dict | Callable[[str], dict]) -> 
             s = stats.setdefault(cls, {"observations": 0, "dated": 0, "precision": Counter(),
                                        "ranges": 0, "unparsed": 0})
             s["observations"] += 1
-            if obs.get("_valid_time_source") == "property":
+            if obs.get("_valid_time_source") in CONTENT_DATED_SOURCES:
                 s["dated"] += 1
                 s["precision"][obs.get("_valid_precision") or "unknown"] += 1
                 s["ranges"] += 1 if fact.valid_from and fact.valid_to else 0

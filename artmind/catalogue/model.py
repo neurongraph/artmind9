@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-CATALOGUE_FORMAT = 5
+CATALOGUE_FORMAT = 6
 
 #: The parts, in display order, and the DomainCatalogue fields each one fills.
 PART_FIELDS: dict[str, tuple[str, ...]] = {
@@ -65,7 +65,7 @@ class DomainCatalogue:
     assets: tuple | None = None
     health: dict | None = None
     # orient's parts (spec 2026-11-09), last so positional construction keeps the older fields' order
-    shapes: tuple = ()  # (src_class, rel_type, dst_class, count)
+    shapes: tuple = ()  # (src_class, rel_type, dst_class, count, role, structural)
     types: tuple = ()  # (class, {total, distinct, dated, top: [[value, n], ...]})
     versions: tuple = ()  # {name, status, valid_from, successor[, replaces]} per retired/replacing document
     # the granularity ladder (spec 2026-11-10 §2, §9.2): n, focused/anchor entities, passages, summaries
@@ -121,7 +121,8 @@ class DomainCatalogue:
             built_at=str(data["built_at"]),
             classes=tuple((str(c[0]), int(c[1]), str(c[2] or "")) for c in data["classes"]),
             relations=tuple((str(r[0]), int(r[1])) for r in data["relations"]),
-            shapes=tuple((str(s[0]), str(s[1]), str(s[2]), int(s[3])) for s in data.get("shapes") or ()),
+            shapes=tuple((str(s[0]), str(s[1]), str(s[2]), int(s[3]), s[4] or None, bool(s[5]))
+                         for s in data.get("shapes") or ()),
             types=tuple((str(c), dict(v)) for c, v in data.get("types") or ()),
             versions=tuple(dict(v) for v in data.get("versions") or ()),
             levels=data.get("levels"),
