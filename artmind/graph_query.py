@@ -159,6 +159,12 @@ def valid_predicate(var: str, param: str = "asOf", *, include_undated: bool = Tr
     return f"(${param} IS NULL OR {body})"
 
 
+def stated_predicate(var: str) -> str:
+    """Stated, not inferred (spec 2026-12-10 §9): an untagged fact (open mode, older staging)
+    and an `interpreted` one count as stated. Readers default to it."""
+    return f"coalesce({var}._derivation, 'stated') <> 'inferred'"
+
+
 def known_predicate(var: str, param: str = "knownAsOf") -> str:
     """Record-time filter: what the graph held at `$knownAsOf` (spec 2026-11-15 §6.2).
 

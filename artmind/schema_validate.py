@@ -770,6 +770,51 @@ def relationship_role(schema: dict, class_a: str, class_b: str, name: str) -> st
     return None
 
 
+def declares_roles(schema: dict) -> bool:
+    """True when any `relates_to` entry declares a role: the schema follows the contract
+    (spec 2026-12-10 §7.4). Readers keep their pre-contract reading only when this is False."""
+    types = schema.get("entity_types") if isinstance(schema, dict) else None
+    for decl in (types if isinstance(types, dict) else {}).values():
+        targets = decl.get("relates_to") if isinstance(decl, dict) else None
+        for entries in (targets if isinstance(targets, dict) else {}).values():
+            if any(e.role for e in relationship_entries(entries)):
+                return True
+    return False
+
+
+def role_classes(schema: dict, role: str) -> list[str]:
+    """The classes at the far end of relationships declared with `role` from an occasion class,
+    on either declaration side (relates_to is one-sided): `who` gives the person-like classes,
+    `where` the place-like ones. Sorted by how many such declarations name them, then name.
+    Part classes are never returned."""
+    types = schema.get("entity_types") if isinstance(schema, dict) else None
+    types = types if isinstance(types, dict) else {}
+    counts: dict[str, int] = {}
+    for src, decl in types.items():
+        targets = decl.get("relates_to") if isinstance(decl, dict) else None
+        for dst, entries in (targets if isinstance(targets, dict) else {}).items():
+            n = sum(1 for e in relationship_entries(entries) if e.role == role)
+            if not n:
+                continue
+            for occ, far in ((src, dst), (dst, src)):
+                if (occ in types and class_identity(schema, occ) == "occasion"
+                        and far != occ and class_identity(schema, far) != "part"):
+                    counts[far] = counts.get(far, 0) + n
+    return sorted(counts, key=lambda c: (-counts[c], c))
+
+
+def family_classes_types(schema: dict, family: str) -> dict[str, list[str]]:
+    """{class: [its declared types whose family is `family`]} over every class; classes with
+    none are left out (spec 2026-12-10 §7.5)."""
+    types = schema.get("entity_types") if isinstance(schema, dict) else None
+    out: dict[str, list[str]] = {}
+    for cls, decl in (types if isinstance(types, dict) else {}).items():
+        hits = [t for t in class_types(decl) if type_family(decl, t) == family]
+        if hits:
+            out[cls] = hits
+    return out
+
+
 def _relates_to_errors(decl: dict, where: str) -> list[str]:
     errors = []
     targets = decl.get("relates_to")
