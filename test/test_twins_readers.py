@@ -1,0 +1,71 @@
+"""Task 8 of the P7b plan: readers fold a SAME_AS link member into its canonical.
+
+Assert on the Cypher and params sent (a recorder stands in for Neo4j); invented names only.
+"""
+import pytest
+
+from _neo4j_recorder import Recorder
+from artmind import graph_query as gq
+
+SCHEMA = {"entity_types": {"ASSESSMENT": {"kind": "occurrent", "identity": "occasion"},
+                           "TEAM": {"kind": "recurrent"}}}
+
+
+def _happenings_cypher(monkeypatch, **kw):
+    monkeypatch.setattr("artmind.temporal.load_schema", lambda d, **k: SCHEMA)
+    rows = [{"scanned": 1, "rows_total": 1, "undated": 0, "period_keys": ["2026"],
+             "documents_in_rows": 1, "rows": []}]
+
+    def respond(cypher, params):
+        if "entity_name_ft" in cypher:
+            return rows
+        if "passage_text_ft" in cypher:
+            return [{"scanned": 0, "docs": []}]
+        return []
+
+    rec = Recorder(respond)
+    monkeypatch.setattr(gq, "neo4j_session", lambda *a, **k: rec)
+    gq.happenings(["bank"], "count", **kw)
+    (cypher, params), = rec.queries_containing("entity_name_ft")
+    return cypher, params
+
+
+def test_canonical_of_follows_member_to_canonical_in_scope_and_class():
+    frag = gq.canonical_of("e")
+    assert "(e)-[:SAME_AS]->(c:Entity)" in frag
+    assert gq.domain_predicate("c") in frag
+    assert "c.entity_class = e.entity_class" in frag
+    assert frag.startswith("coalesce(") and frag.rstrip().endswith(", e)")
+
+
+def test_hidden_member_predicate_only_hides_when_canonical_is_in_scope():
+    frag = gq.member_hidden("e")
+    assert frag.startswith("NOT EXISTS {") and "(e)-[:SAME_AS]->(c:Entity)" in frag
+    assert gq.domain_predicate("c") in frag
+
+
+def test_happenings_fold_found_set_into_canonicals_before_counting(monkeypatch):
+    cypher, params = _happenings_cypher(monkeypatch)
+    flat = " ".join(cypher.split())
+    folded_at = flat.index("AS found")
+    # the found set is mapped through canonical_of (scope + class checked) and de-duplicated
+    assert " ".join(gq.canonical_of("e").split()) in flat[:folded_at]
+    assert "collect(DISTINCT canon) AS found" in flat
+    # the window and the undated count read the canonical's date, after the fold
+    assert flat.index("e._valid_from >= $from_") > folded_at
+    # members and their documents ride on the canonical's row
+    assert "members: COUNT {" in flat and "member_doc_ids: COLLECT {" in flat
+    assert "(x:Entity)-[:SAME_AS]->(e)" in flat and gq.domain_predicate("x") in flat
+    assert params["domains"] == ["bank"]
+    # the UNION branch that reaches a canonical from a member's name hit stays
+    assert "UNWIND hits AS h MATCH (h)-[:SAME_AS]-(e:Entity)" in flat
+
+
+def test_timeline_hides_a_member_whose_canonical_is_in_scope(monkeypatch):
+    monkeypatch.setattr("artmind.temporal.load_schema", lambda d, **k: SCHEMA)
+    rec = Recorder()
+    monkeypatch.setattr(gq, "neo4j_session", lambda *a, **k: rec)
+    gq.timeline(["bank"], from_="2026-07-01")
+    (cypher, params), = [c for c in rec.calls if "MATCH (e:Entity)" in c[0]]
+    assert " ".join(gq.member_hidden("e").split()) in " ".join(cypher.split())
+    assert params["domains"] == ["bank"]

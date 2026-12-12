@@ -91,7 +91,8 @@ def test_counts_are_over_every_match_not_the_rows_shown(monkeypatch):
     (cypher, params), = rec.queries_containing("entity_name_ft")
     assert params["limit"] == 2 and params["width"] == 7
     assert "matched[..$limit]" in cypher and "size(matched) AS rows_total" in cypher
-    assert "UNWIND matched AS m MATCH (m)-[:AGGREGATES]->(o:Observation)" in cypher
+    # documents of the matched canonicals, and of their in-scope link members
+    assert "UNWIND matched AS m MATCH (m)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)" in cypher
     assert out["rows_total"] == 7 and out["truncated"] is True and out["undated"] == 2
     assert [(p["period"], p["count"]) for p in out["periods"]] == [("2024-03", 2), ("2024-05", 1), ("2025-04", 2)]
     assert out["coverage"] == {"matching_documents": 3, "documents_in_rows": 6}
@@ -120,7 +121,8 @@ def test_domain_scope_on_every_entity_and_with_in_exists(monkeypatch):
     (cypher, _), = rec.queries_containing("entity_name_ft")
     for var in ("h", "e", "n"):
         assert gq.domain_predicate(var) in cypher
-    assert cypher.count(gq.domain_predicate("e")) == 2      # the SAME_AS branch and the type branch
+    # the SAME_AS branch, the type branch, and the canonical_of fold's scope is on `c`, not `e`
+    assert cypher.count(gq.domain_predicate("e")) == 2
     assert cypher.count(gq.domain_predicate("n")) == 2      # participants and places
     assert "EXISTS { MATCH (e)-[r:RELATES_TO]-(:Entity {_id: $withId}) WHERE $inferred OR" in cypher
 

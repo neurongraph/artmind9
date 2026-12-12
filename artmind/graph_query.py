@@ -86,6 +86,27 @@ def normalize_domains(value: "str | Sequence[str]") -> list[str]:
     return out
 
 
+def _link_target(var: str) -> str:
+    """`MATCH` + `WHERE` finding the canonical `c` that `var` is linked to by `SAME_AS`
+    (member -> canonical): same class, and inside the query's `$domains` scope. A link
+    whose far end is out of scope or of another class is not folded (P7b, note 5)."""
+    return (f"MATCH ({var})-[:SAME_AS]->(c:Entity) "
+            f"WHERE c.entity_class = {var}.entity_class AND {domain_predicate('c')}")
+
+
+def canonical_of(var: str) -> str:
+    """Cypher expression: the canonical `var` is linked to, else `var` itself. Readers that
+    count occasions take `DISTINCT canonical_of(e)` so a link member adds no row and the
+    date is the canonical's (P7b, decisions 3 and 7). Needs `$domains` bound."""
+    return f"coalesce(head(COLLECT {{ {_link_target(var)} RETURN c ORDER BY c._id }}), {var})"
+
+
+def member_hidden(var: str) -> str:
+    """Cypher predicate: true unless `var` is a link member whose canonical is in scope
+    (that canonical stands for it). Needs `$domains` bound."""
+    return f"NOT EXISTS {{ {_link_target(var)} }}"
+
+
 def domain_predicate(var: str, param: str = "domains") -> str:
     """Cypher WHERE fragment scoping `var` to any of the domains in $param.
 
@@ -2522,7 +2543,8 @@ def timeline(
     cypher = f"""
     MATCH (e:Entity)
     WHERE {domain_predicate("e")}
-      AND any(l IN labels(e) WHERE l IN $labels){window}
+      AND any(l IN labels(e) WHERE l IN $labels)
+      AND {member_hidden("e")}{window}
     RETURN e {{ ._id, .name, .entity_class, label: labels(e), valid_from: e._valid_from, valid_to: e._valid_to,
       valid_precision: e._valid_precision, valid_time_of_day: e._valid_time_of_day }} AS entity
     ORDER BY CASE WHEN {undated} THEN 1 ELSE 0 END, e._valid_from, e._valid_time_of_day
@@ -2566,7 +2588,9 @@ CALL (hits) {{
     // `_domain` index narrows it to the domains). Fine at journal sizes (thousands).
     MATCH (e:Entity) WHERE {scope_e} AND e.entity_class IN $classes AND toLower(e.type) = toLower($term) RETURN e
   }}
-  RETURN collect(DISTINCT e) AS found
+  // a link member (SAME_AS -> canonical, P7b) stands as its canonical: one row, the canonical's date
+  WITH DISTINCT e, {canon_e} AS canon
+  RETURN collect(DISTINCT canon) AS found
 }}
 WITH scanned, COLLECT {{
   UNWIND found AS e
@@ -2580,7 +2604,8 @@ WITH scanned, COLLECT {{
 RETURN scanned, size(matched) AS rows_total,
   size([m IN matched WHERE {undated_m}]) AS undated,
   [m IN matched WHERE NOT {undated_m} | left(m._valid_from, $width)] AS period_keys,
-  COUNT {{ UNWIND matched AS m MATCH (m)-[:AGGREGATES]->(o:Observation) WHERE o.doc_id IS NOT NULL
+  COUNT {{ UNWIND matched AS m MATCH (m)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)
+          WHERE o.doc_id IS NOT NULL AND (x = m OR (x.entity_class = m.entity_class AND {scope_x}))
           RETURN DISTINCT o.doc_id }} AS documents_in_rows,
   [e IN matched[..$limit] | {{
     id: e._id, name: e.name, entity_class: e.entity_class, type: e.type,
@@ -2597,7 +2622,11 @@ RETURN scanned, size(matched) AS rows_total,
     chunk_ids: COLLECT {{ MATCH (e)-[:AGGREGATES]->(o:Observation) WHERE o.chunk_id IS NOT NULL
                          RETURN DISTINCT o.chunk_id AS v ORDER BY v LIMIT {cap} }},
     doc_ids: COLLECT {{ MATCH (e)-[:AGGREGATES]->(o:Observation) WHERE o.doc_id IS NOT NULL
-                       RETURN DISTINCT o.doc_id AS v ORDER BY v LIMIT {cap} }}
+                       RETURN DISTINCT o.doc_id AS v ORDER BY v LIMIT {cap} }},
+    members: COUNT {{ MATCH (x:Entity)-[:SAME_AS]->(e) WHERE x.entity_class = e.entity_class AND {scope_x} }},
+    member_doc_ids: COLLECT {{ MATCH (x:Entity)-[:SAME_AS]->(e) WHERE x.entity_class = e.entity_class AND {scope_x}
+                              MATCH (x)-[:AGGREGATES]->(o:Observation) WHERE o.doc_id IS NOT NULL
+                              RETURN DISTINCT o.doc_id AS v ORDER BY v LIMIT {cap} }}
   }}] AS rows
 """
 
@@ -2677,6 +2706,7 @@ def happenings(
     cypher = _HAPPENINGS.format(people_where=people_where, places_where=places_where,
                                 stated_e=stated_predicate("e"), stated_r=stated_predicate("r"),
                                 scope_h=domain_predicate("h"), scope_e=domain_predicate("e"),
+                                scope_x=domain_predicate("x"), canon_e=canonical_of("e"),
                                 scope_n=domain_predicate("n"), undated_e=_UNDATED.format(v="e"),
                                 undated_m=_UNDATED.format(v="m"), cap=_HAPPENING_LIST_CAP)
     scoped = _expand(domains)
