@@ -184,7 +184,7 @@ def test_pattern8_brief_rows_and_params(monkeypatch):
     out = _run(["pattern8", "--entityClass", "ORG", "--entityName", "Acme", "--shape", "brief", "--limit", "2"])
     assert [(c["offset"], c["limit"]) for c in calls] == [(0, 2)]
     assert out["parameters"]["shape"] == "brief"
-    assert set(out["rows"][0]) == {"id", "name", "class", "description", "rel_type", "observations", "documents"}
+    assert set(out["rows"][0]) == {"id", "name", "class", "description", "rel_type", "observations", "documents", "role", "derivation"}
     assert out["rows"][0]["id"] == "e0" and out["rows"][0]["rel_type"] == "R"
     assert out["rows_total"] == 3 and out["truncated"] is True and out["complete"] is False
     assert "--shape brief --all" in out["next"] and "--shape full" in out["next"]

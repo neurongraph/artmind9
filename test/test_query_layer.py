@@ -290,7 +290,7 @@ def test_entity_context_without_query_ranks_by_evidence_and_bounds_output(monkey
     # unranked: strongest evidence first, capped, compact (no chunk_ids/doc_ids)
     assert [c["target"]["id"] for c in row["connections"]] == ["p1", "p1"]
     assert [c["direction"] for c in row["connections"]] == ["out", "in"]
-    assert set(row["connections"][0]) == {"rel_type", "direction", "target", "observation_count", "doc_count"}
+    assert set(row["connections"][0]) == {"rel_type", "direction", "target", "observation_count", "doc_count", "role", "derivation"}
     # the retired chunk (current=False) sorts last despite its score
     assert row["chunks_total"] == 4
     assert [c["id"] for c in row["chunks"]] == ["d3_000", "d2_000"]
