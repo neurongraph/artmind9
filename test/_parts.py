@@ -39,3 +39,23 @@ PART_SCHEMA = {
         "REQUIRED_DOCUMENTS": {"identity": "part", "description": "A list of documents a process requires."},
     },
 }
+
+
+# P5b: an invented agreement and a change note that amends it (public, synthetic).
+MSA = """# Master Services Agreement MSA-7
+
+1. DEFINITIONS
+1.1 "Services" means the services in Schedule 2.
+1.2 "Charges" means the fees in Clause 6.1.
+
+12. LIABILITY
+12.1 Each party's liability is limited as set out in Clause 12.3.
+12.3 Cap on Liability. The Supplier's total liability shall not exceed £1,000,000.
+"""
+
+CHANGE_NOTE = """# Change Note CN-12 to Master Services Agreement MSA-7
+
+1. CHANGES
+1.1 Clause 12.3 of the MSA-7 is deleted and replaced with: "The Supplier's total liability shall not exceed £2,000,000."
+1.2 All other terms of the agreement remain as set out in Clause 1.1.
+"""

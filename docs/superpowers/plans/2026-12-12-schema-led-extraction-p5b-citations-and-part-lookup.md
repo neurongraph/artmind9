@@ -54,14 +54,23 @@ cache and promotion across family children (roadmap, P4b items).
 - **Where citations live.** Not as staged relationships: a staged relationship needs both endpoints as
   observations of the same document, and a cited clause usually lives in another document. `_cites` on the
   citing part's observation, resolved at projection time, needs no stub observation and resolves late.
-- **Resolution order** (§8.3): an explicit document reference within 80 characters after the citation
-  ("Clause 12.3 of the MSA", "Schedule 2 to CN-12") → that reference; else, when the citing document's own
-  parts include the cited number and no other document is referenced in its first 1,500 characters → the citing
-  document itself (an internal cross-reference); else the one other document reference in the citing
-  document's first 1,500 characters (the document it amends) → that; else unresolved (counted, logged, kept in
-  the text). A reference resolves to `<reference>#<number>`, which matches the cited part's key when the cited
-  document's parts are keyed by its reference (P5a `document_identity`). A cited document whose parts fall back
-  to its document key is not reachable by citation; the projection counts those as unresolved.
+- **Resolution order** (§8.3), first rule that applies:
+  1. an explicit document reference code within 80 characters after the citation, introduced by
+     `of|to|in|under` (+ optional `the`) ("Clause 12.3 of the MSA-7", "Schedule 2 to CN-12") → that document; the
+     citing document itself when the code is one of its own references (its file name's references);
+  2. `of|to|in|under this <Word>` ("Clause 4 of this Agreement") → the citing document;
+  3. `of|to|in|under the <Capitalised word>` with no code ("Clause 12.3 of the Agreement") → the single other
+     document referenced in the citing document's first 1,500 characters (its own references removed), else
+     unresolved;
+  4. no qualifier: the citing document when its own parts include the cited number (an internal
+     cross-reference: unqualified citations are internal by drafting convention); else the single other document
+     referenced in its opening; else unresolved.
+
+  The citing document resolves to its own document identity (P5a `keys.document_identity`, which is the folder
+  when the title names two references, as a change note "CN-12 to MSA-7" does). Another document resolves to
+  `<normalised reference>#<number>` (`document_entity.references` normalisation, `MSA-7` → `MSA7`), which
+  matches the cited part's key when that document's parts are keyed by its reference. A cited document whose
+  parts fall back to its document key is not reachable by citation; the projection counts those as unresolved.
 - **The citing source** is the innermost classified part whose span contains the citation. A citation outside
   every classified part is counted (`citations.no_source`) and not stored.
 - **Re-cut.** `STRUCTURE_VERSION` 2 changes the passage split key, so every vault's passages are re-cut and
@@ -174,14 +183,15 @@ class Citation:
   ("is deleted and replaced", "is amended", "is replaced", "is substituted", "shall be amended", "is inserted",
   "is deleted"), else `REFERS_TO`. `AMEND_PHRASES` overridable per schema (`citation_amend_phrases:`; validate it
   as a list of strings).
-- `resolve(citation, *, own_reference, own_numbers, document_references) -> str | None`: the design note's order;
-  returns `<normalised reference>#<number>` or None. `own_reference` is the citing document's identity,
-  `own_numbers` its parts' numbers, `document_references` the references in its first 1,500 characters other
-  than its own.
+- `resolve(citation, *, own_identity, own_references, own_numbers, opening_references) -> str | None`: the
+  design note's order; returns `<identity>#<number>` or None. `own_identity` is the citing document's
+  `keys.document_identity`, `own_references` the references in its file name, `own_numbers` its classified
+  parts' numbers, `opening_references` the references in its first 1,500 characters.
 
 - [ ] **Step 1: failing tests** on `CHANGE_NOTE` and `MSA`: `Clause 12.3 of the MSA-7 is deleted and replaced`
-  → AMENDS, reference `msa7`, resolves `msa7#12.3`; `Clause 1.1` in CN-12 1.2 → internal REFERS_TO, resolves to
-  CN-12's own `cn12#1.1`; `Clause 12.3` inside MSA 12.1 → `msa7#12.3`; `Schedule 2` → REFERS_TO; a document with
+  → AMENDS, reference `MSA7`, resolves `MSA7#12.3`; `Clause 1.1` in CN-12 1.2 → internal REFERS_TO, resolves to
+  CN-12's own identity (its folder, since its title names two references) `#1.1`; `Clause 12.3` inside MSA 12.1 →
+  `MSA7#12.3`; `of this Agreement` → own; `of the Agreement` in CN-12 → `MSA7#…`; `Schedule 2` → REFERS_TO; a document with
   two other references and no explicit one → unresolved; `Clauses 3 and 4` → two citations.
 - [ ] **Steps 2-5:** commit `feat(parts): clause citations found and classified by code`.
 
@@ -204,7 +214,7 @@ class Citation:
   (`test_catalogue_bump_sites.py`).
 
 - [ ] **Step 1: failing tests:** staging CN-12 stores `_cites` on part 1.1; projection with both documents'
-  entities writes one `RELATES_TO {rel_type: 'AMENDS'}` from CN-12 1.1 to MSA-7 12.3 (assert Cypher and params);
+  entities writes one `RELATES_TO {rel_type: 'AMENDS'}` from CN-12 1.1 to MSA-7 12.3 (match the Entity key exactly as `build_observation` composes it from `_key_identity`) (assert Cypher and params);
   with only CN-12 committed the edge is absent and counted unresolved, and appears after MSA-7 is committed and
   the projection rebuilt; re-running the rebuild writes nothing new; a citation removed in a new version removes
   its edge.
