@@ -2899,8 +2899,8 @@ def _body_base(row: dict) -> int | None:
     """Body offset of index 0 of the passage's chunk text (passage offsets are chunk-relative):
     the chunk's `char_start` less any table header re-attached in front of its text."""
     lo, hi, length = row.get("chunk_start"), row.get("chunk_end"), row.get("chunk_len")
-    if not (isinstance(lo, int) and isinstance(hi, int)):
-        return None
+    if not (isinstance(lo, int) and isinstance(hi, int)) or lo < 0 or hi < 0:
+        return None            # -1: the chunk could not be anchored in the body
     return lo - (max(length - (hi - lo), 0) if isinstance(length, int) else 0)
 
 
@@ -3010,7 +3010,7 @@ def _part_identity(domains: list[str], doc: dict, *, number: str | None, path: s
         props = decl.get("properties") if isinstance(decl.get("properties"), dict) else {}
         for k, pd in props.items():
             if isinstance(pd, dict) and ("unit" in pd or "values" in pd):
-                value = ent.get(k) if ent.get(k) is not None else obs.get(k)
+                value = obs.get(k) if obs.get(k) is not None else ent.get(k)
                 if value is not None:
                     part["properties"][str(k)] = value
     if isinstance(obs.get("_span_start"), int) and isinstance(obs.get("_span_end"), int):
@@ -3018,17 +3018,18 @@ def _part_identity(domains: list[str], doc: dict, *, number: str | None, path: s
     part["members"], part["cites"], part["cited_by"] = [], [], []
     if rows[0].get("entity_id"):
         for r in _run_read_query(
-            """
-            MATCH (e:Entity {_id: $entityId})-[r:RELATES_TO]-(t:Entity)
-            WHERE r.rel_type IN $relTypes
+            f"""
+            MATCH (e:Entity {{_id: $entityId}})-[r:RELATES_TO]-(t:Entity)
+            WHERE r.rel_type IN $relTypes AND {domain_predicate("t")}
             OPTIONAL MATCH (t)-[:AGGREGATES]->(to:Observation)
             WITH e, r, t, collect(DISTINCT to.doc_id) AS docIds
-            OPTIONAL MATCH (d:Document) WHERE d.id IN docIds
+            OPTIONAL MATCH (d:Document) WHERE d.id IN docIds AND {domain_predicate("d")}
             RETURN startNode(r) = e AS outgoing, r.rel_type AS rel_type, t.name AS name, t.key AS key,
                    t._part_number AS number, collect(DISTINCT d.name) AS documents
             ORDER BY coalesce(t._span_start, 0), t.name
             """,
-            {"entityId": rows[0]["entity_id"], "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"]},
+            {"entityId": rows[0]["entity_id"], "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"],
+             "domains": domains},
         ):
             if r.get("rel_type") == "HAS_MEMBER":
                 if r.get("outgoing"):
@@ -3037,6 +3038,7 @@ def _part_identity(domains: list[str], doc: dict, *, number: str | None, path: s
             item = {"rel_type": r.get("rel_type"), "name": r.get("name"), "number": r.get("number"),
                     "key": r.get("key"), "documents": r.get("documents") or []}
             part["cites" if r.get("outgoing") else "cited_by"].append(item)
+    part["no_relations"] = not rows[0].get("entity_id")
     part["versions"] = []
     if key:
         for r in _run_read_query(
@@ -3148,7 +3150,10 @@ def part_passages(
         out["rows"] = [{**{k: v for k, v in p.items() if k != "text"}, "text": text}
                        for p, text in zip(found, _trim_part_texts(found))]
     if part:
-        out["part"] = {k: v for k, v in part.items() if k != "span"}
+        if part.get("no_relations"):
+            out["warnings"].append("relations are not shown for this part (it has no current entity, "
+                                   "e.g. its document is retired)")
+        out["part"] = {k: v for k, v in part.items() if k not in ("span", "no_relations")}
     if not found:
         what = f"no section {number}" if number else f"no section matching {path!r}"
         state = _run_read_query(

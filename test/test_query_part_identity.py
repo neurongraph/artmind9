@@ -46,7 +46,7 @@ def calls(monkeypatch):
         state: dict
 
     sent = Sent()
-    state = {"obs": {}, "relations": [], "versions": [], "passages": [P_LIAB], "offsets": True}
+    state = {"obs": {}, "relations": [], "versions": [], "passages": [P_LIAB], "offsets": True, "no_entity": False}
 
     def fake(cypher, params):
         sent.append((cypher, params))
@@ -56,8 +56,8 @@ def calls(monkeypatch):
             o = state["obs"].get(params.get("number"))
             if not o:
                 return []
-            return [{"observation": o, "entity": {"_id": "e1", "key": o["key"], "currency": "GBP"},
-                     "entity_id": "e1"}]
+            return [{"observation": o, "entity": None if state.get("no_entity") else {"_id": "e1", "key": o["key"], "currency": "GBP", "amount": 5},
+                     "entity_id": None if state.get("no_entity") else "e1"}]
         if "RELATES_TO" in cypher:
             return state["relations"]
         if "MATCH (h:ObservationHistory" in cypher:
@@ -158,7 +158,8 @@ def test_citations_members_and_versions(calls):
     assert part["versions"] == [{"doc_id": "doc0", "doc_version": 1, "_retired_at": "2026-01-01T00:00:00+00:00",
                                  "title": "Clause 12.3"}]
     rel_cypher, rel_params = [c for c in calls if "RELATES_TO" in c[0]][-1]
-    assert rel_params == {"entityId": "e1", "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"]}
+    assert rel_params == {"entityId": "e1", "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"],
+                          "domains": ["lending"]}
     ver_cypher, ver_params = [c for c in calls if "MATCH (h:ObservationHistory" in c[0]][-1]
     assert ver_params["key"] == "MSA7#12.3" and ver_params["domains"] == ["lending"]
 
@@ -168,3 +169,42 @@ def test_a_domain_without_parts_returns_todays_payload(calls):
     assert "part" not in out
     assert "".join(r["text"] for r in out["rows"]) == MSA[SPLIT:]       # untrimmed, as before
     assert not any("RELATES_TO" in c for c, _ in calls)
+
+
+def test_values_come_from_this_documents_observation_not_a_shared_entity(calls):
+    calls.state["obs"]["12.3"] = _obs("12.3")          # observation amount 1000000, entity amount 5
+    part = gq.part_passages(["lending"], "msa.md", number="12.3")["part"]
+    assert part["properties"]["amount"] == 1000000 and part["properties"]["currency"] == "GBP"
+
+
+def test_relations_and_versions_are_scoped_to_the_domains(calls):
+    calls.state["obs"]["12.3"] = _obs("12.3")
+    gq.part_passages(["lending"], "msa.md", number="12.3")
+    cypher, params = [c for c in calls if "RELATES_TO" in c[0]][-1]
+    assert params["domains"] == ["lending"]
+    assert gq.domain_predicate("t") in cypher and gq.domain_predicate("d") in cypher
+
+
+def test_a_negative_chunk_offset_counts_as_missing(calls):
+    calls.state["obs"]["12.3"] = _obs("12.3")
+    orig = gq._run_read_query
+
+    def unanchored(cypher, params):
+        rows = orig(cypher, params)
+        return [{**r, "chunk_start": -1, "chunk_end": -1} if "passage" in r else r for r in rows]
+
+    calls.state["unanchored"] = unanchored
+    gq._run_read_query = unanchored
+    try:
+        out = gq.part_passages(["lending"], "msa.md", number="12.3")
+    finally:
+        gq._run_read_query = orig
+    assert out["rows"][0]["text"] == MSA[SPLIT:]
+    assert any("could not be placed" in w for w in out["warnings"])
+
+
+def test_a_part_without_an_entity_warns_that_relations_are_not_shown(calls):
+    calls.state["obs"]["12.3"] = _obs("12.3")
+    calls.state["no_entity"] = True
+    out = gq.part_passages(["lending"], "msa.md", number="12.3")
+    assert out["part"]["members"] == [] and any("relations are not shown" in w for w in out["warnings"])
