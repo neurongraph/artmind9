@@ -4471,6 +4471,25 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                  if not k.narrator or any(occurs(f, text) for f in k.forms)]
         return [replace(k, number=i) for i, k in enumerate(found, start=1)]
 
+    def renumber(items: list, from_known: list, to_known: list) -> list:
+        """`items` whose links name `from_known` numbers, with each link renamed to the number
+        the same entry has in `to_known` (`C0`, which no candidate has, when it has none)."""
+        by_entry = {k.entry_id: k.number for k in to_known}
+        was = {k.number: k.entry_id for k in from_known}
+        out = []
+        for item in items:
+            links = item.get("links") if isinstance(item, dict) else None
+            if not isinstance(links, list):
+                out.append(item)
+                continue
+            fixed = []
+            for link in links:
+                m = re.fullmatch(r"\s*C0*(\d+)\s*", str(link.get("to") or "")) if isinstance(link, dict) else None
+                entry = was.get(int(m.group(1))) if m else None
+                fixed.append({**link, "to": f"C{by_entry.get(entry, 0)}"} if m else link)
+            out.append({**item, "links": fixed})
+        return out
+
     def ask(batch: list, known: list) -> list:
         prompt = classify.prompt(batch, schema, body, context_block, known)
         digest = sha256(f"{prompt}\n{model}\n{classify.PARTS_PROMPT_VERSION}".encode("utf-8")).hexdigest()
@@ -4490,8 +4509,13 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                     raise _PartsFailed(
                         f"part classification of {batch[0].path or 'a part'} was cut off even alone") from e
                 half = len(batch) // 2
-                return (ask(batch[:half], known_for(batch[:half]))
-                        + ask(batch[half:], known_for(batch[half:])))
+                # Each half is asked with its own names (C<n> numbered over that half); its links
+                # are put back on the whole batch's numbering by entry id.
+                out: list = []
+                for part in (batch[:half], batch[half:]):
+                    part_known = known_for(part)
+                    out += renumber(ask(part, part_known), part_known, known)
+                return out
             except Exception as e:
                 raise _PartsFailed(f"part classification failed: {e}") from e
             if not ok:
@@ -4508,6 +4532,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
             logger.warning("could not cache the part classification: {}", e)
         return items
 
+    names_offered = False
     known_of: dict[int, dict] = {}  # candidate number -> {vocabulary candidate number -> candidate}
     for batch in classify.batches(cands, body):
         known = known_for(batch)
@@ -4517,6 +4542,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                 item["properties"] = normalize_property_keys(item["properties"], aliases, declared_keys)
         got, batch_drops = classify.check(items, batch, schema, known if known else None)
         classified.update(got)
+        names_offered = names_offered or bool(known)
         for n in got:
             known_of[n] = {k.number: k for k in known}
         drops.extend(batch_drops)
@@ -4631,7 +4657,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                 })
                 link_count += 1
     counts = {"candidates": len(cands), "classified": len(part_obs), "members": member_count}
-    if any(known_of.values()):  # names were offered: the count says how many were used
+    if names_offered:  # names were offered: the count says how many were used
         counts["links"] = link_count
     if unplaced:
         counts["unplaced"] = unplaced

@@ -123,6 +123,74 @@ def test_bad_links_are_dropped_with_their_reasons(run_extract):
     assert result.file_result["parts"]["links"] == 0
 
 
+MANAGER = Entry("v-00000010", "Branch Manager", "ROLE", "accepted")
+
+
+SPLIT_POLICY = """# Lending Policy
+
+## 1 Purpose
+1.1 The Credit Committee owns this policy.
+1.2 It is reviewed every year.
+1.3 Exceptions are recorded.
+
+## 2 Approval Limits
+2.1 Small loans are approved locally.
+2.2 Loans above £50,000 require approval by two officers.
+2.3 The Branch Manager signs the record.
+2.4 Records are kept for seven years.
+"""
+
+
+def _c_number(prompt, name):
+    import re
+
+    m = re.search(rf"^C(\d+) {name} \(ROLE\)$", prompt, re.M)
+    return f"C{m.group(1)}" if m else None
+
+
+def test_a_split_batch_resolves_each_half_against_its_own_names(run_extract):
+    import re
+
+    from artmind.extraction import TruncatedAnswer
+
+    vocab_model.save(Vocabulary("journal", [COMMITTEE, MANAGER]))
+    seen = []
+
+    def parts(prompt):
+        listed = len(re.findall(r"^P\d+ \[", prompt, re.M))
+        kind = "whole" if listed > 4 else "half"
+        seen.append((kind, _c_number(prompt, "Credit Committee"), _c_number(prompt, "Branch Manager")))
+        if kind == "whole":
+            raise TruncatedAnswer("parts")
+        answer = []
+        for m in re.finditer(r"^P(\d+) \[numbered_section\] [^\n]*: 2\.3 ", prompt, re.M):
+            answer.append({"p": f"P{m.group(1)}", "class": "POLICY_PROVISION",
+                           "links": [{"to": _c_number(prompt, "Branch Manager"), "relation": "APPROVED_BY"}]})
+        for m in re.finditer(r"^P(\d+) \[numbered_section\] [^\n]*: 1\.1 ", prompt, re.M):
+            answer.append({"p": f"P{m.group(1)}", "class": "POLICY_PROVISION",
+                           "links": [{"to": _c_number(prompt, "Credit Committee"), "relation": "OWNED_BY"}]})
+        return answer
+
+    result = run_extract(SPLIT_POLICY, schema=SCHEMA, parts=parts, name="policy")
+    assert result.staged is not None
+    # the halves number the names differently from the whole batch (the point of the test)
+    whole = seen[0]
+    assert any(h[0] == "half" and h[1:] != whole[1:] for h in seen), seen
+    ids = {o["id"]: o for o in result.observations}
+    rels = {(ids[r["source_observation_id"]].get("_part_number") or ids[r["source_observation_id"]]["name"],
+             r["rel_type"], ids[r["target_observation_id"]]["name"])
+            for r in result.relationships if r["rel_type"] in ("APPROVED_BY", "OWNED_BY")}
+    assert rels == {("1.1", "OWNED_BY", "Credit Committee"), ("2.3", "APPROVED_BY", "Branch Manager")}
+    drops = result.file_result.get("drops") or {}
+    assert not drops.get("bad_link") and not drops.get("undeclared_relationship")
+
+
+def test_links_count_is_present_when_names_were_offered_but_nothing_classified(run_extract):
+    _with_vocab()
+    result = run_extract(POLICY, schema=SCHEMA, parts=[], name="policy")
+    assert result.file_result["parts"]["links"] == 0
+
+
 def test_no_vocabulary_hit_means_no_known_names_block(run_extract):
     result = run_extract(POLICY, schema=SCHEMA, parts=[], name="policy")
     prompt = next(p for kind, p in result.prompts if kind == "parts")
