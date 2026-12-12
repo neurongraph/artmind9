@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from artmind import graph_query
-from artmind.graph_query import canonical_of, domain_predicate, member_hidden
+from artmind.graph_query import canonical_of, domain_predicate, member_hidden, member_of, members_pattern
 
 
 def members(domains, entity_class) -> list[dict]:
@@ -22,8 +22,7 @@ def happenings(domains, classes, dim_props=()) -> list[dict]:
     cypher = f"""
     MATCH (e:Entity) WHERE {domain_predicate("e")} AND e.entity_class IN $classes AND {member_hidden("e")}
     // a SAME_AS link member (P7b) is not a fact of its own: its evidence joins its canonical's
-    OPTIONAL MATCH (e)<-[:SAME_AS*0..1]-(x:Entity)
-    WHERE x = e OR (x.entity_class = e.entity_class AND {domain_predicate("x")})
+    OPTIONAL MATCH {members_pattern("e", "x")} WHERE {member_of("x", "e")}
     OPTIONAL MATCH (x)-[:AGGREGATES]->(o:Observation)
     WITH e, collect(o.id) AS obs, collect(o.chunk_id) AS chunks, collect(DISTINCT o.doc_id) AS docs,
          min(o._valid_from) AS first, max(o._valid_from) AS last
@@ -75,8 +74,10 @@ def mentions(domains, classes) -> list[dict]:
     cypher = f"""
     MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)
     WHERE {domain_predicate("e")} AND e.entity_class IN $classes
+    // the canonical is found before any DocChunk is bound, so no name can be shadowed
+    WITH e, o, {canonical_of("e")} AS canon
     OPTIONAL MATCH (o)-[:EXTRACTED_FROM]->(c:DocChunk)
-    WITH e, o, head(collect(c)) AS c, {canonical_of("e")} AS canon
+    WITH e, o, canon, head(collect(c)) AS c
     // a link member's observations are reported under its canonical's key (P7b)
     RETURN o.id AS id, canon.key AS entity_key, e.entity_class AS class, o._valid_from AS date, o.type AS type,
            coalesce(o._derivation, 'stated') AS derivation,

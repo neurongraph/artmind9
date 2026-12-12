@@ -323,7 +323,10 @@ def test_fingerprint_follows_the_narrator_and_accepted_aliases(tmp_path, monkeyp
 def test_entity_evidence_folds_link_members_into_their_canonical():
     # P7b Task 8e: a SAME_AS link member is not a row; its days and documents join its canonical's
     text = " ".join(PROJECTIONS["entity_evidence"].split())
-    assert "NOT EXISTS { MATCH (e)-[:SAME_AS]->(c:Entity) WHERE c.entity_class = e.entity_class AND c._domain IN $domains }" in text
-    assert "(e)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)" in text
-    assert "x = e OR (x.entity_class = e.entity_class AND x._domain IN $domains)" in text
+    from artmind import graph_query as gq
+    scope = lambda v: f"{v}._domain IN $domains"
+    assert " ".join(gq.member_hidden("e", scope).split()) in text
+    assert " ".join(gq.members_pattern("e", "x").split()) + "-[:AGGREGATES]->(o:Observation)" in text
+    assert " ".join(gq.member_of("x", "e", scope).split()) in text   # a double-linked member counts once
+    assert "-[:SAME_AS {mode: 'link'}]->" in text
     assert "$domains" in text and "$skip_classes" in text

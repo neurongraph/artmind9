@@ -92,7 +92,7 @@ def test_counts_are_over_every_match_not_the_rows_shown(monkeypatch):
     assert params["limit"] == 2 and params["width"] == 7
     assert "matched[..$limit]" in cypher and "size(matched) AS rows_total" in cypher
     # documents of the matched canonicals, and of their in-scope link members
-    assert "UNWIND matched AS m MATCH (m)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)" in cypher
+    assert "UNWIND matched AS m MATCH (m)<-[:SAME_AS {mode: 'link'}*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)" in cypher
     assert out["rows_total"] == 7 and out["truncated"] is True and out["undated"] == 2
     assert [(p["period"], p["count"]) for p in out["periods"]] == [("2024-03", 2), ("2024-05", 1), ("2025-04", 2)]
     assert out["coverage"] == {"matching_documents": 3, "documents_in_rows": 6}

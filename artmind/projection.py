@@ -1419,7 +1419,8 @@ def _sync_same_as_links_batch(tx, links: list[tuple[tuple[str, str, str], tuple[
         """
         UNWIND $rows AS row
         MATCH (m:Entity {_id: row.member}), (c:Entity {_id: row.canonical})
-        MERGE (m)-[:SAME_AS]->(c)
+        MERGE (m)-[r:SAME_AS]->(c)
+        SET r.mode = 'link'
         """,
         rows=rows,
     )

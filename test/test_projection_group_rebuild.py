@@ -285,7 +285,7 @@ def test_link_keeps_both_entities_and_syncs_same_as_both_directions():
     ids = {row["id"] for row in merge_calls[0][1]["rows"]}
     assert ids == {entity_id(canonical), entity_id(member)}, "LINK keeps both entities -- no fold"
 
-    same_as_calls = tx.calls_matching("MERGE (m)-[:SAME_AS]->(c)")
+    same_as_calls = tx.calls_matching("MERGE (m)-[r:SAME_AS]->(c)")
     assert len(same_as_calls) == 1
     _, params = same_as_calls[0]
     assert len(params["rows"]) == 1
@@ -293,6 +293,7 @@ def test_link_keeps_both_entities_and_syncs_same_as_both_directions():
     assert params["rows"][0]["canonical"] == entity_id(canonical)
     cypher, _ = same_as_calls[0]
     assert "MERGE (c)-[:SAME_AS]->(m)" not in cypher, "one edge per pair, member -> canonical"
+    assert "SET r.mode = 'link'" in cypher, "readers fold only link-mode edges (review 2026-12-12)"
 
 
 def test_link_clears_stale_same_as_edges_before_resyncing():
@@ -481,7 +482,7 @@ def test_rebuild_of_a_link_group_keeps_both_entities_and_writes_the_edge():
     rebuild(tx, {c, m}, same_as_groups=[[c, m]], link_canonicals={c})
     merge_calls = tx.calls_matching("MERGE (e:Entity {_id: row.id})")
     assert {row["id"] for row in merge_calls[0][1]["rows"]} == {entity_id(c), entity_id(m)}
-    same_as_calls = tx.calls_matching("MERGE (m)-[:SAME_AS]->(c)")
+    same_as_calls = tx.calls_matching("MERGE (m)-[r:SAME_AS]->(c)")
     assert same_as_calls[0][1]["rows"] == [{"member": entity_id(m), "canonical": entity_id(c)}]
 
 
@@ -494,4 +495,4 @@ def test_rebuild_defaults_link_canonicals_from_the_file(monkeypatch, tmp_path):
     monkeypatch.setattr(same_as, "SAME_AS_PATH", path)
     tx = FakeTx(observations_by_key={key_string(c): [_o(id="o1")], key_string(m): [_o(id="o2")]})
     rebuild(tx, {c, m})
-    assert tx.calls_matching("MERGE (m)-[:SAME_AS]->(c)")
+    assert tx.calls_matching("MERGE (m)-[r:SAME_AS]->(c)")

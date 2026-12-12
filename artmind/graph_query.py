@@ -86,25 +86,58 @@ def normalize_domains(value: "str | Sequence[str]") -> list[str]:
     return out
 
 
-def _link_target(var: str) -> str:
-    """`MATCH` + `WHERE` finding the canonical `c` that `var` is linked to by `SAME_AS`
-    (member -> canonical): same class, and inside the query's `$domains` scope. A link
-    whose far end is out of scope or of another class is not folded (P7b, note 5)."""
-    return (f"MATCH ({var})-[:SAME_AS]->(c:Entity) "
-            f"WHERE c.entity_class = {var}.entity_class AND {domain_predicate('c')}")
+#: The edge a link-mode same-as group writes (`projection._sync_same_as_links_batch`). Readers that fold
+#: a member into its canonical follow only this edge, so the older cross-domain `SAME_AS` of a merge
+#: group keeps every entity its own row (P7b, review 2026-12-12).
+LINK_EDGE = "SAME_AS {mode: 'link'}"
 
 
-def canonical_of(var: str) -> str:
-    """Cypher expression: the canonical `var` is linked to, else `var` itself. Readers that
-    count occasions take `DISTINCT canonical_of(e)` so a link member adds no row and the
-    date is the canonical's (P7b, decisions 3 and 7). Needs `$domains` bound."""
-    return f"coalesce(head(COLLECT {{ {_link_target(var)} RETURN c ORDER BY c._id }}), {var})"
+def _in_domains(var: str) -> str:
+    return domain_predicate(var)
 
 
-def member_hidden(var: str) -> str:
-    """Cypher predicate: true unless `var` is a link member whose canonical is in scope
-    (that canonical stands for it). Needs `$domains` bound."""
-    return f"NOT EXISTS {{ {_link_target(var)} }}"
+def _link_target(var: str, scope=_in_domains) -> str:
+    """`MATCH` + `WHERE` finding the canonical `_sa_t` that `var` is linked to by a link-mode `SAME_AS`
+    (member -> canonical): same class, inside the query's scope, and itself not a member (a chain's far
+    end is not followed). The inner names start `_sa_` so they cannot collide with a variable of the
+    enclosing query. `scope(v)` is the Cypher scoping `v` (default: `$domains` with sub-domain rollup)."""
+    return (f"MATCH ({var})-[:{LINK_EDGE}]->(_sa_t:Entity) "
+            f"WHERE _sa_t.entity_class = {var}.entity_class AND {scope('_sa_t')} "
+            f"AND NOT EXISTS {{ MATCH (_sa_t)-[:{LINK_EDGE}]->(_sa_u:Entity) "
+            f"WHERE _sa_u.entity_class = _sa_t.entity_class AND {scope('_sa_u')} }}")
+
+
+def canonical_of(var: str, scope=_in_domains) -> str:
+    """Cypher expression: the canonical `var` is linked to, else `var` itself. Readers that count
+    occasions take `DISTINCT canonical_of(e)` so a link member adds no row and the date is the
+    canonical's (P7b, decisions 3 and 7). A member with two canonicals folds into the lowest `_id`
+    one. Needs `$domains` bound."""
+    return f"coalesce(head(COLLECT {{ {_link_target(var, scope)} RETURN _sa_t ORDER BY _sa_t._id }}), {var})"
+
+
+def member_hidden(var: str, scope=_in_domains) -> str:
+    """Cypher predicate: true unless `var` is a link member that folds into an in-scope canonical.
+    Needs `$domains` bound."""
+    return f"NOT EXISTS {{ {_link_target(var, scope)} }}"
+
+
+def member_of(member: str, canonical: str, scope=_in_domains) -> str:
+    """Cypher predicate: `member` is `canonical` itself or a link member folded into it (the lowest-`_id`
+    canonical only, so a double-linked member's evidence is never counted under both)."""
+    return (f"({member} = {canonical} OR ({member}.entity_class = {canonical}.entity_class AND {scope(member)} "
+            f"AND {canonical_of(member, scope)} = {canonical}))")
+
+
+def members_pattern(canonical: str, member: str) -> str:
+    """Cypher path from `canonical` to itself or one link member (`member_of` filters it)."""
+    return f"({canonical})<-[:{LINK_EDGE}*0..1]-({member}:Entity)"
+
+
+def link_members(canonical: str, member: str, scope=_in_domains) -> str:
+    """`MATCH ... WHERE ...` binding `member` to each link member folded into `canonical` (not itself)."""
+    return (f"MATCH ({member}:Entity)-[:{LINK_EDGE}]->({canonical}) WHERE {member} <> {canonical} "
+            f"AND {member}.entity_class = {canonical}.entity_class AND {scope(member)} "
+            f"AND {canonical_of(member, scope)} = {canonical}")
 
 
 def domain_predicate(var: str, param: str = "domains") -> str:
@@ -1192,8 +1225,8 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             WITH _rawHits, _rowsTotal, i, CASE WHEN i < 0 THEN null ELSE page[i] END AS e
             CALL (e) {{
               // table2graph entities have no EXTRACTED_FROM chunk, so their documents is [].
-              OPTIONAL MATCH (e)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(:Observation)-[:EXTRACTED_FROM]->(:DocChunk)-[:PART_OF]->(d:Document)
-              WHERE {domain_predicate("d")} AND (x = e OR (x.entity_class = e.entity_class AND {domain_predicate("x")}))
+              OPTIONAL MATCH {members_pattern("e", "x")}-[:AGGREGATES]->(:Observation)-[:EXTRACTED_FROM]->(:DocChunk)-[:PART_OF]->(d:Document)
+              WHERE {domain_predicate("d")} AND {member_of("x", "e")}
               WITH DISTINCT d
               ORDER BY d.name
               RETURN collect(d {{ .id, .name, .path }})[0..3] AS documents, count(d) AS document_count
@@ -2610,8 +2643,8 @@ WITH scanned, COLLECT {{
 RETURN scanned, size(matched) AS rows_total,
   size([m IN matched WHERE {undated_m}]) AS undated,
   [m IN matched WHERE NOT {undated_m} | left(m._valid_from, $width)] AS period_keys,
-  COUNT {{ UNWIND matched AS m MATCH (m)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)
-          WHERE o.doc_id IS NOT NULL AND (x = m OR (x.entity_class = m.entity_class AND {scope_x}))
+  COUNT {{ UNWIND matched AS m MATCH {members_m}-[:AGGREGATES]->(o:Observation)
+          WHERE o.doc_id IS NOT NULL AND {member_of_m}
           RETURN DISTINCT o.doc_id }} AS documents_in_rows,
   [e IN matched[..$limit] | {{
     id: e._id, name: e.name, entity_class: e.entity_class, type: e.type,
@@ -2629,8 +2662,8 @@ RETURN scanned, size(matched) AS rows_total,
                          RETURN DISTINCT o.chunk_id AS v ORDER BY v LIMIT {cap} }},
     doc_ids: COLLECT {{ MATCH (e)-[:AGGREGATES]->(o:Observation) WHERE o.doc_id IS NOT NULL
                        RETURN DISTINCT o.doc_id AS v ORDER BY v LIMIT {cap} }},
-    members: COUNT {{ MATCH (x:Entity)-[:SAME_AS]->(e) WHERE x.entity_class = e.entity_class AND {scope_x} }},
-    member_doc_ids: COLLECT {{ MATCH (x:Entity)-[:SAME_AS]->(e) WHERE x.entity_class = e.entity_class AND {scope_x}
+    members: COUNT {{ {link_members_e} }},
+    member_doc_ids: COLLECT {{ {link_members_e}
                               MATCH (x)-[:AGGREGATES]->(o:Observation) WHERE o.doc_id IS NOT NULL
                               RETURN DISTINCT o.doc_id AS v ORDER BY v LIMIT {cap} }}
   }}] AS rows
@@ -2712,7 +2745,8 @@ def happenings(
     cypher = _HAPPENINGS.format(people_where=people_where, places_where=places_where,
                                 stated_e=stated_predicate("e"), stated_r=stated_predicate("r"),
                                 scope_h=domain_predicate("h"), scope_e=domain_predicate("e"),
-                                scope_x=domain_predicate("x"), canon_e=canonical_of("e"),
+                                canon_e=canonical_of("e"), members_m=members_pattern("m", "x"),
+                                member_of_m=member_of("x", "m"), link_members_e=link_members("e", "x"),
                                 scope_n=domain_predicate("n"), undated_e=_UNDATED.format(v="e"),
                                 undated_m=_UNDATED.format(v="m"), cap=_HAPPENING_LIST_CAP)
     scoped = _expand(domains)

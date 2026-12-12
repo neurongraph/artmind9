@@ -80,7 +80,8 @@ def test_happenings_skip_link_members_and_add_their_evidence_to_the_canonical(mo
     flat = _flat(cypher)
     assert _flat(graph_query.member_hidden("e")) in flat          # a member is not a row of its own
     # the canonical's evidence is its own and its in-scope members' (same class, in the domain scope)
-    assert "(e)<-[:SAME_AS*0..1]-(x:Entity)" in flat
+    assert _flat(graph_query.members_pattern("e", "x")) in flat
+    assert _flat(graph_query.member_of("x", "e")) in flat          # lowest-_id canonical only
     assert graph_query.domain_predicate("x") in flat and "x.entity_class = e.entity_class" in flat
     assert "OPTIONAL MATCH (x)-[:AGGREGATES]->(o:Observation)" in flat
     assert params["domains"] == ["j"]

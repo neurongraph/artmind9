@@ -24,10 +24,10 @@ PROJECTIONS: dict[str, str] = {
     "entity_evidence": """
 MATCH (e:Entity)
 WHERE e._domain IN $domains AND NOT coalesce(e.entity_class, '') IN $skip_classes
-  AND NOT EXISTS { MATCH (e)-[:SAME_AS]->(c:Entity) WHERE c.entity_class = e.entity_class AND c._domain IN $domains }
+  AND %(member_hidden_e)s
 // a SAME_AS link member (P7b) is not a row of its own: its days and documents join its canonical's
-MATCH (e)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(o:Observation)
-WHERE x = e OR (x.entity_class = e.entity_class AND x._domain IN $domains)
+MATCH %(members_e)s-[:AGGREGATES]->(o:Observation)
+WHERE %(member_of_x)s
 WITH e, collect(DISTINCT o._doc_valid_from) AS days, count(DISTINCT o.doc_id) AS docs
 RETURN e._id AS _id, e.name AS name, e.entity_class AS cls, e.type AS type, days AS days, docs AS docs,
        e.key AS key
@@ -103,8 +103,20 @@ ORDER BY n DESC, cls, property
 """,
 }
 
-PROJECTIONS = {name: text % {"stated_r": stated_predicate("r")} if "%(stated_r)s" in text else text
-               for name, text in PROJECTIONS.items()}
+def _insights_scope(var: str) -> str:
+    return f"{var}._domain IN $domains"
+
+
+def _fill(text: str) -> str:
+    from artmind.graph_query import member_hidden, member_of, members_pattern
+
+    return text % {"stated_r": stated_predicate("r"),
+                   "member_hidden_e": member_hidden("e", _insights_scope),
+                   "members_e": members_pattern("e", "x"),
+                   "member_of_x": member_of("x", "e", _insights_scope)}
+
+
+PROJECTIONS = {name: _fill(text) if "%(" in text else text for name, text in PROJECTIONS.items()}
 
 
 class Projector:

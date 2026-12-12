@@ -25,7 +25,7 @@ TYPE_MIN_ENTITIES = 2
 
 _CLASSES_CYPHER = f"""
 MATCH (e:Entity)
-WHERE {domain_predicate("e")} AND e.entity_class IS NOT NULL
+WHERE {domain_predicate("e")} AND e.entity_class IS NOT NULL AND {member_hidden("e")}
 RETURN e.entity_class AS name, count(e) AS n
 ORDER BY n DESC, name
 """
@@ -263,12 +263,12 @@ def build_versions(domain: str) -> dict:
 LEVELS_MIN_N = 5
 _LEVELS_CYPHER = f"""
 CALL () {{
-  MATCH (e:Entity) WHERE {domain_predicate("e")} AND e._observation_count IS NOT NULL
+  MATCH (e:Entity) WHERE {domain_predicate("e")} AND e._observation_count IS NOT NULL AND {member_hidden("e")}
   RETURN percentileDisc(e._observation_count, 0.9) AS p90, count(e) AS entities
 }}
 WITH entities, CASE WHEN p90 IS NULL OR p90 < $min_n THEN $min_n ELSE p90 END AS n
 CALL (n) {{
-  MATCH (e:Entity) WHERE {domain_predicate("e")} AND e._observation_count >= n
+  MATCH (e:Entity) WHERE {domain_predicate("e")} AND e._observation_count >= n AND {member_hidden("e")}
   RETURN count(e) AS anchors
 }}
 CALL () {{
