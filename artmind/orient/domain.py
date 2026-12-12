@@ -17,6 +17,8 @@ def _classes(cat, facts: dict | None) -> list:
     for name, count, _ in cat.classes:
         spec = declared.get(name) or {}
         row = {"class": name, "count": count, "kind": spec.get("kind"), "definition": spec.get("definition")}
+        if spec.get("families"):
+            row["families"] = spec["families"]
         if types is not None:
             t = types.get(name)
             if t is not None:

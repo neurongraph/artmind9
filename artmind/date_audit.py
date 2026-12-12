@@ -31,7 +31,10 @@ def staging_folders(domain: str) -> list[Path]:
 def audit_folders(folders: list[Path], schema: dict | Callable[[str], dict]) -> list[dict]:
     """One row per class with a `temporal:` property, from the folders' `observations.json`:
     `observations`, `dated_by_property` and its `share`, the `precision` mix and `ranges`
-    among those, and `unparsed` (tagged values present that hold no date). `schema` is one
+    among those, and `unparsed` (tagged values present that hold no date). `dated_by_property`
+    counts every content source (`CONTENT_DATED_SOURCES`: property, phrase, model). A class with no
+    `temporal:` property is audited too when some of its observations were dated by phrase or model
+    (an occasion); its `unparsed` is 0. `schema` is one
     schema, or a function from a folder's domain (its parent folder's name) to its schema.
     An unreadable file is skipped.
 
@@ -51,7 +54,8 @@ def audit_folders(folders: list[Path], schema: dict | Callable[[str], dict]) -> 
             mappings[name] = _entity_temporal_mapping(schema(name) or {})
         return mappings[name]
 
-    stats: dict[str, dict] = {}
+    loaded: list[tuple[dict, list]] = []
+    resolved_classes: set[str] = set()  # classes with a phrase- or model-dated observation
     for folder in folders:
         try:
             observations = json.loads((folder / "observations.json").read_text(encoding="utf-8")) or []
@@ -59,22 +63,28 @@ def audit_folders(folders: list[Path], schema: dict | Callable[[str], dict]) -> 
             continue
         if not isinstance(observations, list):
             continue
-        mapping = mapping_for(folder)
+        loaded.append((mapping_for(folder), observations))
+        resolved_classes.update(
+            o.get("entity_class") or "" for o in observations
+            if isinstance(o, dict) and o.get("_valid_time_source") in ("phrase", "model"))
+
+    stats: dict[str, dict] = {}
+    for mapping, observations in loaded:
         for obs in observations:
             if not isinstance(obs, dict):
                 continue
             cls = obs.get("entity_class") or ""
-            if not mapping.get(cls):
+            if not mapping.get(cls) and cls not in resolved_classes:
                 continue
-            fact = _fact_valid_time(mapping, cls, obs)
+            fact = _fact_valid_time(mapping, cls, obs) if mapping.get(cls) else None
             s = stats.setdefault(cls, {"observations": 0, "dated": 0, "precision": Counter(),
                                        "ranges": 0, "unparsed": 0})
             s["observations"] += 1
             if obs.get("_valid_time_source") in CONTENT_DATED_SOURCES:
                 s["dated"] += 1
                 s["precision"][obs.get("_valid_precision") or "unknown"] += 1
-                s["ranges"] += 1 if fact.valid_from and fact.valid_to else 0
-            s["unparsed"] += fact.unparsed
+                s["ranges"] += 1 if fact and fact.valid_from and fact.valid_to else 0
+            s["unparsed"] += fact.unparsed if fact else 0
     return [
         {"class": cls, "observations": s["observations"], "dated_by_property": s["dated"],
          "share": round(s["dated"] / s["observations"], 3) if s["observations"] else 0.0,

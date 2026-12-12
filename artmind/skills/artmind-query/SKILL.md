@@ -383,7 +383,7 @@ general ("his photography over the years"), read them together: `pattern8` on th
 
 **Identity.** "I" and "me" resolve to the narrator the vocabulary names. A name seen in one document
 is scoped to that document until promoted, so `entity-resolve` may show a scoped twin beside the
-promoted entity: read both, and say which document the scoped one comes from. A described person ("the
+promoted entity: read both, and use `entity-context` on each to see which document it comes from. A described person ("the
 man in grey") is linked to a named one only by same-as review (`same_as` on the row); without that
 link, do not say they are the same.
 

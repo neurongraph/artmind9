@@ -16,7 +16,7 @@ DOCUMENTS_KEEP = 10
 # Cut records: `shown`/`total` per part. definitions: classes keeping a definition / classes with one;
 # relations, documents: rows kept / rows; topic_plans: plans kept / plans; types: values kept per class /
 # classes shortened; view_examples: examples kept (0) / views stripped.
-CUT_ORDER = ["relations", "topic_plans", "types", "view_examples", "documents", "definitions"]
+CUT_ORDER = ["relations", "topic_plans", "types", "families", "view_examples", "documents", "definitions"]
 
 
 def size(x) -> int:
@@ -28,6 +28,7 @@ def _rest(part: str, d: str) -> str:
         "relations": f"artmind query graph metadata --domain {d}",
         "topic_plans": f"artmind query topics plan --list --domain {d}",
         "types": f"artmind query graph entity-listing --domain {d} --countAll",
+        "families": f"artmind query graph metadata --domain {d}",
         "view_examples": "artmind query views show <name>",
         "documents": f"artmind query graph structural-metadata --domain {d}",
         "definitions": f"artmind query graph metadata --domain {d}",
@@ -46,6 +47,11 @@ def _cut(block: dict, part: str, limit: int) -> dict | None:
                 c["types"]["top"] = top[:TYPES_KEEP]
                 hit += 1
         return {"part": part, "domain": d, "shown": TYPES_KEEP, "total": hit} if hit else None
+    if part == "families":
+        held = [c for c in classes if c.get("families")]
+        for c in held:
+            c.pop("families")
+        return {"part": part, "domain": d, "shown": 0, "total": len(held)} if held else None
     if part == "view_examples":
         views = [v for v in block.get("views") or [] if v.get("examples")]
         for v in views:

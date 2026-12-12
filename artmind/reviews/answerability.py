@@ -183,6 +183,14 @@ def _staging_node_id(name, cls) -> str:
     return f"{_cf(name)}|{_cf(cls)}"
 
 
+def _edge_properties(rel: dict) -> dict:
+    """A relationship's properties with its top-level `role` folded in (role steps read it there)."""
+    props = dict(rel.get("properties") or {})
+    if rel.get("role") and "role" not in props:
+        props["role"] = rel["role"]
+    return props
+
+
 def from_staging(observations: list[dict], relationships: list[dict]) -> dict:
     """Staging observations/relationships -> subgraph. Nodes merge by
     (name, class); edges join by name (as commit does), EXTRACTED_FROM skipped.
@@ -205,7 +213,7 @@ def from_staging(observations: list[dict], relationships: list[dict]) -> dict:
         src, tgt = by_name.get(_cf(rel.get("source_name"))), by_name.get(_cf(rel.get("target_name")))
         if src and tgt:
             edges.append({"source": src, "target": tgt, "rel_type": rel.get("rel_type"),
-                          "properties": rel.get("properties") or {}})
+                          "properties": _edge_properties(rel)})
     return {"nodes": list(nodes.values()), "edges": edges}
 
 
@@ -214,6 +222,6 @@ def from_extraction(entities: list[dict], relationships: list[dict]) -> dict:
     nodes = {e["id"]: {"id": e["id"], "name": e.get("name"), "class": e.get("entity_class"),
                        "properties": e.get("properties") or {}} for e in entities if e.get("id")}
     edges = [{"source": r["source_id"], "target": r["target_id"], "rel_type": r.get("rel_type"),
-              "properties": r.get("properties") or {}}
+              "properties": _edge_properties(r)}
              for r in relationships if r.get("source_id") in nodes and r.get("target_id") in nodes]
     return {"nodes": list(nodes.values()), "edges": edges}

@@ -27,7 +27,7 @@ OPTIONAL MATCH (e)-[r:RELATES_TO]-(n:Entity)
 WITH e, collect(DISTINCT CASE WHEN r IS NULL THEN NULL ELSE
      {rel_type: r.rel_type, out: startNode(r) = e, other: n._id, other_name: n.name,
       other_class: n.entity_class, observation_count: r.observation_count,
-      chunk_ids: r.chunk_ids} END)[0..$per_entity] AS rels
+      chunk_ids: r.chunk_ids, role: r.role} END)[0..$per_entity] AS rels
 RETURN e {.*} AS entity, rels
 """
 
@@ -104,7 +104,8 @@ def graph_for_chunks(domains: list[str], chunk_ids: list[str]) -> dict:
             edges.setdefault((src, tgt, rel.get("rel_type")),
                              {"source": src, "target": tgt, "rel_type": rel.get("rel_type"),
                               "supported_here": bool(set(rel.get("chunk_ids") or []) & wanted),
-                              "properties": {"observation_count": rel.get("observation_count")}})
+                              "properties": {"observation_count": rel.get("observation_count"),
+                                             **({"role": rel["role"]} if rel.get("role") else {})}})
     return {"nodes": list(nodes.values()), "edges": list(edges.values())}
 
 

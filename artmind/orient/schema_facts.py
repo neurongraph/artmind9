@@ -59,6 +59,25 @@ def _time_rule(temporal: dict) -> dict:
     return rule
 
 
+def class_facts(schema: dict) -> dict:
+    """Per class: kind, definition and (when its `types:` name families) `families`, {family: [types]}."""
+    from artmind.schema_validate import class_types, type_family
+
+    classes = {}
+    for name, spec in (schema.get("entity_types") or {}).items():
+        spec = spec or {}
+        row = {"kind": spec.get("kind"), "definition": _squash(spec.get("description")) or None}
+        families: dict[str, list] = {}
+        for t in class_types(spec):
+            fam = type_family(spec, t)
+            if fam:
+                families.setdefault(fam, []).append(t)
+        if families:
+            row["families"] = families
+        classes[str(name)] = row
+    return classes
+
+
 def read(domain: str) -> dict | None:
     from artmind import temporal
 
@@ -71,10 +90,7 @@ def read(domain: str) -> dict | None:
     if not isinstance(schema, dict):
         raise SchemaFactsError(f"{domain}: schema is not a mapping")
     temporal_block = schema.get("temporal") or {}
-    classes = {}
-    for name, spec in (schema.get("entity_types") or {}).items():
-        spec = spec or {}
-        classes[str(name)] = {"kind": spec.get("kind"), "definition": _squash(spec.get("description")) or None}
+    classes = class_facts(schema)
     return {
         "purpose": _purpose(schema.get("description")),
         "time_rule": _time_rule(temporal_block),
