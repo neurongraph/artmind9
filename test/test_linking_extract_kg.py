@@ -540,3 +540,20 @@ def test_an_undated_occasion_is_not_a_proposed_name(run_extract):
 def test_no_proposed_names_is_not_reported(run_extract):
     result = run_extract(NOTE, call1={"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]})
     assert "proposed_names" not in result.file_result
+
+
+def test_an_unstorable_declared_value_is_in_the_drop_log(run_extract):
+    schema = {**_linking.SCHEMA, "entity_types": {
+        **_linking.SCHEMA["entity_types"],
+        "EVENT": {**_linking.SCHEMA["entity_types"]["EVENT"],
+                  "properties": {"held_on": {"temporal": "valid_from"}, "actions": {}, "tags": {}}}}}
+    result = run_extract(
+        "We met at the harbour.", schema=schema,
+        call1={"occasions": [{**MEETING, "context": "We met at the harbour."}]},
+        properties=[{"id": "o1", "properties": {"actions": {"a": "x", "b": "y"}, "tags": ["ok", {"n": 1}]}}],
+    )
+    meeting = _meeting(result)
+    assert "actions" not in meeting and meeting["tags"] == ["ok"]  # the entity stays
+    assert result.file_result["drops"] == {"unstorable_value": 2}
+    assert result.drops_json["counts"] == {"unstorable_value": 2}
+    assert sorted(i["item"] for i in result.drops_json["items"]) == ["EVENT.actions", "EVENT.tags"]

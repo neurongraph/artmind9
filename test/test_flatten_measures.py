@@ -36,3 +36,19 @@ def test_measure_value_helper():
     assert measure_value({"value": 4, "unit": "hours"}) == "4 hours"
     assert measure_value({"value": 4, "extra": 1}) is None
     assert measure_value("x") is None
+
+
+def test_lost_records_unstorable_keys_only():
+    lost: list = []
+    out = flatten_domain_props({
+        "m": {"value": 4, "unit": "hours"},          # a measure: stored, not lost
+        "d": {"a": "x", "b": "y"},                    # a map: lost
+        "l": ["ok", {"n": 1}, ["x"], ""],             # nested/empty items removed: lost once
+        "fine": ["a", "b"], "s": "v", "empty": "",    # nothing lost
+    }, lost=lost)
+    assert out == {"m": "4 hours", "l": ["ok"], "fine": ["a", "b"], "s": "v"}
+    assert sorted(lost) == ["d", "l"]
+
+
+def test_lost_defaults_to_none():
+    assert flatten_domain_props({"d": {"a": 1}}) == {}

@@ -560,7 +560,7 @@ def measure_value(obj) -> "str | int | float | bool | None":
     return f"{value} {unit}"
 
 
-def flatten_domain_props(props: dict | None) -> dict:
+def flatten_domain_props(props: dict | None, lost: list | None = None) -> dict:
     """Flatten extracted domain properties to Neo4j-storable values.
 
     Scalars and lists of scalars pass through; empty values are dropped. A
@@ -569,6 +569,10 @@ def flatten_domain_props(props: dict | None) -> dict:
     entity properties, and a blob is unqueryable, unmergeable by shape, and
     invisible to the property-key hygiene the scorecard tracks. Properties
     flatten or they don't exist.
+
+    `lost`, when given, gets the key of every property whose value could not be stored: a
+    nested object that is not a measure, or a list that had nested/empty items removed (once
+    per list). Keys only, never values.
     """
     out: dict = {}
     for raw_key, value in (props or {}).items():
@@ -591,6 +595,8 @@ def flatten_domain_props(props: dict | None) -> dict:
                 "Observation: dropped nested-object property {!r} (JSON blobs are forbidden; "
                 "declare it as flat scalars in the domain schema)", key
             )
+            if lost is not None:
+                lost.append(key)
             continue
         if isinstance(value, list):
             flat = [v for v in value if not isinstance(v, (dict, list)) and v not in (None, "")]
@@ -599,6 +605,8 @@ def flatten_domain_props(props: dict | None) -> dict:
                     "Observation: dropped {} nested/empty item(s) from list property {!r}",
                     len(value) - len(flat), key,
                 )
+                if lost is not None:
+                    lost.append(key)
             if flat:
                 out[key] = flat
             continue

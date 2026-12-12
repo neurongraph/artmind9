@@ -275,6 +275,8 @@ Every model answer is checked in code before staging; each rejection is recorded
 | endpoint resolves to a mention or occasion of this document | drop (`unlinked_endpoint`) |
 | type in the class's declared list | type cleared (`undeclared_type`), entity kept |
 | property declared for the class; measure parses | property dropped (`undeclared_property`) |
+| declared property's value can be stored (not a nested object that is not a measure; no nested/empty list items) | value removed, entity kept (`unstorable_value`) |
+| label's class is an occasion class and its value one of the class's types | kept as an occasion with no date (`label_as_occasion`); any other value is `bad_class` |
 | `stated` but the content words are not in the chunk | derivation set to `inferred` (`downgraded`) |
 | text came through preprocess or page repair | derivation set to `interpreted` |
 | answer does not parse | chunk step fails (loss guard applies) |

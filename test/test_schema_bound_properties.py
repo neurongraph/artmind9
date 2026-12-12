@@ -117,3 +117,15 @@ def test_only_entities_of_classes_with_properties_are_sent(tmp_path, monkeypatch
         {"id": "e1", "entity_class": "PLACE", "name": "Park"}, {"id": "e2", "entity_class": "EVENT", "name": "Walk"}])
     assert [[e["entity_class"] for e in ents] for ents in shown] == [["EVENT"]]
     assert status["properties_status"] == "ok"
+
+
+def test_build_observations_fills_the_unstorable_out_param_apart_from_dropped():
+    entities = [{"id": "e1", "name": "Call", "entity_class": "EVENT", "chunk_id": "d_001", "_domain": "j"}]
+    props = [{"id": "e1", "properties": {"outcome": {"a": "x", "b": "y"}, "cause": ["ok", {"n": 1}],
+                                         "sentiment": {"z": 1}}}]
+    document = {"id": "d", "version": 1, "_valid_from": "2026-01-07"}
+    unstorable = {"stale": {"x": 1}}
+    obs, dropped = ing._build_observations(entities, props, {}, SCHEMA, document, unstorable=unstorable)
+    assert unstorable == {"EVENT": {"outcome": 1, "cause": 1}}
+    assert dropped == {"EVENT": {"sentiment": 1}}
+    assert obs[0]["cause"] == ["ok"] and "outcome" not in obs[0]

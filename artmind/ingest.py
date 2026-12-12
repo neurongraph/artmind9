@@ -4156,6 +4156,7 @@ def _build_observations(
     counts: dict | None = None,
     entity_observation_ids: dict[tuple[str, str], str] | None = None,
     scope_token: str | None = None,
+    unstorable: dict[str, dict[str, int]] | None = None,
 ) -> tuple[list[dict], dict[str, dict[str, int]]]:
     """Turn this document version's extraction output into Observation props.
 
@@ -4173,6 +4174,11 @@ def _build_observations(
     `counts`, when given, is reset and filled with how the facts were dated (spec 2026-11-15
     §3.4): `dated` by their own property, `ranges` among those with an end, `unparsed` tagged
     values that held no date. Numbers only.
+
+    `unstorable`, when given, is cleared and filled with {class: {key: count}} for a declared
+    key whose value could not be stored (a nested object that is not a measure, or nested/empty
+    list items; `observations.flatten_domain_props(lost=)`). Separate from `dropped`, which
+    means "undeclared key". Keys and counts only.
 
     One observation per (chunk, extracted-entity-identity). The entity's own
     schema-declared date property (a property tagged `temporal: valid_from`)
@@ -4200,6 +4206,8 @@ def _build_observations(
     if counts is not None:
         counts.clear()
         counts.update({"dated": 0, "ranges": 0, "unparsed": 0})
+    if unstorable is not None:
+        unstorable.clear()
     observations: list[dict] = []
     seen: set[str] = set()
     for entity in entities:
@@ -4221,6 +4229,14 @@ def _build_observations(
         for key in gone:
             dropped.setdefault(cls, {}).setdefault(key, 0)
             dropped[cls][key] += 1
+        if unstorable is not None:
+            from artmind.observations import flatten_domain_props
+
+            lost: list[str] = []
+            flatten_domain_props(domain_props, lost=lost)
+            for key in lost:
+                unstorable.setdefault(cls, {}).setdefault(key, 0)
+                unstorable[cls][key] += 1
 
         # A fact carrying its own dates overrides the document's.
         fact = _fact_valid_time(entity_dates, cls, domain_props)
@@ -5549,11 +5565,20 @@ def extract_kg(
 
     date_counts: dict = {}
     entity_obs_ids: dict[tuple[str, str], str] = {}
+    unstorable_props: dict[str, dict[str, int]] = {}
     all_observations, dropped_props = _build_observations(
         all_entities, all_properties, canonical_names, schema, document, counts=date_counts,
         entity_observation_ids=entity_obs_ids if linking else None,
         scope_token=_document_scope_token(doc_kg_dir.name) if linking else None,
+        unstorable=unstorable_props if linking else None,
     )
+    if linking and unstorable_props:
+        # A declared value that cannot be stored is removed, the entity kept (spec §6.8).
+        for cls, keys in unstorable_props.items():
+            for key, n in keys.items():
+                for _ in range(n):
+                    document_drops.add("unstorable_value", item=f"{cls}.{key}")
+        _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
     if linking and document_reveals:
         # A described person the document names: the key of the named person's observation.
         for obs in all_observations:
