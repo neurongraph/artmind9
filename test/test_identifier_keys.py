@@ -56,3 +56,56 @@ def test_rekey_keeps_an_identifier_key():
     (new,) = plan.observations
     assert new["key"] == obs["key"] and new["id"] == obs["id"]
     assert new["canonical_name"] == "Acme Payment"
+
+
+def test_identifiers_keep_number_boundaries():
+    n = normalize_identifier
+    assert n("CTL-017") == n("ctl 17") == n("CTL17") == n("ＣＴＬ–17")
+    assert len({n("A-1-2"), n("A12")}) == 2
+    assert len({n("1.10"), n("1.1.0"), n("110")}) == 3
+    assert n("1.1") != n("11")
+    assert n("SAR/2024/7") != n("SAR20247")
+    assert n("007") == n("7") and n("0") == n("00") == "0"
+    assert n("A‑1") == n("A-1") == n("A−1")
+
+
+def test_a_very_long_digit_run_does_not_crash():
+    assert normalize_identifier("1" * 5000) == "1" * 5000
+
+
+def test_retime_derives_the_identifier_key_itself():
+    plain = _build({})
+    with_value = {**plain, "transaction_id": "TX-0042", "_scope": "document"}
+    (after,), _ = retime_observations([with_value], DOCUMENT, SCHEMA)
+    assert after["key"] == "tx42|TRANSACTION|bank" and after["_key_identity"] == "tx42"
+    assert "_scope" not in after
+    assert after["id"] == _build({"transaction_id": "TX-0042"})["id"]
+    # the value is gone: normal key and id again
+    (back,), _ = retime_observations([{k: v for k, v in after.items() if k != "transaction_id"}], DOCUMENT, SCHEMA)
+    assert "_key_identity" not in back
+    assert back["key"] == plain["key"] and back["id"] == plain["id"]
+
+
+def test_rekey_drops_scope_on_an_identifier_keyed_observation():
+    obs = {**_build({"transaction_id": "TX-1"}), "_scope": "document", "_vocabulary_id": "v-1"}
+    entry = Entry(id="v-1", name="X", entity_class="TRANSACTION", status="accepted")
+    plan = plan_folder([obs], [], Vocabulary(domain="bank", entries=[entry]), scope="d-0123456789")
+    assert "_scope" not in plan.observations[0]
+
+
+def test_table2graph_keys_by_a_declared_identifier():
+    from artmind import table2graph as t2g
+    from test_table2graph import COLUMNS, MAPPING, ROWS, TABLE
+
+    schema = {"name": "perf", "entity_types": {
+        "PERSON": {"kind": "recurrent", "identifier": "talent_id",
+                   "properties": {"talent_id": {}, "first_name": {}, "last_name": {}, "full_name": {},
+                                  "band": {}, "roles": {}, "is_functional_manager": {}}},
+        "PERFORMANCE_SEGMENT": {"kind": "occurrent", "properties": {
+            "segment": {}, "year": {}, "segmented_on": {"temporal": "valid_from"},
+            "productive_utilization": {}}},
+    }}
+    staged, _ = t2g.build_staged(TABLE, ROWS, COLUMNS, t2g.parse_mapping(MAPPING), schema)
+    people = [o for o in staged["observations"] if o["entity_class"] == "PERSON" and o.get("talent_id")]
+    assert people and all(o["key"] == f"{normalize_identifier(o['talent_id'])}|PERSON|perf" for o in people)
+    assert all(o["_key_identity"] == normalize_identifier(o["talent_id"]) for o in people)

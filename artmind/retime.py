@@ -111,10 +111,10 @@ def retime_observations(
     loses `_scope` and takes the date token. `folder_name` (the staging folder's name) gives the
     token; when absent the token already in the stored key is kept."""
     from artmind.observations import (
-        aggregate_key, class_kind, declared_property_keys, filter_declared, key_string, occasion_token,
-        scope_token, strip_occasion_date,
+        aggregate_key, class_kind, declared_property_keys, filter_declared, key_string,
+        normalize_identifier, observation_id, occasion_token, scope_token, strip_occasion_date,
     )
-    from artmind.schema_validate import class_identity
+    from artmind.schema_validate import class_identifier, class_identity
     from artmind.temporal import _entity_temporal_mapping
 
     entity_dates = _entity_temporal_mapping(schema)
@@ -169,9 +169,21 @@ def retime_observations(
                 else:
                     m = _STORED_SCOPE_RE.search(str(obs.get("key") or "").split("|")[0])
                     scope = m.group(1) if m else None
-            if not obs.get("_key_identity"):  # a declared identifier keeps its key (spec §7.2)
+            domain = obs.get("_domain") or ""
+            id_prop = class_identifier(schema, cls)
+            key_identity = normalize_identifier(obs.get(id_prop)) if id_prop else None
+            if key_identity:  # a declared identifier keys it, as ingest does (spec §7.2)
+                new["key"] = key_string(aggregate_key(name_part, cls, domain, identity=key_identity))
+                new["_key_identity"] = key_identity
+                new.pop("_scope", None)
+                if obs.get("chunk_id"):
+                    new["id"] = observation_id(obs["chunk_id"], name_part, cls, domain, identity=key_identity)
+            else:
                 new["key"] = key_string(
-                    aggregate_key(name_part, cls, obs.get("_domain") or "", occurs_on=occurs_on, scope=scope))
+                    aggregate_key(name_part, cls, domain, occurs_on=occurs_on, scope=scope))
+                if new.pop("_key_identity", None) and obs.get("chunk_id"):  # it lost its identifier
+                    new["id"] = observation_id(obs["chunk_id"], name_part, cls, domain,
+                                               occurs_on=occurs_on, scope=scope)
         out.append(new)
     return out, dropped
 

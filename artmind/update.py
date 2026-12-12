@@ -378,10 +378,10 @@ def write_user_chat(
     """
     from artmind.observations import (
         LLM_BAG_OWN_KEYS, aggregate_key, build_observation, declared_property_keys, filter_declared,
-        key_string,
+        key_string, normalize_identifier,
         normalize_property_keys, property_key_rules, strip_occasion_date,
     )
-    from artmind.schema_validate import class_identity
+    from artmind.schema_validate import class_identifier, class_identity
 
     env = load_env()
     embed_model = env.get("ARTMIND_KG_EMBEDDINGS_MODEL", "nomic-embed-text:latest")
@@ -474,6 +474,11 @@ def write_user_chat(
             dropped_property_values += len(gone)
             # A fact stating its own date is dated by it (spec 2026-11-15 §3.1), else by today.
             fact = _fact_valid_time(entity_dates, entity_class, domain_props)
+            # A declared identifier keys the entity, as ingest keys it (spec 2026-12-10 §7.2).
+            id_prop = class_identifier(schema, entity_class)
+            key_identity = normalize_identifier(domain_props.get(id_prop)) if id_prop else None
+            if key_identity:
+                identity = key_identity
             observation = build_observation(
                 {
                     "name": entity_data["name"],
@@ -499,6 +504,8 @@ def write_user_chat(
                 identity=identity,
                 identity_kind=class_identity(schema, entity_class),
             )
+            if key_identity:
+                observation["_key_identity"] = key_identity
             observation["source_kind"] = "user_chat"
             observation["created_by"] = user_id
             observations.append(observation)

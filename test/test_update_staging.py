@@ -172,6 +172,31 @@ def test_a_retried_confirm_of_the_same_draft_rewrites_the_same_folder(kg_dir, mo
     assert _observation_ids(first) == _observation_ids(second) and len(_observation_ids(first)) == 2
 
 
+def test_confirm_keys_by_a_declared_identifier(kg_dir, monkeypatch, rebuilds):
+    schema = {"entity_types": {"PERSON": {"identifier": "badge", "properties": {"badge": {}}},
+                               "ORGANIZATION": {}}}
+    import artmind.temporal as temporal
+    monkeypatch.setattr(temporal, "load_schema", lambda domain: schema)
+    session = _Session()
+
+    @contextmanager
+    def _fake():
+        yield session
+
+    monkeypatch.setattr(upd, "neo4j_session", _fake)
+    monkeypatch.setattr(upd, "embed_document", lambda model, text: [0.25])
+    upd.write_user_chat(
+        session_id="s1", raw_text="Alice has badge B-007.", domain="general", user_id="u@example.com",
+        resolutions=[{"entity_temp_id": "e0", "action": "create", "node_id": None}],
+        extracted_entities=[{"temp_id": "e0", "name": "Alice", "entity_class": "PERSON",
+                             "properties": {"badge": "B-007"}}],
+        extracted_relationships=[], draft_id=9,
+    )
+    observations = json.loads((kg_dir / "general" / "update__s1__9" / "observations.json").read_text())
+    (obs,) = observations
+    assert obs["key"] == "b7|PERSON|general" and obs["_key_identity"] == "b7"
+
+
 def test_confirm_update_names_the_folder_after_the_draft(monkeypatch):
     seen = {}
     monkeypatch.setattr(upd, "_get_latest_pending_draft", lambda sid: {

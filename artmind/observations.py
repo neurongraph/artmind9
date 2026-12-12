@@ -147,18 +147,23 @@ def normalize_identity(value: str | None) -> str:
     return " ".join(text.split())
 
 
-_IDENTIFIER_DROP = re.compile(r"[\s\-_./]+")
 _DIGIT_RUN = re.compile(r"\d+")
+_DASHES = dict.fromkeys(map(ord, "\u2010\u2011\u2012\u2013\u2014\u2015\u2212"), "-")
+_BETWEEN_DIGITS = re.compile(r"(?<=\d)[\s\-_./]+(?=\d)")
+_SEPARATORS = re.compile(r"[\s\-_./]+")
 
 
 def normalize_identifier(value) -> str | None:
-    """A declared identifier's key form (spec 2026-12-10 §7.2): lowercase, spaces and `-_./` dropped,
-    each digit run without its leading zeros, so `CTL-017`, `ctl 17` and `CTL17` agree. Empty or
-    absent is None. Pure."""
+    """A declared identifier's key form (spec 2026-12-10 §7.2): casefolded, each digit run
+    without its leading zeros, a separator run between two digits kept as `.` (so `1.10`, `1.1.0`,
+    `110` and `1.1`/`11` stay distinct) and separators elsewhere dropped (`CTL-017`, `ctl 17` and
+    `CTL17` agree). Empty or absent is None. Pure."""
     if value is None:
         return None
-    text = _IDENTIFIER_DROP.sub("", unicodedata.normalize("NFKC", str(value)).casefold())
-    text = _DIGIT_RUN.sub(lambda m: str(int(m.group())), text)
+    text = unicodedata.normalize("NFKC", str(value)).casefold().translate(_DASHES)
+    text = _DIGIT_RUN.sub(lambda m: m.group().lstrip("0") or "0", text)
+    text = _BETWEEN_DIGITS.sub("\0", text)  # a placeholder: the dots below are separators too
+    text = _SEPARATORS.sub("", text).replace("\0", ".")
     return text or None
 
 

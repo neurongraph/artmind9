@@ -1017,7 +1017,8 @@ def build_staged(
     `table` is the registry row (`table_name`, `domain`, `version`,
     `refresh_mode`, `business_key`, `ingested_at`, `source_file`).
     """
-    from artmind.observations import build_observation, class_kind
+    from artmind.observations import build_observation, class_kind, normalize_identifier
+    from artmind.schema_validate import class_identifier
     from artmind.ingest import _fact_valid_time
     from artmind.temporal import _entity_temporal_mapping
 
@@ -1196,6 +1197,8 @@ def build_staged(
         row_end = built.row.valid_to if built.alias in subjects else None
         if row_end and fact.valid_from and row_end <= fact.valid_from:
             row_end = None
+        id_prop = class_identifier(schema, built.entity_class)
+        key_identity = normalize_identifier(built.props.get(id_prop)) if id_prop else None
         observation = build_observation(
             entity,
             canonical_name=built.name,
@@ -1211,8 +1214,10 @@ def build_staged(
             # A row's own date (its SCD2 batch) is a day.
             valid_precision=fact.precision or ("day" if built.row.valid_from else None),
             valid_time_of_day=fact.time_of_day,
-            identity=built.name,
+            identity=key_identity or built.name,
         )
+        if key_identity:  # a declared identifier keys it, as ingest keys it (spec 2026-12-10 §7.2)
+            observation["_key_identity"] = key_identity
         # Same provenance marker `update confirm` sets ("user_chat"). Which
         # table and row is carried by doc_id/chunk_id, as for any document.
         observation["source_kind"] = "table"
