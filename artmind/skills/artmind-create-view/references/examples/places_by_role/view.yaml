@@ -9,8 +9,8 @@ params:
     type: entity
     description: The person whose trips to list
 cypher: |
-  MATCH (p:Entity {_id: $person})<-[w:RELATES_TO {role: 'who'}]-(t:Entity)
-  MATCH (t)-[r:RELATES_TO {role: 'where'}]->(place:Entity)
+  MATCH (p:Entity {_id: $person})-[w:RELATES_TO {role: 'who'}]-(t:Entity)
+  MATCH (t)-[r:RELATES_TO {role: 'where'}]-(place:Entity)
   WHERE p._domain IN $domains AND t._domain IN $domains AND place._domain IN $domains
     AND coalesce(w._derivation, 'stated') <> 'inferred'
     AND coalesce(r._derivation, 'stated') <> 'inferred'

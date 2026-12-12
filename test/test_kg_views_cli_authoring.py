@@ -59,7 +59,7 @@ def test_validate_draft_saved_and_all(views_root, tmp_path):
     draft = write_view(tmp_path / "drafts", "d1")
     ok = invoke("views", "validate", "--path", str(draft), "--compact")
     assert ok.exit_code == 0 and json.loads(ok.stdout)["results"] == [
-        {"name": "d1", "path": str(draft), "valid": True, "version": 1}
+        {"name": "d1", "path": str(draft), "valid": True, "version": 1, "warnings": []}
     ]
 
     (draft / "view.yaml").write_text("name: d1\n")

@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import re
 
-from artmind.kg_views.model import _MASK_RE, _mask
+from artmind.kg_views.model import _mask
 
 _REL_TYPE_ONE = re.compile(
     r"\brel_type\s*(?:=|:)\s*'[^']*'|\brel_type\s+IN\s*\[\s*'[^']*'\s*\]", re.I
 )
-_NAME_WORDS = re.compile(r"\bname\s*\)?\s*(?:CONTAINS\b|=~)", re.I)
+_NAME_WORDS = re.compile(r"\bname\s*\)*\s*(?:CONTAINS\b|=~)", re.I)
+_CLASS_EQ = re.compile(r"\bentity_class\s*(?:=|:)\s*'([^']*)'", re.I)
+_CLASS_IN = re.compile(r"\bentity_class\s+IN\s*\[([^\]]*)\]", re.I)
+_CLASS_PARAM = re.compile(r"\bentity_class\s*(?:=|:)\s*\$", re.I)
+_REL_VAR = re.compile(r"\[\s*([A-Za-z_]\w*)\s*:\s*RELATES_TO\b", re.I)
 
 ONE_PREDICATE = "reads one predicate; read the role instead (`r.role = 'where'`)"
 WORDS_IN_NAMES = "matches words in names; read the type or its family instead"
@@ -32,6 +36,16 @@ def _schemas(domains) -> list[dict]:
     return out
 
 
+def _class_literals(cypher: str) -> set[str]:
+    """Class names written in `entity_class` positions. A class reached only through a
+    variable bound elsewhere (`MATCH (e:Entity)` then `e.entity_class` set by a param or
+    a path) is not seen: this is textual, not a query planner."""
+    names = {m.group(1).upper() for m in _CLASS_EQ.finditer(cypher)}
+    for m in _CLASS_IN.finditer(cypher):
+        names |= {x.upper() for x in re.findall(r"'([^']*)'", m.group(1))}
+    return names
+
+
 def view_warnings(cypher: str, domains) -> list[str]:
     from artmind import schema_validate
 
@@ -39,13 +53,23 @@ def view_warnings(cypher: str, domains) -> list[str]:
     schemas = _schemas(domains)
     roles = any(schema_validate.declares_roles(s) for s in schemas)
     out: list[str] = []
-    if roles and any(masked[m.start():m.start() + 8].lower() == "rel_type" for m in _REL_TYPE_ONE.finditer(cypher)):
-        out.append(ONE_PREDICATE)
+    if roles:
+        for m in _REL_TYPE_ONE.finditer(cypher):
+            if masked[m.start():m.start() + 8].lower() != "rel_type":
+                continue
+            literal = re.search(r"'([^']*)'", m.group())
+            if literal and literal.group(1).upper() == "HAS_MEMBER":
+                continue
+            out.append(ONE_PREDICATE)
+            break
     if _NAME_WORDS.search(masked):
         occasions = {c.upper() for s in schemas for c in schema_validate.classes_with_identity(s, "occasion")}
-        literals = {m.group()[1:-1].upper() for m in _MASK_RE.finditer(cypher) if m.group()[:1] in "'\""}
-        if occasions & literals:
+        if occasions and (occasions & _class_literals(cypher) or _CLASS_PARAM.search(masked)):
             out.append(WORDS_IN_NAMES)
-    if roles and "RELATES_TO" in masked.upper() and "_derivation" not in masked:
-        out.append(INFERRED)
+    if roles:
+        variables = {m.group(1) for m in _REL_VAR.finditer(masked)}
+        if "RELATES_TO" in masked.upper() and not variables:
+            out.append(INFERRED)  # an unbound edge cannot be filtered
+        elif any(not re.search(rf"coalesce\(\s*{re.escape(v)}\._derivation", masked) for v in variables):
+            out.append(INFERRED)
     return out

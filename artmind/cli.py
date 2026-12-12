@@ -4960,8 +4960,7 @@ def _validate_folder(folder: Path) -> dict:
     from artmind.kg_views import lint as views_lint
 
     result = {"name": loaded.spec.name, "path": str(folder), "valid": True, "version": loaded.spec.version}
-    if warnings := views_lint.view_warnings(loaded.spec.cypher, loaded.spec.domains):
-        result["warnings"] = warnings  # key present only when there is something to say
+    result["warnings"] = views_lint.view_warnings(loaded.spec.cypher, loaded.spec.domains)
     return result
 
 
@@ -4984,7 +4983,8 @@ def views_validate(path: Path | None, compact: bool, name: str | None) -> None:
     else:
         folders = views_store.view_folders()
     results = [_validate_folder(f) for f in folders]
-    _echo_json({"results": results}, compact)
+    flagged = [f"{r['name']}: {w}" for r in results for w in r.get("warnings", [])]
+    _echo_json({"results": results, "warnings": flagged}, compact)
     if not all(r["valid"] for r in results):
         raise click.exceptions.Exit(1)
 
@@ -5036,6 +5036,10 @@ def views_save(path: Path, compact: bool, dry_run: bool) -> None:
     """Validate a draft and copy it into the views directory. A changed query needs a higher `version` (no --force)."""
     try:
         result = views_store.save_view(path, dry_run=dry_run)
+        from artmind.kg_views import lint as views_lint
+
+        draft = views_store.load_view_dir(path)
+        result = {**result, "warnings": views_lint.view_warnings(draft.spec.cypher, draft.spec.domains)}
     except ViewError as exc:
         raise click.ClickException(str(exc)) from exc
     _echo_json(result, compact)

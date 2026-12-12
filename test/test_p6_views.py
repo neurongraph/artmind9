@@ -29,12 +29,12 @@ def test_one_predicate_warns_with_roles(filt):
 def test_one_predicate_silent_without_roles_or_in_comment():
     cy = "MATCH (a)-[r:RELATES_TO]->(b) WHERE r.rel_type = 'VISITED' RETURN a"
     assert warn(cy, PLAIN) == []
-    cy = "MATCH (a)-[r:RELATES_TO]->(b) WHERE r.role = 'where' // rel_type = 'X'\n AND r._derivation IS NULL RETURN a"
+    cy = "MATCH (a)-[r:RELATES_TO]->(b) WHERE r.role = 'where' // rel_type = 'X'\n AND coalesce(r._derivation,'stated') <> 'inferred' RETURN a"
     assert warn(cy, ROLES) == []
 
 
 def test_two_predicates_not_flagged():
-    cy = "MATCH (a)-[r:RELATES_TO]->(b) WHERE r.rel_type IN ['A','B'] AND r._derivation IS NULL RETURN a"
+    cy = "MATCH (a)-[r:RELATES_TO]->(b) WHERE r.rel_type IN ['A','B'] AND coalesce(r._derivation,'stated') <> 'inferred' RETURN a"
     assert warn(cy, ROLES) == []
 
 
@@ -52,13 +52,8 @@ def test_inferred_warns_and_derivation_silences():
     assert warn(cy2, ROLES) == []
 
 
-def test_validate_command_carries_warnings(tmp_path):
-    import json
-
+def _write_view(tmp_path):
     import yaml
-    from click.testing import CliRunner
-
-    from artmind.cli import cli
 
     folder = tmp_path / "v1"
     folder.mkdir()
@@ -70,8 +65,71 @@ def test_validate_command_carries_warnings(tmp_path):
         "provenance": {"created": "2026-12-12", "origin": "authored"},
     }))
     (folder / "SKILL.md").write_text("---\nname: v1\ndescription: x\n---\n\nG.\n")
+    return folder
+
+
+def test_validate_command_carries_warnings(tmp_path):
+    import json
+
+    from click.testing import CliRunner
+
+    from artmind.cli import cli
+
+    folder = _write_view(tmp_path)
     with patch("artmind.schema_validate.family_schema", return_value=ROLES):
         res = CliRunner().invoke(cli, ["views", "validate", "--path", str(folder), "--compact"])
     assert res.exit_code == 0, res.output
-    w = json.loads(res.stdout)["results"][0]["warnings"]
+    out = json.loads(res.stdout)
+    w = out["results"][0]["warnings"]
     assert lint.ONE_PREDICATE in w and lint.INFERRED in w
+    assert f"v1: {lint.ONE_PREDICATE}" in out["warnings"]
+
+
+def test_has_member_exempt():
+    cy = "MATCH (a)-[r:RELATES_TO]->(b) WHERE r.rel_type = 'HAS_MEMBER' AND coalesce(r._derivation,'stated') <> 'inferred' RETURN a"
+    assert warn(cy, ROLES) == []
+
+
+def test_class_param_and_nested_call_and_class_positions():
+    cy = "MATCH (e:Entity) WHERE e.entity_class = $cls AND toLower(trim(e.name)) CONTAINS 'x' RETURN e"
+    assert warn(cy, ROLES) == [lint.WORDS_IN_NAMES]
+    # a literal elsewhere is not a class position
+    cy = "MATCH (e:Entity {entity_class: 'PLACE'}) WHERE e.name CONTAINS 'TRIP' RETURN e"
+    assert warn(cy, ROLES) == []
+    cy = "MATCH (e:Entity) WHERE e.entity_class IN ['PLACE','TRIP'] AND e.name CONTAINS 'x' RETURN e"
+    assert warn(cy, ROLES) == [lint.WORDS_IN_NAMES]
+
+
+def test_derivation_needed_for_each_variable():
+    cy = ("MATCH (a)-[r:RELATES_TO]->(b)-[s:RELATES_TO]->(c) WHERE r.role = 'who' "
+          "AND coalesce(r._derivation,'stated') <> 'inferred' RETURN a")
+    assert warn(cy, ROLES) == [lint.INFERRED]
+    both = cy.replace("RETURN", "AND coalesce(s._derivation,'stated') <> 'inferred' RETURN")
+    assert warn(both, ROLES) == []
+
+
+def test_example_view_lints_clean():
+    from pathlib import Path
+
+    from artmind.kg_views.store import load_view_dir
+
+    folder = Path(__file__).resolve().parent.parent / "artmind/skills/artmind-create-view/references/examples/places_by_role"
+    spec = load_view_dir(folder).spec
+    assert "<-" not in spec.cypher and "->" not in spec.cypher
+    assert warn(spec.cypher, ROLES) == []
+
+
+def test_views_test_path_carries_lint_warnings(tmp_path):
+    import json
+
+    from click.testing import CliRunner
+
+    from artmind.cli import cli
+    folder = _write_view(tmp_path)
+    envelope = {"view": "v1", "version": 1, "domains": ["d"], "status": "ok", "params": {}, "rows": [{"a": 1}],
+                "rows_total": 1, "truncated": False, "presentation": {"format": "list", "list": {"label": "name"}}}
+    with patch("artmind.schema_validate.family_schema", return_value=ROLES), \
+         patch("artmind.kg_views.runner.run_view", return_value=envelope):
+        res = CliRunner().invoke(cli, ["views", "test", "--path", str(folder), "--domain", "d", "--compact"])
+    assert res.exit_code == 0, res.output
+    assert lint.ONE_PREDICATE in json.loads(res.stdout)["warnings"]
