@@ -69,3 +69,34 @@ def test_timeline_hides_a_member_whose_canonical_is_in_scope(monkeypatch):
     (cypher, params), = [c for c in rec.calls if "MATCH (e:Entity)" in c[0]]
     assert " ".join(gq.member_hidden("e").split()) in " ".join(cypher.split())
     assert params["domains"] == ["bank"]
+
+
+def _contains(cypher: str, frag: str) -> bool:
+    return " ".join(frag.split()) in " ".join(cypher.split())
+
+
+def test_entity_listing_and_its_count_skip_members_with_a_canonical_in_scope(monkeypatch):
+    seen = []
+
+    def fake(cypher, params):
+        seen.append((cypher, params))
+        return [{"total": 1}] if "count(DISTINCT n)" in cypher else []
+
+    monkeypatch.setattr(gq, "_run_read_query", fake)
+    gq.entity_listing("bank", count_all=True)
+    assert len(seen) == 2
+    for cypher, params in seen:
+        assert _contains(cypher, gq.member_hidden("n"))
+        assert params["domains"] == ["bank"]
+
+
+def test_pattern7_folds_a_member_hit_into_its_canonical_before_counting():
+    cypher, params = gq._pattern_query("pattern7", {"domains": ["bank"], "searchTerm": "count", "limit": 10})
+    flat = " ".join(cypher.split())
+    assert " ".join(gq.canonical_of("h").split()) in flat
+    # canonicals are de-duplicated (best score kept) before _rowsTotal is taken
+    assert "max(ftScore) AS ftScore" in flat
+    assert flat.index("max(ftScore)") < flat.index("size(hits) AS _rowsTotal")
+    # the canonical's documents include its in-scope members'
+    assert "(e)<-[:SAME_AS*0..1]-(x:Entity)" in flat
+    assert params["domains"] == ["bank"]

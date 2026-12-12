@@ -745,7 +745,7 @@ def entity_listing(
             raise ValueError("--maxNames must be >= 0")
     cypher = f"""
     MATCH (n:Entity)
-    WHERE {domain_predicate("n")} AND n.name IS NOT NULL
+    WHERE {domain_predicate("n")} AND n.name IS NOT NULL AND {member_hidden("n")}
       AND ($nameFilter IS NULL OR toLower(n.name) CONTAINS toLower($nameFilter))
     UNWIND [l IN labels(n) WHERE l <> 'Entity'] AS label
     WITH label, n.type AS type, collect(DISTINCT n.name) AS names
@@ -773,7 +773,7 @@ def entity_listing(
     if count_all:
         count_cypher = f"""
         MATCH (n:Entity)
-        WHERE {domain_predicate("n")} AND n.name IS NOT NULL
+        WHERE {domain_predicate("n")} AND n.name IS NOT NULL AND {member_hidden("n")}
         RETURN count(DISTINCT n) AS total
         """
         count_rows = _run_read_query(count_cypher, {"domains": domains})
@@ -1181,7 +1181,10 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             WITH size(raw) AS _rawHits, [h IN raw WHERE {domain_predicate("h.e")}] AS kept
             // An empty UNWIND drops the row, so an empty result carries one null-entity row to keep _rowsTotal/_rawHits.
             UNWIND CASE WHEN size(kept) = 0 THEN [null] ELSE kept END AS hit
-            WITH _rawHits, hit.e AS e, hit.s AS ftScore
+            // A link member (SAME_AS -> canonical, P7b) stands as its canonical: one row, best score.
+            WITH _rawHits, hit.e AS h, hit.s AS ftScore
+            WITH _rawHits, {canonical_of("h")} AS e, ftScore
+            WITH _rawHits, e, max(ftScore) AS ftScore
             ORDER BY ftScore DESC, e.name
             WITH _rawHits, collect(e) AS hits
             WITH _rawHits, size(hits) AS _rowsTotal, hits[0..$limit] AS page
@@ -1189,8 +1192,8 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             WITH _rawHits, _rowsTotal, i, CASE WHEN i < 0 THEN null ELSE page[i] END AS e
             CALL (e) {{
               // table2graph entities have no EXTRACTED_FROM chunk, so their documents is [].
-              OPTIONAL MATCH (e)-[:AGGREGATES]->(:Observation)-[:EXTRACTED_FROM]->(:DocChunk)-[:PART_OF]->(d:Document)
-              WHERE {domain_predicate("d")}
+              OPTIONAL MATCH (e)<-[:SAME_AS*0..1]-(x:Entity)-[:AGGREGATES]->(:Observation)-[:EXTRACTED_FROM]->(:DocChunk)-[:PART_OF]->(d:Document)
+              WHERE {domain_predicate("d")} AND (x = e OR (x.entity_class = e.entity_class AND {domain_predicate("x")}))
               WITH DISTINCT d
               ORDER BY d.name
               RETURN collect(d {{ .id, .name, .path }})[0..3] AS documents, count(d) AS document_count
