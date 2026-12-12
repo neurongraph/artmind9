@@ -367,7 +367,7 @@ ingest's own decisions to every file -- the same functions, not a copy of them:
 | Kind | Listed when | Decided by |
 |---|---|---|
 | note (`.md`) | its body differs from the one its last extraction staged in `document.json`, or its `_domain` changed | `ingest.plan_vault_native` (`decide_version`) |
-| binary (pdf/pptx/docx, images) | its bytes differ from the ones last converted | `ingest.plan_binary` (`source_sha256`) |
+| binary (pdf/pptx/docx/html, images) | its bytes differ from the ones last converted | `ingest.plan_binary` (`source_sha256`) |
 | table (csv/xlsx) | its bytes differ from the ones registered | `structured.pipeline.is_unchanged` |
 
 Each entry is a vault-relative `path` with a `reason`, `new` or `changed`. A

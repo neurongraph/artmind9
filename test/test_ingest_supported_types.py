@@ -9,6 +9,7 @@ from artmind.ingest import SUPPORTED_SUFFIXES, collect_ingest_files, is_supporte
 @pytest.mark.parametrize("name", [
     "note.md", "deck.pptx", "paper.pdf", "memo.docx",
     "table.csv", "book.xlsx", "scan.png", "photo.jpg",
+    "page.html", "page.htm",
 ])
 def test_types_artmind_can_actually_ingest(tmp_path, name):
     assert is_supported(tmp_path / name) is True

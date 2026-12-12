@@ -97,7 +97,9 @@ IMAGE_EXTENSIONS = {
 # type added there cannot silently vanish from directory walks -- which is
 # exactly what happened to `.xlsm`, declared in STRUCTURED_EXTENSIONS but
 # missing from a hand-maintained copy of this list.
-DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"})
+from artmind.html_convert import HTML_SUFFIXES  # noqa: E402  (docling loads on call)
+
+DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"}) | HTML_SUFFIXES
 from artmind.audio_convert import AUDIO_SUFFIXES  # noqa: E402  (stdlib-only module; docling loads on call)
 from artmind.vault import RELATIVE, vault_ref
 
@@ -1371,6 +1373,20 @@ def _convert_docx_in_process(dest_path: Path, md_file: Path, record: dict) -> tu
     return 0, "", ""
 
 
+def _convert_html_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
+    """`html_convert.convert_html` with `run_command`'s return shape, so a
+    failure is reported as a failed docling run."""
+    from artmind.html_convert import convert_html
+
+    try:
+        record.update(convert_html(dest_path, md_file) or {})
+    except Exception as exc:
+        return 1, "", f"{type(exc).__name__}: {exc}"
+    record["page_check"] = "skipped"
+    record["why"] = "an html page has no pages"
+    return 0, "", ""
+
+
 def _convert_audio_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
     """`audio_convert.convert_audio` with `run_command`'s return shape; what it
     did (model, segments, quality flags) goes into `record`."""
@@ -1502,8 +1518,9 @@ def _convert_binary_via_docling(
     describe any extracted images, and return the resulting markdown body.
 
     A .docx is converted in-process by `docx_convert` (tracked changes
-    accepted, Word comments inline, tables tidied); every other format runs
-    the docling CLI.
+    accepted, Word comments inline, tables tidied), an .html/.htm page by
+    `html_convert`, audio by `audio_convert`; every other format runs the
+    docling CLI.
 
     `reuse_image_descriptions` takes an image's description from the
     `<image>_desc.md` a previous conversion wrote beside it instead of asking
@@ -1536,6 +1553,8 @@ def _convert_binary_via_docling(
     t0 = time.monotonic()
     if dest_path.suffix.lower() == ".docx":
         returncode, stdout, stderr = _convert_docx_in_process(dest_path, md_file, record)
+    elif dest_path.suffix.lower() in HTML_SUFFIXES:
+        returncode, stdout, stderr = _convert_html_in_process(dest_path, md_file, record)
     elif dest_path.suffix.lower() in AUDIO_SUFFIXES:
         returncode, stdout, stderr = _convert_audio_in_process(dest_path, md_file, record)
     else:
@@ -1561,7 +1580,7 @@ def _convert_binary_via_docling(
         logger.error("Expected markdown not created: {}", md_file)
         return None, {"status": "failed", "error": "Markdown file not created"}
 
-    if dest_path.suffix.lower() not in {".docx"} | AUDIO_SUFFIXES:
+    if dest_path.suffix.lower() not in {".docx"} | HTML_SUFFIXES | AUDIO_SUFFIXES:
         _render_from_docling_json(dest_path, md_file, json_file, record)
     md_size_kb = md_file.stat().st_size / 1024
     logger.info(
