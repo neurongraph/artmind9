@@ -657,7 +657,7 @@ def test_pattern4_connections_cypher_drops_raw_chunk_and_doc_id_lists():
     cypher, _ = graph_query._pattern_query(
         "pattern4", {"domains": ["fiction"], "entityClass": "PERSON", "entityName": "Holmes"}
     )
-    assert "rel_properties: {observation_count: r.observation_count, doc_count: size(coalesce(r.doc_ids, []))}" in cypher
+    assert "rel_properties: {observation_count: r.observation_count, doc_count: size(coalesce(r.doc_ids, []))," in cypher
 
 
 def test_pattern4_caps_connected_entity_list_properties(monkeypatch):

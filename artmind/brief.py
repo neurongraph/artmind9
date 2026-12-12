@@ -428,6 +428,8 @@ def pattern_row(pattern: str, row: dict, declared: list[str] | None = None) -> d
     and ENTITY_PROPERTY_CHARS for pattern2."""
     out = entity_line(row.get("entityData") or {}, declared,
                       LISTING_PROPERTY_CHARS if pattern in _LISTING_PATTERNS else ENTITY_PROPERTY_CHARS)
+    if row.get("part"):
+        out["part"] = row["part"]
     if pattern == "pattern2":
         chunk_ids, n_chunks = _id_list(row.get("doc_sources"))
         docs = [_doc_line(d) for d in (row.get("source_documents") or []) if isinstance(d, dict)]
@@ -453,6 +455,8 @@ def pattern_row(pattern: str, row: dict, declared: list[str] | None = None) -> d
             out["chunk_ids"] = row.get("chunk_ids") or []
         else:
             out["rel_type"] = row.get("relType")
+            out["role"] = row.get("role")
+            out["derivation"] = row.get("derivation") or "stated"
             out["observations"] = props.get("observation_count")
             out["documents"] = props.get("doc_count")
     return out
@@ -470,7 +474,8 @@ def connection_line(c: dict) -> dict:
     t = c.get("target") or {}
     return {"rel_type": c.get("rel_type"), "direction": c.get("direction"), "id": t.get("id"),
             "name": t.get("name"), "class": t.get("entity_class"),
-            "observations": c.get("observation_count"), "documents": c.get("doc_count")}
+            "observations": c.get("observation_count"), "documents": c.get("doc_count"),
+            "role": c.get("role"), "derivation": c.get("derivation") or "stated"}
 
 
 def summary_line(s: dict) -> str:
@@ -506,6 +511,8 @@ def entity_context_row(row: dict, declared: list[str] | None = None) -> dict:
                     shown[key] = max(shown.get(key) or 0, n)
             if shown:
                 out["entity"]["truncated_properties"] = shown
+    if row.get("part"):
+        out["part"] = row["part"]
     out["connection_summary"] = [summary_line(s) for s in row.get("connection_summary") or []]
     out["connections_total"] = row.get("connections_total")
     out["connections_matched"] = row.get("connections_matched")

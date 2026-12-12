@@ -159,6 +159,15 @@ def valid_predicate(var: str, param: str = "asOf", *, include_undated: bool = Tr
     return f"(${param} IS NULL OR {body})"
 
 
+def part_place(entity: dict | None) -> dict | None:
+    """Where a part entity sits in its document: `{number, path, kind}` from `_part_*`, or None
+    for an entity that is not a part. The text stays with `query part`."""
+    ent = entity or {}
+    if ent.get("_part_number") is None and ent.get("_part_path") is None:
+        return None
+    return {"number": ent.get("_part_number"), "path": ent.get("_part_path"), "kind": ent.get("_part_kind")}
+
+
 def stated_predicate(var: str) -> str:
     """Stated, not inferred (spec 2026-12-10 §9): an untagged fact (open mode, older staging)
     and an `interpreted` one count as stated. Readers default to it."""
@@ -1015,7 +1024,9 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             WHERE {domain_predicate("t")}
             WITH e, collect(CASE WHEN r IS NULL THEN NULL ELSE {{
               rel_type: r.rel_type,
-              properties: {{observation_count: r.observation_count, doc_count: size(coalesce(r.doc_ids, []))}},
+              role: r.role, derivation: coalesce(r._derivation, 'stated'),
+              properties: {{observation_count: r.observation_count, doc_count: size(coalesce(r.doc_ids, [])),
+                            stated_count: r.stated_count, inferred_count: r.inferred_count}},
               target: {{name: t.name, label: labels(t)}}
             }} END) AS connections
             OPTIONAL MATCH (e)-[:AGGREGATES]->(o:Observation)
@@ -1041,7 +1052,9 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             WHERE {domain_predicate("t")}
             WITH e, collect(CASE WHEN r IS NULL THEN NULL ELSE {{
               rel_type: r.rel_type,
-              rel_properties: {{observation_count: r.observation_count, doc_count: size(coalesce(r.doc_ids, []))}},
+              role: r.role, derivation: coalesce(r._derivation, 'stated'),
+              rel_properties: {{observation_count: r.observation_count, doc_count: size(coalesce(r.doc_ids, [])),
+                                stated_count: r.stated_count, inferred_count: r.inferred_count}},
               connected_to: {{label: labels(t), data: properties(t)}}
             }} END) AS connections
             OPTIONAL MATCH (e)-[:AGGREGATES]->(o:Observation)
@@ -1119,6 +1132,7 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
               AND {selector1}
               AND {selector2}
             RETURN r.rel_type AS relType,
+                   r.role AS role, coalesce(r._derivation, 'stated') AS derivation,
                    properties(r) AS relProps,
                    startNode(r).name AS fromEntity,
                    endNode(r).name AS toEntity,
@@ -1261,7 +1275,10 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             {match_clause}
             RETURN e {{.*, label: labels(e)}} AS entityData,
                    r.rel_type AS relType,
-                   r {{.rel_type, .observation_count, doc_count: size(coalesce(r.doc_ids, []))}} AS relProps,
+                   r.role AS role, coalesce(r._derivation, 'stated') AS derivation,
+                   r {{.rel_type, .observation_count, .role, .stated_count, .inferred_count,
+                      derivation: coalesce(r._derivation, 'stated'),
+                      doc_count: size(coalesce(r.doc_ids, []))}} AS relProps,
                    total AS _rowsTotal
             ORDER BY e.name, relType, e._id, elementId(r)
             SKIP $offset
@@ -1482,6 +1499,10 @@ def execute_pattern(
         summaries = list(docs.values())
     else:
         summaries = None
+    for r in rows:  # a part entity says where it sits; the text stays with `query part`
+        place = part_place(r.get("entityData")) if isinstance(r, dict) else None
+        if place:
+            r["part"] = place
     rows = _bound_pattern_rows(pattern, rows, params)
     if shape == "brief":
         from artmind import brief
@@ -1802,6 +1823,8 @@ def _entity_context_queries() -> dict[str, str]:
            t._id AS target_id, t.name AS target_name, t.entity_class AS target_class,
            r.observation_count AS observation_count,
            size(coalesce(r.doc_ids, [])) AS doc_count,
+           r.role AS role, coalesce(r._derivation, 'stated') AS derivation,
+           r.stated_count AS stated_count, r.inferred_count AS inferred_count,
            {_query_score("t")} AS score
     """,
         "chunk_refs": f"""
@@ -1968,6 +1991,9 @@ def _rank_connections(
             },
             "observation_count": row.get("observation_count"),
             "doc_count": row.get("doc_count"),
+            "role": row.get("role"),
+            "derivation": row.get("derivation") or "stated",
+            **{k: row[k] for k in ("stated_count", "inferred_count") if row.get(k) is not None},
         }
         for row in selected[:max_connections]
     ]
@@ -2175,6 +2201,9 @@ def entity_context(
 
             entity, truncated = _cap_entity_lists(raw_entity, max_list_items)
             row = {"entityData": entity}
+            place = part_place(raw_entity)
+            if place:
+                row["part"] = place
             links = same_as_links(session, [raw_entity.get("_id")]).get(raw_entity.get("_id"))
             if links:
                 row["same_as"] = links

@@ -169,7 +169,8 @@ def test_entity_context_brief_hub_fits_the_agent_budget(monkeypatch):
     assert row["chunks_total"] == 28 and len(row["chunks"]) == 8
     assert row["more_chunks_total"] == 20 == len(row["more_chunks"])
     assert row["source_documents_total"] == 28 and len(row["source_documents"]) == 10
-    assert set(row["connections"][0]) == {"rel_type", "direction", "id", "name", "class", "observations", "documents"}
+    assert set(row["connections"][0]) == {"rel_type", "direction", "id", "name", "class", "observations", "documents",
+                                          "role", "derivation"}
     assert set(row["more_chunks"][0]) == {"id", "title", "doc_id"}
     assert set(row["source_documents"][0]) == {"id", "title", "date"}
     assert set(row["entity"]) == {"id", "name", "class", "description"}
