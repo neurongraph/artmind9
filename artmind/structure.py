@@ -198,7 +198,7 @@ def parse(body: str) -> list[Node]:
         opener = _titled_clause_opener(lines, i)
         if opener:
             node = {"kind": NUMBERED, "start": line.start, "rank": 7,
-                    "number": opener[0], "title": opener[1]}
+                    "number": opener[0], "title": opener[1], "opener": True}
             raw.append(node)
             containers.append(node)
             i += 1
@@ -223,7 +223,8 @@ def parse(body: str) -> list[Node]:
         nxt = _next_nonblank(lines, j + 1)
         bare = text.strip().strip("*_").strip()     # a bold label before a list is a title too
         wholly = _wholly_bold(text)
-        if (bare.endswith(":") or wholly) and j == i and nxt is not None and _is_list(lines[nxt].text):
+        if ((bare.endswith(":") or wholly) and j == i and nxt is not None and _is_list(lines[nxt].text)
+                and not _titled_clause_opener(lines, nxt)):
             end_idx = _list_block_end(lines, nxt)
             raw.append({"kind": TITLED_LIST, "start": line.start, "end": lines[end_idx].end, "number": None,
                         "title": _clean_title(bare.rstrip(".:" if wholly else ":")) or None})
@@ -240,7 +241,10 @@ def parse(body: str) -> list[Node]:
     for k, node in enumerate(containers):
         end = len(body)
         for m in range(k + 1, len(containers)):
-            if containers[m]["rank"] <= node["rank"]:
+            other = containers[m]
+            closes = (other.get("opener") and node["kind"] == NUMBERED and node["number"]
+                      and "." not in node["number"] and not node.get("opener"))
+            if other["rank"] <= node["rank"] or closes:
                 end = containers[m]["start"]
                 break
         node["end"] = end

@@ -54,3 +54,40 @@ def test_sentence_item_stays_a_list_item():
     nodes = S.parse("1. The supplier shall deliver the goods.\n1.1 Delivery is within 30 days.\n")
     first = [n for n in nodes if n.number == "1"]
     assert first and first[0].kind == S.ITEM
+
+
+MIXED = """## 12 Liability
+
+12.1 Cap applies.
+
+13. TERMINATION
+
+13.1 Either party may terminate.
+
+## 14 General
+"""
+
+
+def test_bare_opener_is_a_sibling_of_a_numbered_heading():
+    by = _by_number(S.parse(MIXED))
+    assert by["13"].parent is None or by["13"].parent != by["12"].id
+    assert by["13"].path == "13 TERMINATION"
+    assert by["13.1"].parent == by["13"].id
+    assert "TERMINATION" not in MIXED[by["12"].start:by["12"].end]
+    assert "Either party" in MIXED[by["13"].start:by["13"].end]
+    assert "General" not in MIXED[by["13"].start:by["13"].end]
+
+
+def test_bare_opener_under_unnumbered_heading_still_nests():
+    body = "## Terms\n\n1. SCOPE\n1.1 Applies to all.\n"
+    by = _by_number(S.parse(body))
+    terms = [n for n in S.parse(body) if n.title == "Terms"][0]
+    assert by["1"].parent == terms.id
+    assert by["1"].path == "Terms › 1 SCOPE"
+
+
+def test_opener_right_after_a_label_line_opens_the_clause():
+    nodes = S.parse("Services:\n1. SCOPE\n1.1 Applies to all.\n")
+    by = _by_number(nodes)
+    assert by["1"].kind == S.NUMBERED and by["1"].title == "SCOPE"
+    assert by["1.1"].parent == by["1"].id
