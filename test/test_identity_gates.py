@@ -334,3 +334,61 @@ def test_identity_tools_gate_is_the_single_gate(monkeypatch):
                                    schema_for=lambda d: PART_SCHEMA) is None
     assert sameas.identity_refusal(("calm", "EMOTION", "d"), [], schema_for=lambda d: SCHEMA) \
         == "identity:category (EMOTION)"
+
+
+# ── link mode (P7b): an undated or coarser twin of one dated canonical ──────
+
+from artmind.sameas import identity_refusal  # noqa: E402
+from artmind.twins import token_contains  # noqa: E402
+
+D = ("tennis~2024-03-30", "ACTIVITY", "pj")
+
+
+@pytest.mark.parametrize("member", ["tennis#d-aaaaaaaaaa", "tennis~2024-03", "tennis~2024-Q1", "tennis~2024-H1", "tennis~2024"])
+def test_link_accepts_undated_or_containing_member(schema, member):
+    assert identity_refusal(D, [(member, "ACTIVITY", "pj")], mode="link") is None
+
+
+@pytest.mark.parametrize("member,reason", [
+    ("tennis~2024-04", "link member dated outside its canonical"),
+    ("tennis~2024-03-30", "link member dated outside its canonical"),   # equal day: a merge, not a link
+])
+def test_link_refuses_other_dates(schema, member, reason):
+    assert identity_refusal(D, [(member, "ACTIVITY", "pj")], mode="link") == f"identity:occasion ({reason})"
+
+
+def test_link_needs_a_dated_canonical(schema):
+    undated = ("tennis#d-bbbbbbbbbb", "ACTIVITY", "pj")
+    assert identity_refusal(undated, [("tennis#d-aaaaaaaaaa", "ACTIVITY", "pj")], mode="link") == \
+        "identity:occasion (link needs a dated canonical)"
+
+
+def test_merge_mode_is_unchanged(schema):
+    assert identity_refusal(D, [("tennis#d-aaaaaaaaaa", "ACTIVITY", "pj")]) == "identity:occasion (different dates)"
+
+
+def test_link_across_classes_or_domain_families_is_refused(schema):
+    assert identity_refusal(D, [("tennis#d-aaaaaaaaaa", "PERSON", "pj")], mode="link") == \
+        "identity:occasion (link across classes)"
+    assert identity_refusal(D, [("tennis#d-aaaaaaaaaa", "ACTIVITY", "ops")], mode="link") == \
+        "identity:occasion (link across classes)"
+
+
+def test_link_within_one_domain_family_is_accepted(schema):
+    assert identity_refusal(D, [("tennis#d-aaaaaaaaaa", "ACTIVITY", "pj.sub")], mode="link") is None
+
+
+def test_a_category_class_in_link_mode_is_still_refused(schema):
+    assert identity_refusal(("calm", "EMOTION", "pj"), [("calm down", "EMOTION", "pj")], mode="link") == \
+        "identity:category (EMOTION)"
+
+
+def test_a_name_class_keeps_its_rule_in_link_mode(schema):
+    assert identity_refusal(("dana ortiz", "PERSON", "pj"), [("d. ortiz", "PERSON", "pj")], mode="link") is None
+
+
+def test_token_contains():
+    assert token_contains("2026-07", "2026-07-02") and token_contains("2026", "2026-Q3")
+    assert token_contains("2026-Q3", "2026-08") and token_contains("2026-H2", "2026-Q4")
+    assert not token_contains("2026-07", "2026-07") and not token_contains("2026-06", "2026-07-02")
+    assert not token_contains("2026-07-02", "2026-07")

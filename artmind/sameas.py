@@ -74,7 +74,7 @@ def _schema_for(domain: str) -> dict:
 
 
 def identity_refusal(
-    canonical: tuple[str, str, str], members: list[tuple[str, str, str]], schema_for=None,
+    canonical: tuple[str, str, str], members: list[tuple[str, str, str]], schema_for=None, mode: str = "merge",
 ) -> str | None:
     """Why this group may not be a same-as group, or None (spec 2026-11-15 §5.3).
 
@@ -83,7 +83,11 @@ def identity_refusal(
     equal, so a month occasion (`~2024-03`) never folds with a day in that month.
     A `part` member (a place in a document) is never folded: `identity_tools_apply` is the one gate.
     Identity is `schema_validate.class_identity` of the member's own domain schema
-    (`schema_for`, default `_schema_for`, read once per domain here)."""
+    (`schema_for`, default `_schema_for`, read once per domain here).
+
+    `mode="link"` (P7b, an undated or coarser twin joined to its dated canonical by `SAME_AS`) accepts an
+    occasion group when every key shares one class and domain family, the canonical is dated, and every
+    member is undated or its token strictly contains the canonical's. Other identities are unchanged."""
     from artmind.observations import split_occasion
     from artmind.schema_validate import class_identity, identity_tools_apply
 
@@ -102,6 +106,20 @@ def identity_refusal(
         if ident == "occasion":
             has_occasion = True
             tokens.add(split_occasion(name)[1])
+    if has_occasion and mode == "link":
+        from artmind.twins import token_contains
+
+        family = canonical[2].split(".")[0]
+        if any(m[1] != canonical[1] or m[2].split(".")[0] != family for m in members):
+            return "identity:occasion (link across classes)"
+        canonical_token = split_occasion(canonical[0])[1]
+        if canonical_token is None:
+            return "identity:occasion (link needs a dated canonical)"
+        for member in members:
+            token = split_occasion(member[0])[1]
+            if token is not None and not token_contains(token, canonical_token):
+                return "identity:occasion (link member dated outside its canonical)"
+        return None
     if has_occasion and len(tokens) > 1:
         return "identity:occasion (different dates)"
     return None
