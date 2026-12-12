@@ -101,3 +101,71 @@ def test_write_load_and_compare_runs(tmp_path):
 def test_sample_shas_of_a_run(tmp_path):
     path = runner.write_run({"chunks": [{"text_sha": "a"}, {"text_sha": "b"}, {}]}, tmp_path)
     assert runner.sample_shas(runner.load_run(path)) == {"a", "b"}
+
+
+def test_a_bad_judge_answer_is_not_cached(tmp_path):
+    answers = iter(["garbage", json.dumps(JUDGED)])
+    seen = []
+
+    def llm(prompt):
+        seen.append(prompt)
+        if "never saw the passage" in prompt:
+            return json.dumps({"claims": ["Dana Ortiz restarted a batch."]})
+        return next(answers)
+
+    first = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "cache")
+    assert first["chunks"][0]["failed"].startswith("judge:")
+    second = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "cache")
+    assert second["chunks"][0]["claims_share"] == 1.0
+    judge_calls = [p for p in seen if "never saw the passage" not in p]
+    assert len(judge_calls) == 2
+
+
+def test_empty_and_truncated_answers_are_not_cached(tmp_path):
+    from artmind.llm_providers import TruncatedText
+
+    cache = tmp_path / "cache"
+    runner._ask(lambda p: "", cache, "p1", "m")
+    runner._ask(lambda p: TruncatedText('{"claims": ["x"'), cache, "p2", "m")
+    assert not cache.exists() or list(cache.iterdir()) == []
+
+
+def test_an_empty_judge_claims_list_fails_the_chunk(tmp_path):
+    def llm(prompt):
+        return json.dumps({"claims": ["x"]}) if "never saw the passage" in prompt else json.dumps({"claims": []})
+    run = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "cache")
+    assert run["chunks"][0]["failed"] == "judge: no claims"
+
+
+def test_cache_write_failure_keeps_the_answer(tmp_path):
+    blocker = tmp_path / "cache"
+    blocker.write_text("a file, so mkdir fails")
+    assert runner._ask(lambda p: "answer", blocker, "p", "m") == "answer"
+
+
+def test_prompt_version_is_part_of_the_cache_key(tmp_path, monkeypatch):
+    from artmind.extraction_check import prompts
+
+    runner.run_check([_row()], llm=FakeLLM(), model="m", cache_dir=tmp_path / "cache")
+    monkeypatch.setattr(prompts, "PROMPT_VERSION", 2)
+    again = FakeLLM()
+    runner.run_check([_row()], llm=again, model="m", cache_dir=tmp_path / "cache")
+    assert len(again.prompts) == 2
+
+
+def test_plan_counts_a_cached_writer_prompt_as_free(tmp_path):
+    cache = tmp_path / "cache"
+    runner.run_check([_row("c1")], llm=FakeLLM(), model="m1", cache_dir=cache)
+    rows = [_row("c1"), _row("c2", text=TEXT + "y", entities=[{"name": "Lee Park", "entity_class": "PERSON"}])]
+    assert runner.plan_check(rows, model="m1", cache_dir=cache)["calls"] == 3
+
+
+def test_plan_with_a_zero_facts_chunk_is_one_call(tmp_path):
+    assert runner.plan_check([_row(entities=[])], model="m", cache_dir=tmp_path / "c")["calls"] == 1
+
+
+def test_write_run_names_have_microseconds_and_leave_no_temp(tmp_path):
+    a = runner.write_run({"x": 1}, tmp_path)
+    b = runner.write_run({"x": 2}, tmp_path)
+    assert a != b and len(a.stem) == len("20260101T000000000000")
+    assert [p.suffix for p in tmp_path.iterdir()] == [".json", ".json"]

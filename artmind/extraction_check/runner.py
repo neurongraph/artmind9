@@ -6,7 +6,9 @@ text. The LLM is a callable `prompt -> answer text`, injected by tests.
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
+import os
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +18,7 @@ from artmind.extraction_check.sample import render_facts
 
 LLM = Callable[[str], str]
 WRITER_OUT_CHARS = 1500
+_SEQ = itertools.count()
 
 
 def runs_dir() -> Path:
@@ -49,15 +52,27 @@ def _cached(cache: Path, prompt: str, model: str) -> str | None:
         return None
 
 
-def _ask(llm: LLM, cache: Path, prompt: str, model: str) -> str:
+def _ask(llm: LLM, cache: Path, prompt: str, model: str,
+         validate: Callable[[str], object] | None = None) -> str:
+    """Answer from the cache or the model. An answer is cached only after `validate` accepts it;
+    an empty or cut-off one (`TruncatedText`) is never cached."""
+    from artmind.llm_providers import TruncatedText
+
     hit = _cached(cache, prompt, model)
     if hit is not None:
         return hit
     answer = llm(prompt)
-    cache.mkdir(parents=True, exist_ok=True)
-    tmp = cache / f"{_key(prompt, model)}.json.tmp"
-    tmp.write_text(json.dumps({"answer": str(answer)}, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(cache / f"{_key(prompt, model)}.json")
+    if validate is not None:
+        validate(answer)
+    if not str(answer).strip() or isinstance(answer, TruncatedText):
+        return str(answer)
+    try:  # best effort: a cache that cannot be written only costs a repeat call
+        cache.mkdir(parents=True, exist_ok=True)
+        tmp = cache / f"{_key(prompt, model)}.{os.getpid()}.{next(_SEQ)}.tmp"
+        tmp.write_text(json.dumps({"answer": str(answer)}, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(cache / f"{_key(prompt, model)}.json")
+    except OSError:
+        pass
     return str(answer)
 
 
@@ -73,14 +88,24 @@ def _one(row: dict, llm: LLM, model: str, cache: Path) -> dict:
            "text_sha": row["text_sha"], "facts": _facts(row)}
     written: list[str] = []
     if out["facts"]:
+        def _writer_ok(text: str) -> None:
+            if not isinstance(parse_json_response(text), (dict, list)):
+                raise ValueError("not a claims answer")
+
         try:
             written = prompts.parse_claims(parse_json_response(
-                _ask(llm, cache, prompts.writer_prompt(render_facts(row["neighbourhood"])), model)))
-        except Exception as exc:  # provider error; an unparseable answer is no claims
+                _ask(llm, cache, prompts.writer_prompt(render_facts(row["neighbourhood"])), model,
+                     validate=_writer_ok)))
+        except Exception as exc:  # provider error or an answer with no claims
             return {**out, "failed": f"writer: {exc}"}
+
+    def _judge_ok(text: str) -> None:
+        if not prompts.parse_judged(parse_json_response(text)):
+            raise ValueError("no claims")
+
     try:
         judged = prompts.parse_judged(parse_json_response(
-            _ask(llm, cache, prompts.judge_prompt(row["text"], written), model)))
+            _ask(llm, cache, prompts.judge_prompt(row["text"], written), model, validate=_judge_ok)))
     except Exception as exc:
         return {**out, "failed": f"judge: {exc}"}
     return {**out, **prompts.score_chunk(judged), "written": written, "judged": judged}
@@ -114,8 +139,10 @@ def plan_check(rows: list[dict], *, model: str, cache_dir: Path) -> dict:
 def write_run(run: dict, directory: Path | None = None) -> Path:
     directory = Path(directory or runs_dir())
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"{datetime.now().strftime('%Y%m%dT%H%M%S')}.json"
-    path.write_text(json.dumps(run, indent=2, ensure_ascii=False), encoding="utf-8")
+    path = directory / f"{datetime.now().strftime('%Y%m%dT%H%M%S%f')}.json"
+    tmp = directory / f"{path.name}.{os.getpid()}.{next(_SEQ)}.tmp"
+    tmp.write_text(json.dumps(run, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
     return path
 
 
@@ -130,6 +157,8 @@ def load_run(path: Path) -> dict:
 
 
 def sample_shas(run: dict) -> set[str]:
+    """Text hashes of a run's chunks. Failed chunks are included on purpose, so the same chunks
+    are retried in the other vault."""
     return {c["text_sha"] for c in run.get("chunks") or [] if isinstance(c, dict) and c.get("text_sha")}
 
 

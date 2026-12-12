@@ -70,3 +70,16 @@ def test_summarise_is_the_mean_of_known_shares():
     assert summarise(chunks) == {"chunks_scored": 2, "failed": 1, "claims": 0.75, "roles": 1.0,
                                  "dates": 0.5, "counts": {"claims": 6, "roles": 1, "dates": 2}}
     assert PROMPT_VERSION == 1
+
+
+def test_flag_accepts_true_and_yes_strings():
+    raw = {"claims": [{"claim": "c", "recovered": "yes",
+                       "role": {"present": "True", "recovered": "yes"},
+                       "date": {"present": "YES", "recovered": "no"}}]}
+    out = parse_judged(raw)[0]
+    assert out["role"] == {"present": True, "recovered": True}
+    assert out["date"] == {"present": True, "recovered": False}
+
+
+def test_parse_claims_takes_claim_or_text_of_a_dict_item():
+    assert parse_claims({"claims": [{"claim": "a"}, {"text": "b"}, {"other": "c"}, "d"]}) == ["a", "b", "d"]

@@ -90,3 +90,27 @@ def test_render_facts_shows_graph_facts_and_never_context():
 
 def test_render_facts_empty():
     assert render_facts({"entities": [], "relationships": []}) == "(nothing was extracted from this chunk)"
+
+
+def test_neighbourhood_skips_non_dict_items(tmp_path):
+    folder = _stage(tmp_path / "kg", "ops", "a~1", [{"id": "c1", "doc_id": "d1", "text": TEXT}],
+                    obs=["junk", 3, {"chunk_id": "c1", "name": "Dana Ortiz"}],
+                    rels=[None, {"chunk_id": "c1", "source_name": "a", "rel_type": "R", "target_name": "b"}])
+    nb = neighbourhood(folder, "c1")
+    assert len(nb["entities"]) == 1 and len(nb["relationships"]) == 1
+
+
+def test_eligible_chunks_skip_non_str_text_and_missing_id(tmp_path):
+    kg = tmp_path / "kg"
+    _stage(kg, "ops", "a~1", [{"id": "c1", "doc_id": "d1", "text": 12345},
+                              {"doc_id": "d1", "text": TEXT},
+                              {"id": "c3", "doc_id": "d1", "text": TEXT}])
+    rows = eligible_chunks("ops", kg_dir=kg, graph_extraction=lambda d: True)
+    assert [r["chunk_id"] for r in rows] == ["c3"]
+
+
+def test_render_facts_does_not_show_aliases():
+    text = render_facts({"entities": [{"name": "Lee Park", "entity_class": "PERSON",
+                                       "aliases": ["a quoted sentence from the chunk"]}],
+                         "relationships": []})
+    assert "quoted sentence" not in text

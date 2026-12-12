@@ -83,12 +83,13 @@ def summarise_drops(domain: str, *, kg_dir: Path, logs_dir: Path,
             if not path.is_file():
                 continue
             log = _read(path)
-            if not isinstance(log, dict):
+            raw_counts = log.get("counts") or {} if isinstance(log, dict) else None
+            if (not isinstance(raw_counts, dict)
+                    or not all(isinstance(n, int) and not isinstance(n, bool) for n in raw_counts.values())):
                 warnings.append(f"{name}/{folder.name}: drops.json unreadable, skipped")
                 continue
             row["logged"] += 1
-            for reason, n in (log.get("counts") or {}).items():
-                n = int(n)
+            for reason, n in raw_counts.items():
                 counts[reason] += n
                 docs_with[reason].add(f"{name}/{folder.name}")
                 row["adjusted" if reason in ADJUSTING else "dropped"] += n

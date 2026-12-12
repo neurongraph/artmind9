@@ -110,3 +110,19 @@ def test_unreadable_drops_file_is_warned_and_skipped(tmp_path):
 
 def test_adjusting_set_matches_spec():
     assert ADJUSTING == {"downgraded", "undeclared_type", "undeclared_property", "bad_value"}
+
+
+def test_non_dict_counts_or_non_int_value_skips_the_file(tmp_path):
+    kg, logs = tmp_path / "kg", tmp_path / "logs"
+    _stage(kg, "cases", "a~1", observations=1, relationships=0)
+    _stage(kg, "cases", "b~2", observations=1, relationships=0)
+    for folder, body in (("a~1", {"counts": ["x"], "items": []}), ("b~2", {"counts": {"bad_link": "many"}})):
+        d = logs / "extraction-debug" / "cases" / folder
+        d.mkdir(parents=True)
+        (d / "drops.json").write_text(json.dumps(body))
+
+    out = summarise_drops("cases", kg_dir=kg, logs_dir=logs, mode_of=_linking)
+
+    assert out["reasons"] == [] and out["domains"][0]["logged"] == 0
+    assert "cases/a~1: drops.json unreadable, skipped" in out["warnings"]
+    assert "cases/b~2: drops.json unreadable, skipped" in out["warnings"]

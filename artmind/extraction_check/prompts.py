@@ -56,13 +56,25 @@ def parse_claims(parsed) -> list[str]:
     items = parsed.get("claims") if isinstance(parsed, dict) else parsed
     if not isinstance(items, list):
         return []
-    return [str(c).strip() for c in items if str(c).strip()]
+    out = []
+    for c in items:
+        if isinstance(c, dict):
+            c = c.get("claim") or c.get("text")
+            if c is None:
+                continue
+        if str(c).strip():
+            out.append(str(c).strip())
+    return out
+
+
+def _truthy(value) -> bool:
+    return value is True or (isinstance(value, str) and value.strip().lower() in ("true", "yes"))
 
 
 def _flag(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
-    present = raw.get("present") is True
-    return {"present": present, "recovered": present and raw.get("recovered") is True}
+    present = _truthy(raw.get("present"))
+    return {"present": present, "recovered": present and _truthy(raw.get("recovered"))}
 
 
 def parse_judged(parsed) -> list[dict]:

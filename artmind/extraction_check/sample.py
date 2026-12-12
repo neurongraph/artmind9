@@ -53,8 +53,8 @@ def eligible_chunks(domain: str, *, kg_dir: Path,
             for c in chunks if isinstance(chunks, list) else []:
                 if not isinstance(c, dict):
                     continue
-                text = c.get("text") or ""
-                if len(text.strip()) < MIN_CHARS or not c.get("id"):
+                text = c.get("text")
+                if not isinstance(text, str) or len(text.strip()) < MIN_CHARS or not c.get("id"):
                     continue
                 out.append({"chunk_id": c["id"], "doc_id": c.get("doc_id"), "domain": name,
                             "folder": str(folder), "text": text, "text_sha": text_sha(text)})
@@ -74,8 +74,10 @@ def pick(rows: list[dict], count: int, seed: int, *, only_shas: set[str] | None 
 def neighbourhood(folder: Path, chunk_id: str) -> dict:
     obs = _read(Path(folder) / "observations.json")
     rels = _read(Path(folder) / "relationships.json")
-    return {"entities": [o for o in (obs if isinstance(obs, list) else []) if o.get("chunk_id") == chunk_id],
-            "relationships": [r for r in (rels if isinstance(rels, list) else []) if r.get("chunk_id") == chunk_id]}
+    return {"entities": [o for o in (obs if isinstance(obs, list) else [])
+                         if isinstance(o, dict) and o.get("chunk_id") == chunk_id],
+            "relationships": [r for r in (rels if isinstance(rels, list) else [])
+                              if isinstance(r, dict) and r.get("chunk_id") == chunk_id]}
 
 
 def _cap(value) -> str:
@@ -96,6 +98,7 @@ def _entity_line(e: dict) -> str:
     if e.get("description"):
         line += f"; about: {_cap(e['description'])}"
     for key, value in e.items():
+        # A declared free-text property is rendered too, capped at VALUE_CHARS (design note 2).
         if key.startswith(RESERVED_PREFIX) or key in OBSERVATION_OWN_KEYS or value in (None, "", [], {}):
             continue
         line += f"; {key}: {_cap(value)}"
