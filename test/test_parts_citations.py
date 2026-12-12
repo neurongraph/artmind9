@@ -127,3 +127,62 @@ def test_kind_phrases_overridable():
     (cit,) = _found(body)
     assert c.kind(body, cit) == "REFERS_TO"
     assert c.kind(body, cit, phrases=("is varied",)) == "AMENDS"
+
+
+# ── review fixes ─────────────────────────────────────────────────────────────
+
+_OPEN = dict(own_identity="f", own_references={"CN12"}, own_numbers={"2", "3"}, opening_references={"CN12", "MSA7"})
+
+
+def test_statute_is_not_the_other_document():
+    for body in ("Section 2 of the Data Protection Act 2018 applies.", "Clause 3 of the Act 2018 applies.",
+                 "Clause 3 of the Agreement Act applies."):
+        (cit,) = _found(body)
+        assert c.resolve(cit, **_OPEN) is None, body
+
+
+def test_agreement_with_document_type_word_still_resolves():
+    (cit,) = _found("Clause 3 of the Contract is amended.")
+    assert c.resolve(cit, **_OPEN) == "MSA7#3"
+
+
+def test_kind_stops_at_next_citation():
+    body = "Clause 1 is read with Clause 2, which is amended."
+    one, two = _found(body)
+    assert c.kind(body, one) == "REFERS_TO"
+    assert c.kind(body, two) == "AMENDS"
+
+
+def test_plural_list_shares_amend_scope():
+    body = "Clauses 3 and 4 are amended."
+    three, four = c.find(body, WORDS)
+    assert c.kind(body, three, ("are amended",)) == "AMENDS"
+    assert c.kind(body, four, ("are amended",)) == "AMENDS"
+
+
+def test_abbreviations_do_not_end_sentence():
+    for body in ("Clause 5 e.g. applies and is deleted.", "Clause 5 i.e. this one is amended.",
+                 "Clause 5 of Acme Ltd. is amended.", "Clause 5 per Order No. 7 is amended."):
+        cit = _found(body)[0]
+        assert c.kind(body, cit) == "AMENDS", body
+
+
+def test_quoted_full_stops_do_not_end_sentence():
+    body = 'Clause 5 is replaced with "Payment is due. Net 30." in full.'
+    (cit,) = _found(body)
+    assert c.kind(body, cit) == "AMENDS"
+    body = 'Clause 5 reads "Stop. Go." and is amended.'
+    (cit,) = _found(body)
+    assert c.kind(body, cit) == "AMENDS"
+
+
+def test_ranges_expand():
+    for body in ("Clauses 3-5 apply.", "Clauses 3–5 apply.", "Clauses 3 to 5 apply."):
+        assert [x.number for x in _found(body)] == ["3", "4", "5"], body
+
+
+def test_range_limits():
+    assert [x.number for x in _found("Clauses 1-50 apply.")] == ["1"]
+    assert [x.number for x in _found("Clauses 1.1-1.3 apply.")] == ["1.1"]
+    assert [x.number for x in _found("Clauses 5-3 apply.")] == ["5"]
+    assert [x.number for x in _found("Clauses 1-3 and 7 apply.")] == ["1", "2", "3", "7"]

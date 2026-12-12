@@ -15,9 +15,9 @@ Resolution order of `resolve`, first rule that applies:
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from artmind.document_entity import _normalise_reference, _reference_matches
+from artmind.document_entity import DOCUMENT_TYPE_WORDS, _normalise_reference, _reference_matches
 from artmind.schema_validate import DEFAULT_CITATION_AMEND_PHRASES
 
 REFERENCE_WINDOW = 80
@@ -30,8 +30,13 @@ _SEPARATOR = re.compile(r"\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or)\s+")
 _NUMBER_AT = re.compile(_NUMBER)
 _QUALIFIER = re.compile(r"\s*(?:of|to|in|under)\s+(?:(?i:the)\s+|)", re.I)
 _THIS = re.compile(r"\s*(?:of|to|in|under)\s+this\s+[A-Za-z]+", re.I)
-_THE_WORD = re.compile(r"\s*(?:[Oo]f|[Tt]o|[Ii]n|[Uu]nder)\s+[Tt]he\s+[A-Z][A-Za-z]+")
+_THE_WORD = re.compile(r"\s*(?:[Oo]f|[Tt]o|[Uu]nder)\s+[Tt]he\s+([A-Z][A-Za-z]*)(\s+[A-Z0-9])?")
+_RANGE = re.compile(r"\s*(?:-|–|—|to)\s*(\d+(?:\.\d+)*)")
+_LIST_NUMBER = re.compile(r"\d+(?:\.\d+)*")
 _SENTENCE_END = re.compile(r"[.!?](?:\s|$)|\n")
+_QUOTED = re.compile(r'"[^"\n]*"|“[^”\n]*”')
+_ABBREVIATIONS = frozenset({"e.g", "i.e", "etc", "no", "ltd", "inc", "plc", "vs", "cf", "approx", "co", "st", "nos"})
+MAX_RANGE = 20
 
 
 @dataclass(frozen=True)
@@ -41,7 +46,11 @@ class Citation:
     word: str             # Clause | Section | Schedule | ... as written
     number: str           # "12.3", "2", "A"
     reference: str | None  # normalised document reference within REFERENCE_WINDOW after it
-    qualifier: str | None = None  # "this" | "the" | None: how the citation names its document
+    #: how the citation names its document: "this" (of this Agreement), "the" (of the Agreement,
+    #: a document-type word), "other" (of the Data Protection Act: named, not resolvable), None
+    qualifier: str | None = None
+    #: where the text `kind` reads stops: the start of the next citation outside this list (-1: none)
+    limit: int = -1
 
 
 def _word_pattern(words: list[str]) -> re.Pattern:
@@ -49,32 +58,55 @@ def _word_pattern(words: list[str]) -> re.Pattern:
     return re.compile(rf"(?<![A-Za-z])((?i:{alts}))(?:(?i:e?s))?(?![A-Za-z])\s*(?={_NUMBER})")
 
 
+def _expand(first: str, last: str) -> list[str] | None:
+    if first.isdigit() and last.isdigit() and int(first) <= int(last) and int(last) - int(first) < MAX_RANGE:
+        return [str(n) for n in range(int(first), int(last) + 1)]
+    return None
+
+
 def find(body: str, words: list[str], *, reference_window: int = REFERENCE_WINDOW) -> list[Citation]:
-    """Every `<word> <number>` in `body`, one per number for plural lists ("Clauses 3 and 4")."""
+    """Every `<word> <number>` in `body`, one per number for plural lists ("Clauses 3 and 4",
+    "Clauses 3-5": a range of plain integers up to 20 long is expanded, any other keeps its first)."""
     if not words or not body:
         return []
     out: list[Citation] = []
+    group_starts: list[int] = []
     pos = 0
     pattern = _word_pattern(words)
     while (m := pattern.search(body, pos)) is not None:
         word = m.group(1)
-        spans: list[tuple[int, int]] = []
         first = _NUMBER_AT.match(body, m.end())
         if first is None:
             pos = m.end()
             continue
-        spans.append((first.start(), first.end()))
+        items: list[tuple[int, int, str]] = []
         end = first.end()
+        numbers = [first.group()]
+        if (rng := _RANGE.match(body, end)) is not None:
+            numbers = _expand(first.group(), rng.group(1)) or numbers
+            end = rng.end()
+        items += [(first.start(), end, n) for n in numbers]
         while (sep := _SEPARATOR.match(body, end)) is not None:
-            nxt = re.compile(r"\d+(?:\.\d+)*").match(body, sep.end())
+            nxt = _LIST_NUMBER.match(body, sep.end())
             if nxt is None:
                 break
-            spans.append((nxt.start(), nxt.end()))
-            end = nxt.end()
+            start, end = nxt.start(), nxt.end()
+            numbers = [nxt.group()]
+            if (rng := _RANGE.match(body, end)) is not None:
+                numbers = _expand(nxt.group(), rng.group(1)) or numbers
+                end = rng.end()
+            items += [(start, end, n) for n in numbers]
         reference, qualifier = _qualifier(body, end, reference_window)
-        for i, (s, e) in enumerate(spans):
-            out.append(Citation(m.start() if i == 0 else s, e, word, body[s:e], reference, qualifier))
+        group_starts.append(len(out))
+        for i, (s, e, n) in enumerate(items):
+            out.append(Citation(m.start() if i == 0 else s, e, word, n, reference, qualifier))
         pos = end
+    # each group's `kind` text stops where the next group's citation begins
+    for gi, gstart in enumerate(group_starts):
+        gend = group_starts[gi + 1] if gi + 1 < len(group_starts) else len(out)
+        limit = out[gend].start if gend < len(out) else -1
+        for i in range(gstart, gend):
+            out[i] = replace(out[i], limit=limit)
     return out
 
 
@@ -86,16 +118,32 @@ def _qualifier(body: str, end: int, window: int) -> tuple[str | None, str | None
             return _normalise_reference(m.group(1), m.group(3)), None
     if _THIS.match(tail):
         return None, "this"
-    if _THE_WORD.match(tail):
-        return None, "the"
+    if (t := _THE_WORD.match(tail)) is not None:
+        if t.group(1).casefold() in DOCUMENT_TYPE_WORDS and not t.group(2):
+            return None, "the"
+        return None, "other"
     return None, None
 
 
+def _sentence_end(text: str) -> int:
+    """Index where the sentence `text` starts ends: quoted spans are blanked, and an abbreviation's
+    full stop ("e.g.", "Ltd.", "No.") does not end it."""
+    masked = _QUOTED.sub(lambda m: " " * len(m.group()), text)
+    for m in _SENTENCE_END.finditer(masked):
+        if masked[m.start()] == ".":
+            before = re.search(r"([A-Za-z]+(?:\.[A-Za-z]+)*)$", masked[:m.start()])
+            if before and before.group(1).casefold() in _ABBREVIATIONS:
+                continue
+        return m.start()
+    return len(text)
+
+
 def kind(body: str, citation: Citation, phrases: tuple[str, ...] | list[str] = AMEND_PHRASES) -> str:
-    """`AMENDS` when an amend phrase follows the citation in its sentence, else `REFERS_TO`."""
-    rest = body[citation.end:]
-    stop = _SENTENCE_END.search(rest)
-    sentence = (rest[:stop.start()] if stop else rest).casefold()
+    """`AMENDS` when an amend phrase follows the citation in its sentence (up to the next citation
+    outside its own list), else `REFERS_TO`."""
+    stop = citation.limit if citation.limit >= 0 else len(body)
+    rest = body[citation.end:stop]
+    sentence = rest[:_sentence_end(rest)].casefold()
     return "AMENDS" if any(p.casefold() in sentence for p in phrases) else "REFERS_TO"
 
 
@@ -110,6 +158,8 @@ def resolve(
         if citation.reference in own_references:
             return f"{own_identity}#{number}"
         return f"{citation.reference}#{number}"
+    if citation.qualifier == "other":
+        return None
     if citation.qualifier == "this":
         return f"{own_identity}#{number}"
     if citation.qualifier == "the":
