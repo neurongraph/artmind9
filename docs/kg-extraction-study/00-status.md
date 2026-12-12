@@ -93,14 +93,14 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
   built into artmind. Was: order of work, occasions first or structure units first.
 
 **Before design** (added by the user 2026-12-10)
-- [ ] G1 Generalise the patterns so they are not hard-coded to the banking and personal-journal schemas;
+- [x] G1 (built 2026-12-11/12: identity kinds, roles, type families, identifier keys in P1; readers in P6, legacy fallbacks deleted in P8) Generalise the patterns so they are not hard-coded to the banking and personal-journal schemas;
   they should be concepts useful across many or most schemas. E.g. "rule-like class" → a schema-declared
   extraction mode (`identity: unit` + where its units come from); "occasion" → `identity: occasion`
   classes with name, who, where, type; "narrator" → `domain_config.narrator`; presence paths and type
   families → declared in the schema / mart declaration, never predicate names in code. Output: a
   short concepts note mapping each pattern to a schema-level declaration, checked against every
   packaged schema in `artmind/domains/schemas/`.
-- [ ] G3 **Naming** (user, 2026-12-10): the spec is a core artmind enhancement, so it uses artmind's own
+- [x] G3 (done: spec glossary §2) **Naming** (user, 2026-12-10): the spec is a core artmind enhancement, so it uses artmind's own
   vocabulary (observation, entity class, identity kind, occasion, category, document entity, happening,
   canonicalisation, vocabulary retrieval, mart facts) and drops the study's tactical names ("closed
   task", "arm", "NEW", "rule-like", "presence path", "unit" until chosen). The spec opens with a
@@ -116,11 +116,11 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
   class declares. "Happening" = an entity of an occasion class everywhere; EVENT is an ordinary class.
   Names agreed so far: domain vocabulary, vocabulary linking, proposed name, part, numbered section,
   titled list + members, relation family, type family.
-- [ ] G4 **Occasions carry when** (user, 2026-12-10): an occasion is what (name, type), when, who, where.
+- [x] G4 (built P4a: code-resolved dates, `_valid_time_source`, undated stays undated) **Occasions carry when** (user, 2026-12-10): an occasion is what (name, type), when, who, where.
   "When" is valid time (`_valid_from`/`_valid_to`, precision, time of day, relative dates resolved by
   `temporal.parse_valid` against the document date), not a relationship; it is already the occasion's
   key token. The spec makes all four explicit parts of the occasion contract.
-- [ ] G6 **Schema rework** (user, 2026-12-10; part of the spec and its rollout): redo every domain schema to
+- [ ] G6 (→ roadmap P8) **Schema rework** (user, 2026-12-10; part of the spec and its rollout): redo every domain schema to
   the new rules. 17 packaged (`artmind/domains/schemas/`: 8 banking.*, banking, contracts, fiction,
   general, personal_journal, project_governance, research_papers, sales_collateral, technical_paper) and
   the vault-only ones (contracts_vector, team_responses in nbs_audit_2026; performance_management in
@@ -138,7 +138,7 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
   topic plans, insights/mart config, table mappings + structured tables, preprocess bindings, benchmark
   labels, review dossiers), the cutover for note vaults edited live in Obsidian, and whether the new
   artmind must still serve v1 vaults during the parallel run.
-- [ ] G2 View equivalents (from D3): `trips_by_year` and `meetings_in_range` rewritten on G1's
+- [ ] G2 (→ P6 Task 7 warnings + guidance; the two brain01 views rewritten in P9) View equivalents (from D3): `trips_by_year` and `meetings_in_range` rewritten on G1's
   declarations; compared with the current views on today's graph (must find at least what they find)
   and on the lean arm; then the old journal benchmark re-run with them.
 
@@ -216,35 +216,35 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
 - [x] B10 **Decided 2026-12-10: b, no prose mode.** Behaviours hang off existing declarations: identity kinds
   (part, occasion), roles (B1, B7), preprocess bindings (condensing). `create-schema` guidance says which
   to use for dense, narrative and promotional text.
-- [ ] E1 Name every occasion (short phrase of what happened; type stays the label). Restores happenings
+- [x] E1 (built P4a: linking prompt names what happened) Name every occasion (short phrase of what happened; type stays the label). Restores happenings
   by term, meetings view, same-day occasion identity, mart happening facts (note 12).
-- [ ] E2 Always emit occasion who/where as PARTICIPATES_IN / OCCURS_AT (narrator for first person): the
+- [x] E2 (built P4a as who/where/about/why role edges) Always emit occasion who/where as PARTICIPATES_IN / OCCURS_AT (narrator for first person): the
   presence path; C already reaches 82 % of A's trip notes with presence paths (note 12).
-- [ ] E3 Type for every mart mention: EMOTION has none in C (84 rows); named-class entities get none in
+- [~] E3 (types declared and checked in P4a/P5a; families on mart rows in P6 Task 4) Type for every mart mention: EMOTION has none in C (84 rows); named-class entities get none in
   banking B (all 116 rows null family) (note 11).
-- [~] E4 Structure-anchored rule units (D1, D2) (note 11).
+- [x] E4 (built as parts, P5a/P5b) Structure-anchored rule units (D1, D2) (note 11).
 - [x] E4b ~~Cross-version unit matcher~~ dropped by D2a; only units with their own code key on it.
-- [ ] E4c `identity: unit` in schema validation and the identity tools' skip lists.
-- [ ] E5 NEW for named things the vocabulary missed (banking 4 of 40 missing) (note 11).
+- [x] E4c (built P1 as `identity: part` + `identity_tools_apply`) `identity: unit` in schema validation and the identity tools' skip lists.
+- [x] E5 (built P4a/P4b: proposed names, document-scoped, promoted) NEW for named things the vocabulary missed (banking 4 of 40 missing) (note 11).
 - [x] E6 (done 2026-12-10, note 13: code drops <=1 %; the prompt asks for few facts per linked pair (2.2 vs 0.1 per ROLE_ACTOR); fewer endpoints (banking ~31 %, journal ~61 %); labels and occasion-to-occasion cannot be endpoints; occasion edges take the first declared predicate) Find why relations are few (banking 451 vs 6,634; journal 796 vs 2,592): prompt cap or code
   drop (notes 11, 12).
-- [ ] E7 Plans: C 10 vs A 48 (open loops); re-check after E1 (note 12).
-- [ ] E8 Context line per occasion (C: 88 mention rows without a sentence) (note 11).
-- [ ] E9 Vocabulary proposal drops filename forms (`policy_aml` as POLICY) (note 11).
-- [ ] E10 Re-extract journal B if kept (341 malformed predicates, pre-fix) (note 12).
+- [ ] E7 (→ P9 verification, acceptance sets) Plans: C 10 vs A 48 (open loops); re-check after E1 (note 12).
+- [x] E8 (built P4a: occasion `context`; stated needs it in the chunk) Context line per occasion (C: 88 mention rows without a sentence) (note 11).
+- [x] E9 (built P3 `vocabulary.propose`) Vocabulary proposal drops filename forms (`policy_aml` as POLICY) (note 11).
+- [x] E10 (dropped 2026-12-12: study arm superseded by the built pipeline) Re-extract journal B if kept (341 malformed predicates, pre-fix) (note 12).
 
 **artmind bugs found** (outside the study; not fixed, user said not now 2026-12-10)
 - [ ] F1 `ingest unsupersede` cannot undo a cross-domain supersession (note 10).
 - [ ] F2 Adjudicator `superseded` verdict retires unrelated documents (3 of 3 wrong); make it a proposal
   or require a declaration / title family (note 10).
 - [ ] F3 Banking schema: nested-object property `response_time` dropped (note 10).
-- [ ] F4 `create-view` skill: warn against single-predicate and name-substring views (note 12).
+- [ ] F4 (→ P6 Task 7) `create-view` skill: warn against single-predicate and name-substring views (note 12).
 
 **Verification and benchmarks**
-- [ ] V1 Re-run the check sets of notes 11 (banking) and 12 (journal) on every new arm.
-- [ ] V2 Benchmark questions that need the graph: meetings in a month, trips with someone, open plans,
+- [ ] V1 (→ P9 verification) Re-run the check sets of notes 11 (banking) and 12 (journal) on every new arm.
+- [~] V2 (questions written: `acceptance/`, 5 sets; run in P9) Benchmark questions that need the graph: meetings in a month, trips with someone, open plans,
   lists and counts, who owns X, all approval thresholds (note 10 Open 3).
-- [ ] V3 Ingest time and cost of each fixed arm vs A and C.
+- [ ] V3 (→ P9, C10 cost lines) Ingest time and cost of each fixed arm vs A and C.
 - [x] V4 (done 2026-12-10, note 14: class kappa 0.87 banking / 0.96 contracts; flips are list-vs-member granularity; types overlap 17-25 %; free-text properties churn; <=205 units per chunk fits one call; gateway caches identical prompts) Run-to-run agreement of the structure-unit classification (if E4 is built).
 - [ ] V5 The 17 banking questions partial in all runs: one trace each (note 10 Open 4).
 
