@@ -9,10 +9,11 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 
 import networkx as nx
+from loguru import logger
 
 from artmind.insights.config import InsightsConfig
 from artmind.insights.model import InsightsError
-from artmind.insights.projections import SKIP_PROPERTY_KEYS
+from artmind.insights.projections import SKIP_PROPERTY_KEYS, Projector
 from artmind.insights.stats import period_of
 
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -74,7 +75,7 @@ class Profile:
         }
 
 
-def _day(value) -> str | None:
+def day_of(value) -> str | None:
     text = str(value)[:10] if value is not None else ""
     if not _ISO_DAY.match(text):
         return None
@@ -86,7 +87,7 @@ def _day(value) -> str | None:
 
 
 def iso_days(values) -> tuple[str, ...]:
-    return tuple(sorted({d for d in (_day(v) for v in values or []) if d}))
+    return tuple(sorted({d for d in (day_of(v) for v in values or []) if d}))
 
 
 def effective_kind(declared: str | None, median_days: float, single_share: float, entities: int) -> str:
@@ -164,9 +165,9 @@ def build_profile(projector, schema: dict, config: InsightsConfig) -> tuple[Prof
 
     docs = projector.rows("documents")
     dated = [
-        d for d in (_day(row.get("valid_from")) for row in docs if row.get("time_source") != "default_ingestion") if d
+        d for d in (day_of(row.get("valid_from")) for row in docs if row.get("time_source") != "default_ingestion") if d
     ]
-    defaulted = sum(1 for row in docs if not _day(row.get("valid_from")) or row.get("time_source") == "default_ingestion")
+    defaulted = sum(1 for row in docs if not day_of(row.get("valid_from")) or row.get("time_source") == "default_ingestion")
     per_period = Counter(period_of(d, config.period) for d in dated)
 
     declared = declared_triples(schema)
@@ -203,15 +204,46 @@ def build_profile(projector, schema: dict, config: InsightsConfig) -> tuple[Prof
     return profile, entities
 
 
+def domain_narrator(domain: str) -> dict | None:
+    """The domain's narrator (vocabulary first); None when none or its file is unreadable."""
+    from artmind import domain_config
+
+    try:
+        return domain_config.narrator(domain)
+    except domain_config.DomainConfigError as exc:
+        logger.warning("insights: narrator unreadable, anchoring without it: {}", exc)
+        return None
+
+
+def projector_for(domain: str, schema: dict, session_factory=None):
+    """The one way insights builds its Projector: the domain family, part classes skipped."""
+    from artmind.graph_query import expand_domain_family
+    from artmind.schema_validate import classes_without_identity_tools
+
+    return Projector(expand_domain_family(domain), session_factory=session_factory,
+                     skip_classes=classes_without_identity_tools(schema))
+
+
 def narrator_anchor(entities: list[EntityRow], narrator: dict | None) -> list[dict]:
-    """The one entity of the narrator's class named like the narrator or one of its aliases."""
+    """The entity of the narrator's class named like the narrator or one of its aliases, one per
+    domain of the family (a narrator held in two child domains anchors both). A domain with two
+    matches is ambiguous and falls through; nothing matching is logged."""
+    from artmind.insights.detectors.same_as import norm
+
     if not narrator:
         return []
-    forms = {str(n).casefold() for n in [narrator.get("name"), *(narrator.get("aliases") or [])] if n}
-    match = [e for e in entities if e.cls == narrator.get("entity_class") and str(e.name).casefold() in forms]
-    if len(match) != 1:
+    forms = {norm(n) for n in [narrator.get("name"), *(narrator.get("aliases") or [])] if n}
+    by_domain: dict[str, list[EntityRow]] = defaultdict(list)
+    for e in entities:
+        if e.cls == narrator.get("entity_class") and norm(e.name) in forms:
+            by_domain[e.key.rsplit("|", 1)[-1] if "|" in e.key else ""].append(e)
+    if not by_domain:
+        logger.warning("insights: narrator {!r} matches no {} entity", narrator.get("name"), narrator.get("entity_class"))
         return []
-    return [{"_id": match[0]._id, "name": match[0].name, "rule": "narrator"}]
+    if any(len(v) > 1 for v in by_domain.values()):
+        logger.warning("insights: narrator {!r} matches several entities in one domain", narrator.get("name"))
+        return []
+    return [{"_id": v[0]._id, "name": v[0].name, "rule": "narrator"} for _, v in sorted(by_domain.items())]
 
 
 def infer_anchors(entities: list[EntityRow], config: InsightsConfig, dated_days: int,

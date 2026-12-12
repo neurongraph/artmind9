@@ -48,10 +48,10 @@ def _verbs(ctx: RunContext) -> frozenset[str]:
     return TRANSITION_VERBS | set((ctx.config.block("transitions") or {}).get("extra_verbs", []))
 
 
-def family_types(ctx: RunContext) -> dict[str, set[str]]:
+def transition_family_types(schema: dict) -> dict[str, set[str]]:
     """{class: normalised types} of the schema's `transition` family; empty when it declares none."""
     return {c: {type_key(t) for t in ts}
-            for c, ts in family_classes_types(ctx.schema or {}, TRANSITION_FAMILY).items()}
+            for c, ts in family_classes_types(schema or {}, TRANSITION_FAMILY).items()}
 
 
 def _family_explicit(ctx: RunContext, family: dict[str, set[str]]) -> list[dict]:
@@ -131,7 +131,7 @@ def _run(ctx: RunContext, _target: str) -> list[Finding]:
     cfg = ctx.config.detector("transitions")
     classes = _classes(ctx)
     verbs = _verbs(ctx)
-    family = family_types(ctx)
+    family = transition_family_types(ctx.schema)
     # legacy: removed in P8 -- the verb list reads explicit events only when no `transition` family is declared
     explicit = _family_explicit(ctx, family) if family else _explicit(ctx, classes, verbs)
     events = explicit + _dominance(ctx, classes, cfg, verbs) + _circle_shifts(ctx, cfg)

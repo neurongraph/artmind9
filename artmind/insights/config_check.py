@@ -7,11 +7,9 @@ never appear in the graph (a typo or a vocabulary drift).
 
 from __future__ import annotations
 
-from artmind.graph_query import expand_domain_family
 from artmind.insights.config import load_config
 from artmind.insights.model import InsightsError
-from artmind.insights.profile import build_profile, infer_anchors
-from artmind.insights.projections import Projector
+from artmind.insights.profile import build_profile, domain_narrator, infer_anchors, projector_for
 from artmind.temporal import load_schema
 
 
@@ -31,8 +29,9 @@ def check_config(domain: str, projector=None) -> dict:
         config = load_config(domain)
     except InsightsError as exc:
         return {"domain": domain, "ok": False, "errors": [str(exc)], "warnings": []}
-    projector = projector or Projector(expand_domain_family(domain))
-    profile, entities = build_profile(projector, load_schema(domain), config)
+    schema = load_schema(domain)
+    projector = projector or projector_for(domain, schema)
+    profile, entities = build_profile(projector, schema, config)
     classes = profile.classes
 
     def check_values(label: str, cls: str, prop: str, values: list[str]) -> None:
@@ -60,7 +59,7 @@ def check_config(domain: str, projector=None) -> dict:
         if cls not in classes:
             errors.append(f"transitions.classes: {cls} is not in the graph")
     try:
-        infer_anchors(entities, config, profile.dated_days)
+        infer_anchors(entities, config, profile.dated_days, domain_narrator(domain))
     except InsightsError as exc:
         errors.append(f"anchors: {exc}")
     return {"domain": domain, "ok": not errors, "errors": errors, "warnings": warnings}

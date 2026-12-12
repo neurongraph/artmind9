@@ -5763,15 +5763,15 @@ def insights_profile(domain: tuple, compact: bool) -> None:
 
     from artmind.insights.config import load_config
     from artmind.insights.model import InsightsError
-    from artmind.insights.profile import build_profile, infer_anchors
-    from artmind.insights.projections import Projector
+    from artmind.insights.profile import build_profile, domain_narrator, infer_anchors, projector_for
     from artmind.temporal import load_schema
 
     name = _one_domain(domain)
     try:
         config = load_config(name)
-        profile, entities = build_profile(Projector(graph_query.expand_domain_family(name)), load_schema(name), config)
-        anchors = infer_anchors(entities, config, profile.dated_days)
+        schema = load_schema(name)
+        profile, entities = build_profile(projector_for(name, schema), schema, config)
+        anchors = infer_anchors(entities, config, profile.dated_days, domain_narrator(name))
     except (InsightsError, Neo4jError, DriverError, yaml.YAMLError, OSError) as exc:
         raise click.ClickException(str(exc)) from exc
     _echo_json({"domain": name, "entities": len(entities), "anchors": anchors, "profile": profile.to_dict()}, compact)

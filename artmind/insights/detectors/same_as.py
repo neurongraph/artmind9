@@ -45,13 +45,18 @@ def norm(name) -> str:
     return " ".join(_PUNCT.sub(" ", str(name).casefold()).split())
 
 
-def load_alias_groups(config=None, domain: str | None = None) -> list[frozenset[str]]:
-    """Shipped kinship groups, the config's, and one group per accepted vocabulary entry that
-    lists aliases (name + aliases: the reviewer already said they are one)."""
+def load_alias_groups(config=None) -> list[frozenset[str]]:
+    """Shipped kinship groups and the config's."""
     groups = yaml.safe_load(ALIASES_FILE.read_text(encoding="utf-8")) or []
     if config is not None:
         groups = groups + (config.detector("same_as_candidates").get("aliases") or [])
-    out = [frozenset(norm(n) for n in g) for g in groups]
+    return [frozenset(norm(n) for n in g) for g in groups]
+
+
+def vocabulary_alias_groups(domain: str, cls: str) -> list[frozenset[str]]:
+    """One group per accepted vocabulary entry of `cls` that lists aliases (name + aliases: the
+    reviewer already said they are one)."""
+    out: list[frozenset[str]] = []
     if domain:
         from artmind.vocabulary import model as vocabulary
 
@@ -60,7 +65,7 @@ def load_alias_groups(config=None, domain: str | None = None) -> list[frozenset[
         except vocabulary.VocabularyError:
             entries = []
         for e in entries:
-            if e.status == "accepted" and e.aliases:
+            if e.status == "accepted" and e.aliases and e.entity_class == cls:
                 group = frozenset(n for n in (norm(x) for x in [e.name, *e.aliases]) if n)
                 if len(group) >= 2:
                     out.append(group)
@@ -79,10 +84,12 @@ def _possessive(raw) -> bool:
 
 
 def name_match(a: str, b: str, aliases: list[frozenset[str]], max_dist: float,
-               kinship_ok: bool = True) -> tuple[str, float] | None:
+               kinship_ok: bool = True, vocab: list[frozenset[str]] = ()) -> tuple[str, float] | None:
     """(rule, strength) when two normalised names plausibly denote one thing."""
     if a == b:
         return ("exact", 1.0)
+    if any(a in g and b in g for g in vocab):
+        return ("vocabulary_alias", 1.0)
     if kinship_ok and any(a in g and b in g for g in aliases):
         return ("kinship", 1.0)
     ta, tb = set(a.split()), set(b.split())
@@ -102,7 +109,8 @@ def name_match(a: str, b: str, aliases: list[frozenset[str]], max_dist: float,
     return None
 
 
-def candidate_pairs(rows, aliases, max_dist, kinship_ok: bool = True) -> list[tuple[str, str, str, float]]:
+def candidate_pairs(rows, aliases, max_dist, kinship_ok: bool = True,
+                    vocab: list[frozenset[str]] = ()) -> list[tuple[str, str, str, float]]:
     """[(id_a, id_b, rule, strength)] with id_a < id_b, from blocked comparisons only."""
     named = sorted(((e._id, norm(e.name)) for e in rows if norm(e.name) and not _possessive(e.name)),
                    key=lambda x: x[0])
@@ -115,7 +123,7 @@ def candidate_pairs(rows, aliases, max_dist, kinship_ok: bool = True) -> list[tu
         by_first[n[0]].append(_id)
         if _initials(n):
             by_initials[_initials(n)].append(_id)
-        for i, g in enumerate(aliases):
+        for i, g in enumerate([*aliases, *vocab]):
             if n in g:
                 by_alias[i].append(_id)
     buckets += [b for b in by_token.values() if len(b) <= MAX_TOKEN_BUCKET]
@@ -129,7 +137,7 @@ def candidate_pairs(rows, aliases, max_dist, kinship_ok: bool = True) -> list[tu
             pairs.update(tuple(sorted((_id, other))) for other in by_initials[n] if other != _id)
     out = []
     for a, b in sorted(pairs):
-        match = name_match(names[a], names[b], aliases, max_dist, kinship_ok)
+        match = name_match(names[a], names[b], aliases, max_dist, kinship_ok, vocab)
         if match:
             out.append((a, b, *match))
     return out
@@ -176,7 +184,7 @@ def _plan(ctx: RunContext):
     return classes or Skip("no name or occasion class with two dated entities")
 
 
-def _same_date_pairs(rows, aliases, max_dist, kinship_ok) -> list[tuple[str, str, str, float]]:
+def _same_date_pairs(rows, aliases, max_dist, kinship_ok, vocab=()) -> list[tuple[str, str, str, float]]:
     """`candidate_pairs` within each occasion date token (`split_occasion` of the key: a day,
     month, quarter, half or year): occasions are keyed by it, and `sameas.identity_refusal`
     refuses unequal tokens, so only variants on one date may be one happening (spec
@@ -187,7 +195,7 @@ def _same_date_pairs(rows, aliases, max_dist, kinship_ok) -> list[tuple[str, str
     for e in rows:
         by_token[split_occasion(e.key.split("|")[0])[1]].append(e)
     return sorted(p for group in by_token.values() if len(group) >= 2
-                  for p in candidate_pairs(group, aliases, max_dist, kinship_ok))
+                  for p in candidate_pairs(group, aliases, max_dist, kinship_ok, vocab))
 
 
 def _run(ctx: RunContext, cls: str) -> list[Finding]:
@@ -202,7 +210,8 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
     else:
         kinship_ok = cls == "PERSON" or bool(props)  # legacy: removed in P8
     occasion = ctx.identity(cls) == "occasion"
-    pairs = (_same_date_pairs if occasion else candidate_pairs)(rows, load_alias_groups(ctx.config, ctx.domain), max_dist, kinship_ok)
+    pairs = (_same_date_pairs if occasion else candidate_pairs)(
+        rows, load_alias_groups(ctx.config), max_dist, kinship_ok, vocabulary_alias_groups(ctx.domain, cls))
     if not pairs:
         return []
     try:

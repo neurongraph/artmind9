@@ -23,7 +23,7 @@ PROJECTIONS: dict[str, str] = {
     # One row per entity: the distinct document valid dates it was observed on.
     "entity_evidence": """
 MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)
-WHERE e._domain IN $domains AND NOT e.entity_class IN $skip_classes
+WHERE e._domain IN $domains AND NOT coalesce(e.entity_class, '') IN $skip_classes
 WITH e, collect(DISTINCT o._doc_valid_from) AS days, count(DISTINCT o.doc_id) AS docs
 RETURN e._id AS _id, e.name AS name, e.entity_class AS cls, e.type AS type, days AS days, docs AS docs,
        e.key AS key
@@ -37,7 +37,7 @@ ORDER BY id
 """,
     "property_stats": """
 MATCH (e:Entity)
-WHERE e._domain IN $domains
+WHERE e._domain IN $domains AND NOT coalesce(e.entity_class, '') IN $skip_classes
 UNWIND [k IN keys(e) WHERE NOT k STARTS WITH '_' AND NOT k IN $skip_keys] AS k
 WITH e.entity_class AS cls, k, e[k] AS v
 WITH cls, k, CASE WHEN valueType(v) STARTS WITH 'LIST' THEN null ELSE toString(v) END AS sv
@@ -49,7 +49,7 @@ ORDER BY cls, property
     "relation_triples": """
 MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE a._domain IN $domains AND b._domain IN $domains
-  AND NOT a.entity_class IN $skip_classes AND NOT b.entity_class IN $skip_classes
+  AND NOT coalesce(a.entity_class, '') IN $skip_classes AND NOT coalesce(b.entity_class, '') IN $skip_classes
   AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
 WITH a, r, b ORDER BY b._id
 WITH r.rel_type AS rel, a.entity_class AS src, b.entity_class AS dst, count(*) AS n, collect(DISTINCT b._id) AS targets
@@ -60,7 +60,7 @@ ORDER BY n DESC, rel, src, dst
     "anchor_relations": """
 MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)-[r:ASSERTS_RELATION]->(:Observation)<-[:AGGREGATES]-(t:Entity)
 WHERE e._id IN $anchors AND e._domain IN $domains AND t._domain IN $domains
-  AND NOT t.entity_class IN $skip_classes AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
+  AND NOT coalesce(t.entity_class, '') IN $skip_classes AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
 WITH r.rel_type AS rel, t, collect(DISTINCT o._doc_valid_from) AS days
 RETURN rel AS rel, t._id AS _id, t.name AS name, t.entity_class AS cls, t.type AS type, days AS days
 ORDER BY rel, _id
@@ -71,7 +71,9 @@ ORDER BY rel, _id
 MATCH (e:Entity)-[r:RELATES_TO]-(o:Entity)
 WHERE e._id IN $anchors AND e._domain IN $domains AND o._domain IN $domains
   AND o.entity_class IN $classes AND r.role = 'who' AND %(stated_r)s
-RETURN DISTINCT o._id AS _id, o.name AS name, o.entity_class AS cls, o.type AS type, o._valid_from AS valid_from
+  AND coalesce(o._derivation, 'stated') <> 'inferred'
+RETURN DISTINCT o._id AS _id, o.name AS name, o.entity_class AS cls, o.type AS type, o._valid_from AS valid_from,
+       o._valid_precision AS precision, o._valid_time_source AS time_source
 ORDER BY _id
 """,
     "entity_property": """
@@ -83,7 +85,7 @@ ORDER BY _id
     "entity_edges": """
 MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE a._domain IN $domains AND b._domain IN $domains AND a._id <> b._id
-  AND NOT a.entity_class IN $skip_classes AND NOT b.entity_class IN $skip_classes
+  AND NOT coalesce(a.entity_class, '') IN $skip_classes AND NOT coalesce(b.entity_class, '') IN $skip_classes
   AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
 RETURN DISTINCT a._id AS a, b._id AS b
 ORDER BY a, b
@@ -91,6 +93,7 @@ ORDER BY a, b
     "open_conflicts": """
 MATCH (c:Conflict)-[:CONFLICT_OF]->(e:Entity)
 WHERE e._domain IN $domains AND c._domain IN $domains AND c.status = 'open'
+  AND NOT coalesce(e.entity_class, '') IN $skip_classes
 RETURN e.entity_class AS cls, c.property AS property, count(DISTINCT c) AS n
 ORDER BY n DESC, cls, property
 """,

@@ -7,6 +7,7 @@ fingerprint is unchanged, unless forced or limited to `only` detectors.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -16,15 +17,12 @@ import yaml
 from loguru import logger
 from neo4j.exceptions import DriverError, Neo4jError
 
-from artmind.graph_query import expand_domain_family
 from artmind.insights import store
 from artmind.insights.config import config_hash, load_config
 from artmind.insights.detectors import RunContext, Skip, registry
 from artmind.insights.diff import apply_diff
 from artmind.insights.model import Finding, InsightsError, PlanEntry, Run
-from artmind.insights.profile import build_profile, infer_anchors, iso_days
-from artmind.insights.projections import Projector
-from artmind.schema_validate import classes_without_identity_tools
+from artmind.insights.profile import build_profile, domain_narrator, infer_anchors, iso_days, projector_for
 from artmind.temporal import load_schema
 
 
@@ -38,15 +36,22 @@ def _hashes(domain: str) -> dict:
 
 
 def _vocabulary_hash(domain: str) -> str:
-    """The domain's vocabulary file (narrator anchor, alias groups); empty when it has none."""
+    """What insights reads of the vocabulary: the accepted entries' (class, name, aliases) and the
+    narrator (vocabulary or plan config); empty when there is neither."""
     from artmind.domain_config import is_domain_name
     from artmind.vocabulary import model as vocabulary
 
     if not is_domain_name(domain):
         return ""
-    path = vocabulary.vocabulary_file(domain)
-    root = path if path.is_file() else vocabulary.vocabulary_file(domain.split(".")[0])
-    return hashlib.sha256(root.read_bytes()).hexdigest() if root.is_file() else ""
+    try:
+        entries = sorted((e.entity_class, e.name, list(e.aliases))
+                         for e in vocabulary.load_for(domain).entries if e.status == "accepted")
+    except vocabulary.VocabularyError:
+        entries = []
+    narrator = domain_narrator(domain)
+    if not entries and not narrator:
+        return ""
+    return hashlib.sha256(json.dumps([entries, narrator], sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _evidence_hash(entities) -> str:
@@ -136,27 +141,21 @@ def load_entity_props(projector, config, profile) -> dict:
 def load_anchor_occasions(projector, anchors: list[dict], schema: dict) -> list[dict]:
     """The anchor's occasions of the schema's `transition` family classes, dated by the occasion's
     own `_valid_from` (day-level only). Empty when the schema declares no such family."""
-    from artmind.insights.detectors.transitions import family_types
-    from artmind.insights.profile import _day
+    from artmind.insights.detectors.transitions import transition_family_types
+    from artmind.insights.profile import day_of
 
-    classes = sorted(family_types(RunContext_like(schema)))
+    classes = sorted(transition_family_types(schema))
     if not anchors or not classes:
         return []
     out = []
     for r in projector.rows("anchor_occasions", anchors=sorted(a["_id"] for a in anchors), classes=classes):
-        date = _day(r.get("valid_from"))
+        date = day_of(r.get("valid_from")) if r.get("precision") not in (None, "none") \
+            and r.get("time_source") != "default_ingestion" else None
         if not r.get("_id") or not date:
             continue
         out.append({"_id": r["_id"], "name": r.get("name") or r["_id"], "cls": r.get("cls") or "UNKNOWN",
                     "type": r.get("type") if isinstance(r.get("type"), str) else None, "date": date})
     return out
-
-
-class RunContext_like:
-    """Just the schema, for the readers that take a RunContext but use only its schema."""
-
-    def __init__(self, schema: dict):
-        self.schema = schema
 
 
 def load_anchor_relations(projector, anchors: list[dict]) -> list[dict]:
@@ -170,16 +169,6 @@ def load_anchor_relations(projector, anchors: list[dict]) -> list[dict]:
                     "cls": r.get("cls") or "UNKNOWN", "type": r.get("type") if isinstance(r.get("type"), str) else None,
                     "days": iso_days(r.get("days"))})
     return out
-
-
-def _narrator(domain: str) -> dict | None:
-    from artmind import domain_config
-
-    try:
-        return domain_config.narrator(domain)
-    except domain_config.DomainConfigError as exc:
-        logger.warning("insights: narrator unreadable, anchoring without it: {}", exc)
-        return None
 
 
 def _keeps_previous(plan: list[PlanEntry]) -> set[str]:
@@ -225,10 +214,9 @@ def _refresh(domain: str, *, force: bool, only: list[str] | None, projector, now
             run_set |= DEPENDS.get(name, set())
     schema = load_schema(domain)
     try:
-        projector = projector or Projector(expand_domain_family(domain),
-                                           skip_classes=classes_without_identity_tools(schema))
+        projector = projector or projector_for(domain, schema)
         profile, entities = build_profile(projector, schema, config)
-        anchors = infer_anchors(entities, config, profile.dated_days, _narrator(domain)) if entities else []
+        anchors = infer_anchors(entities, config, profile.dated_days, domain_narrator(domain)) if entities else []
         entity_props = load_entity_props(projector, config, profile)
         anchor_relations = load_anchor_relations(projector, anchors)
         anchor_occasions = load_anchor_occasions(projector, anchors, schema)
