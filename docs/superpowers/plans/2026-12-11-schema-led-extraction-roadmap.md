@@ -218,6 +218,22 @@ proposals, cross-domain `unsupersede` / `supersede` and `--id`, measure-shaped v
   a schema's own (an org unit's members); only a part list's `HAS_MEMBER` is structural, so the filters now go by part
   class. On `kgx_brain_a` the narrator anchor picks the entity the legacy `type=self` rule picked. Roles, derivation and
   families were not exercised: neither vault has them.
+- **First end-to-end linking run with roles (2026-12-12, `kgx_bank_d`, :7701).** A pilot vault made for P6:
+  `banking.cases` with `extraction: linking`, three occasion classes given `who` (PERSON, TEAM), `where` (SYSTEM) and
+  `about` (CASE) roles and type families, the four public CASE-2026-041 documents, 11 vocabulary names accepted. One
+  `vocabulary propose` call, 16 ingest calls; 4/4 files ok, 27 entities. Read back against real Neo4j:
+  - **Works:** edges carry `role` and `_derivation` with `stated_count` / `inferred_count`; `happenings` lists `who`
+    participants by role, hides inferred occasions and edges by default and shows them with `--inferred` (one
+    containment action stated, a duplicate inferred one only with the flag); entity-context, pattern4 and pattern8
+    rows show `role` / `derivation`; orient peel 2 shows role-carrying shapes and each class's `families`; `mart build`
+    refuses with two `who` classes until `person: {class: PERSON}` is set, then fills `type_family` from the schema,
+    `derivation` on facts and bridges, and `who` bridges; the date audit counts property and phrase dates.
+  - **Fixed after the run:** the mart gave undated occasions (precision `none`) their default ingestion date, and left
+    `participants` empty when the people came from `who` edges rather than a `participants` property.
+  - **Seen, not fixed (extraction, not P6):** 8 of 13 assessments and events are undated (`_valid_time_source:
+    undated`) though their documents state the day; the same assessment is often extracted twice under different
+    names (7 IMPACT_ASSESSMENTs for 2 counts); `where` (SYSTEM) was never filled; `CASE → HAS_ASSESSMENT` is always
+    inferred. Insights had too little data to run its detectors (4 documents).
 - **Hierarchy rows.** The hierarchy Cypher returns `role` on `via` rows, but the `parents` / `back_edges` payload dicts
   do not show it yet.
 - **Single part rows.** No `next` pointing at `query part` was added for a single part row. The row's `part` block

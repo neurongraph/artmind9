@@ -77,13 +77,23 @@ def assemble(decl, happenings, mentions, bridges, recs, periods, *, members, sam
     def ha(pk):
         return rules.home_away(place_levels(pk), decl.home_city, place_types.get(pk), decl.away_place_types) if pk else None
 
+    # a fact's participants: its own `participants` property (open mode), else the names of its `who` links
+    member_names = {p["key"]: (p.get("props") or {}).get("name") for p in members.get(decl.person.entity_class, [])}
+    who_of: dict[str, list[str]] = {}
+    for b in bridge_person:
+        name = member_names.get(b["person_key"])
+        if name and b["role"] == "who" and name not in who_of.setdefault(b["entity_key"], []):
+            who_of[b["entity_key"]].append(name)
+
     fact_happening = []
     for h in happenings:
         pk = place_of.get(h["key"])
+        # an undated occasion (precision none) carries a default date, never its own: no date in the mart
+        date = None if h.get("precision") == "none" else _day(h.get("date"))
         fact_happening.append({
-            "entity_key": h["key"], "name": h.get("name"), "class": h.get("class"), "date": _day(h.get("date")),
+            "entity_key": h["key"], "name": h.get("name"), "class": h.get("class"), "date": date,
             "type": h.get("type"), "type_family": family(h.get("type"), h.get("name"), h.get("class")), "place_key": pk,
-            "home_away": ha(pk), "participants": [str(x) for x in (h.get("participants") or [])],
+            "home_away": ha(pk), "participants": [str(x) for x in (h.get("participants") or [])] or who_of.get(h["key"], []),
             "outcome": h.get("outcome"), "derivation": h.get("derivation") or "stated", "first_mention": _day(h.get("first")), "last_mention": _day(h.get("last")),
             "mention_count": len(h.get("obs") or []), "observation_ids": list(h.get("obs") or []),
             "chunk_ids": list(h.get("chunks") or []), "doc_ids": list(h.get("docs") or [])})

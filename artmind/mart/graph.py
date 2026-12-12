@@ -24,8 +24,8 @@ def happenings(domains, classes, dim_props=()) -> list[dict]:
     OPTIONAL MATCH (e)-[:AGGREGATES]->(o:Observation)
     WITH e, collect(o.id) AS obs, collect(o.chunk_id) AS chunks, collect(DISTINCT o.doc_id) AS docs,
          min(o._valid_from) AS first, max(o._valid_from) AS last
-    RETURN e.key AS key, e.name AS name, e.entity_class AS class, e._valid_from AS date, e.type AS type,
-           coalesce(e._derivation, 'stated') AS derivation,
+    RETURN e.key AS key, e.name AS name, e.entity_class AS class, e._valid_from AS date, e._valid_precision AS precision,
+           e.type AS type, coalesce(e._derivation, 'stated') AS derivation,
            e.outcome AS outcome, coalesce(e.participants, []) AS participants, obs, chunks, docs, first, last,
            [k IN $dimProps WHERE e[k] IS NOT NULL | [k, e[k]]] AS _dim_pairs"""
     rows = graph_query._run_read_query(cypher, {"domains": list(domains), "classes": list(classes),

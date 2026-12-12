@@ -289,3 +289,46 @@ def test_derivation_rule_uses_view_names(tmp_path, monkeypatch):
     p = metadata.write("j", {"fact_happening": []})
     text = " ".join(yaml.safe_load(p.read_text())["rules"])
     assert "j__mart_fact_happening" in text and "j__mart_bridge_person" in text
+
+
+# --- found on kgx_bank_d (2026-12-12): undated occasions and role participants ---------------------------
+
+def test_happenings_cypher_returns_precision():
+    calls = []
+    import artmind.graph_query as gq
+    orig = gq._run_read_query
+    gq._run_read_query = lambda c, p: calls.append((c, p)) or []
+    try:
+        mg.happenings(["j"], ["EVENT"])
+    finally:
+        gq._run_read_query = orig
+    assert "e._valid_precision AS precision" in calls[0][0]
+
+
+def _bankd_decl():
+    from artmind.mart.declaration import MartDeclaration, PersonDim, PlaceDim, TypeDim
+    return MartDeclaration("j", 1, "Hometown", ["EVENT"], [], True, PersonDim("PERSON"), PlaceDim("PLACE"),
+                           TypeDim(["EVENT"], "type", {}), {}, {})
+
+
+def test_an_undated_occasion_has_no_date_in_the_mart():
+    from artmind.mart import tables
+    happen = [{"key": "e1", "name": "Undated", "class": "EVENT", "date": "2026-07-02", "precision": "none",
+               "type": None, "obs": [], "chunks": [], "docs": []},
+              {"key": "e2", "name": "Dated", "class": "EVENT", "date": "2026-07-02", "precision": "day",
+               "type": None, "obs": [], "chunks": [], "docs": []}]
+    t = tables.assemble(_bankd_decl(), happen, [], [], {}, [], members={"PERSON": [], "PLACE": []})
+    dates = {r["entity_key"]: r["date"] for r in t["fact_happening"]}
+    assert dates == {"e1": None, "e2": "2026-07-02"}
+    assert [r["date"] for r in t["dim_time"]] == ["2026-07-02"]
+
+
+def test_participants_come_from_who_links_when_the_fact_has_no_participants_property():
+    from artmind.mart import tables
+    happen = [{"key": "e1", "name": "Hold", "class": "EVENT", "date": "2026-07-07", "precision": "day",
+               "type": None, "participants": [], "obs": [], "chunks": [], "docs": []}]
+    bridge = [{"fact_key": "e1", "member_key": "p1", "member_class": "PERSON", "role": "ACTED_BY",
+               "rel_type": "ACTED_BY", "edge_role": "who", "derivation": "stated"}]
+    t = tables.assemble(_bankd_decl(), happen, [], bridge, {}, [],
+                        members={"PERSON": [{"key": "p1", "props": {"name": "Data Officer"}}], "PLACE": []})
+    assert t["fact_happening"][0]["participants"] == ["Data Officer"]
