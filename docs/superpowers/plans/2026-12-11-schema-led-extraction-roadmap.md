@@ -230,10 +230,16 @@ proposals, cross-domain `unsupersede` / `supersede` and `--id`, measure-shaped v
     `derivation` on facts and bridges, and `who` bridges; the date audit counts property and phrase dates.
   - **Fixed after the run:** the mart gave undated occasions (precision `none`) their default ingestion date, and left
     `participants` empty when the people came from `who` edges rather than a `participants` property.
-  - **Seen, not fixed (extraction, not P6):** 8 of 13 assessments and events are undated (`_valid_time_source:
-    undated`) though their documents state the day; the same assessment is often extracted twice under different
-    names (7 IMPACT_ASSESSMENTs for 2 counts); `where` (SYSTEM) was never filled; `CASE → HAS_ASSESSMENT` is always
-    inferred. Insights had too little data to run its detectors (4 documents).
+  - **Undated occasions are correct; joining them is the gap.** 7 of 15 occasions are undated. All 7 come from the
+    overview and the complaint record, which mention the events without dating them (only the documents' own
+    `Opened` / `Received` dates appear, and spec §8.1 forbids giving an occasion its document's date). Every
+    timeline row was dated by code from its property, time of day kept. But 5 of the 7 undated mentions are the same
+    happening as a dated timeline row in another document ("service disabled and logs preserved", the 120 and 118
+    counts), and nothing can join them: an undated occasion keys by its document (`#d-…`), the insights same-as
+    detector pairs candidates only within one date token, and `sameas.identity_refusal` refuses any fold whose
+    tokens differ, `None` against a day included. So the 120 / 118 counts show as 7 assessments.
+  - **Seen, not fixed:** `where` (SYSTEM) was never filled; `CASE → HAS_ASSESSMENT` is always inferred. Insights had
+    too little data to run its detectors (4 documents).
 - **Hierarchy rows.** The hierarchy Cypher returns `role` on `via` rows, but the `parents` / `back_edges` payload dicts
   do not show it yet.
 - **Single part rows.** No `next` pointing at `query part` was added for a single part row. The row's `part` block
