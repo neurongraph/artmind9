@@ -47,15 +47,16 @@ def positions(nodes: list[Node], cands: list[Candidate]) -> dict[int, int]:
 
 
 def part_key(cand: Candidate, *, identifier: str | None, doc_identity: str, folder: str, version: int,
-             prior: dict[str, str], position: int | None = None) -> str:
+             prior: dict[tuple[str, int], str], position: int | None = None, ordinal: int = 1) -> str:
     """The identity string of a part. `prior` maps a number to the normalised title it had in the
-    previous staging of this document (`prior_titles`); `position` (`positions`) is a row's or
+    previous staging of this document (`prior_titles`), keyed (number, occurrence ordinal) so a
+    repeated number compares with its own previous occurrence; `ordinal` is this candidate's; `position` (`positions`) is a row's or
     item's place under its parent."""
     if identifier:
         return identifier
     if cand.kind == NUMBERED and cand.number:
         key = f"{doc_identity}#{cand.number}"
-        before = prior.get(cand.number)
+        before = prior.get((cand.number, ordinal))
         if before is not None and before != normalise_title(cand.name):
             key += f"@{version}"
         return key
@@ -71,11 +72,41 @@ def member_key(list_key: str, k: int) -> str:
     return f"{list_key}/item:{k}"
 
 
-def prior_titles(observations: list[dict]) -> dict[str, str]:
-    """Number -> normalised title, from the part observations (those carrying `_part_number`)."""
-    out: dict[str, str] = {}
+def prior_titles(observations: list[dict]) -> dict[tuple[str, int], str]:
+    """(number, occurrence ordinal) -> normalised title, from the part observations (those carrying
+    `_part_number`), in staged order: a number repeated in one document has ordinals 1, 2, ..."""
+    out: dict[tuple[str, int], str] = {}
+    seen: dict[str, int] = {}
     for obs in observations or []:
         number = obs.get("_part_number")
         if number:
-            out.setdefault(str(number), normalise_title(obs.get("name")))
+            number = str(number)
+            seen[number] = seen.get(number, 0) + 1
+            out[(number, seen[number])] = normalise_title(obs.get("name"))
+    return out
+
+
+def assign_keys(cands: list[Candidate], nodes: list[Node], *, identifiers: dict[int, str | None],
+                doc_identity: str, folder: str, version: int,
+                prior: dict[tuple[str, int], str]) -> dict[int, str]:
+    """Candidate `n` -> its identity string over a whole document. A second and later candidate
+    producing the same key (two sibling sections titled "Notes", a number repeated in a body and
+    an appendix) gets `~2`, `~3` in document order; a declared identifier is never suffixed (one
+    identifier is one entity). Apply before member keys are derived: members inherit the suffix."""
+    pos = positions(nodes, cands)
+    numbers: dict[str, int] = {}
+    seen: dict[str, int] = {}
+    out: dict[int, str] = {}
+    for cand in cands:
+        identifier = identifiers.get(cand.n)
+        ordinal = 1
+        if cand.kind == NUMBERED and cand.number:
+            numbers[cand.number] = ordinal = numbers.get(cand.number, 0) + 1
+        key = part_key(cand, identifier=identifier, doc_identity=doc_identity, folder=folder,
+                       version=version, prior=prior, position=pos.get(cand.n), ordinal=ordinal)
+        if not identifier:
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > 1:
+                key = f"{key}~{seen[key]}"
+        out[cand.n] = key
     return out

@@ -113,3 +113,10 @@ def test_answer_for_a_candidate_outside_the_batch_is_bad_link():
     batch = cands[:3]
     classified, drops = check([{"p": f"P{cands[5].n}", "class": "POLICY_PROVISION"}], batch, PART_SCHEMA)
     assert classified == {} and drops.counts["bad_link"] == 1
+
+
+def test_non_dict_properties_is_malformed():
+    cands = _batch()
+    classified, drops = check([{"p": f"P{cands[1].n}", "class": "POLICY_PROVISION", "properties": ["x"]}],
+                              cands, PART_SCHEMA)
+    assert drops.counts["malformed"] == 1 and list(classified) == [cands[1].n]

@@ -55,3 +55,9 @@ def test_chunk_for_real_chunks():
     assert chunk_for(len(POLICY) + 50, chunks) is None
     two = [{"char_start": 0, "char_end": 10}, {"char_start": 10, "char_end": 20}]
     assert chunk_for(10, two) is two[1] and chunk_for(9, two) is two[0] and chunk_for(20, two) is None
+
+
+def test_title_markup_and_trailing_colon_stripped():
+    body = "**Required documents:**\n- One\n- Two\n"
+    nodes = parse(body)
+    assert [c.name for c in candidates(nodes, body)] == ["Required documents"]

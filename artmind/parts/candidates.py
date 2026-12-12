@@ -37,7 +37,9 @@ def part_name(node: Node, body: str) -> str:
     """The node's title; else its leading phrase (to the first sentence end, list marker and
     number stripped, at most 12 words); a row without a title has its first non-empty cell."""
     if node.title:
-        return node.title
+        title = node.title.replace("**", "").replace("__", "").strip().rstrip(":").strip()
+        if title:
+            return title
     text = body[node.start:node.end].strip()
     if node.kind == ROW:
         cells = [c.strip() for c in text.strip("|").split("|")]

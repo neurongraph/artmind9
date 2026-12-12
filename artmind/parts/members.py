@@ -50,10 +50,15 @@ def _relationship(list_obs: dict, target: dict, derivation: str = "stated") -> d
 
 
 def members(list_obs: dict, list_cand: Candidate, nodes: list[Node], body: str, observations: list[dict],
-            *, folder: str, version: int) -> tuple[list[dict], list[dict]]:
+            *, folder: str, version: int, classified: dict[int, dict] | None = None) -> tuple[list[dict], list[dict]]:
     """`(member_obs, rels)` for a classified titled list. `observations` are the document's staged
     observations; a linked one matches only in the list observation's chunk. `folder` and `version`
-    are kept for the caller's key scheme (member keys derive from the list's own key)."""
+    are kept for the caller's key scheme (member keys derive from the list's own key).
+
+    `classified` maps a structure node id to the observation the classification call made of that
+    node (a titled item is a candidate too): such an item links to that observation and makes no
+    member node, so it is counted once. Only direct children of the list are members; a nested
+    sub-item folds into its parent item (read with it by span) and is no member of its own."""
     list_key = list_obs.get("_key_identity") or str(list_obs.get("key") or "").split("|", 1)[0]
     entity_class = list_obs.get("entity_class") or ""
     domain = list_obs.get("_domain") or str(list_obs.get("key") or "").rsplit("|", 1)[-1]
@@ -66,7 +71,7 @@ def members(list_obs: dict, list_cand: Candidate, nodes: list[Node], body: str, 
             continue
         k += 1
         text = _item_text(node, body)
-        target = _linked(text, observations, chunk_id)
+        target = (classified or {}).get(node.id) or _linked(text, observations, chunk_id)
         if target is None:
             identity = member_key(list_key, k)
             obs = {key: value for key, value in list_obs.items() if key not in _NOT_INHERITED}

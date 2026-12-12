@@ -168,6 +168,8 @@ def check(answer, batch: list[Candidate], schema: dict) -> tuple[dict[int, dict]
         declared_props = _properties(decl)
         identifier = class_identifier(schema, cls)
         given = raw.get("properties")
+        if given not in (None, {}) and not isinstance(given, dict):
+            drops.add("malformed", item=f"{cls} properties")
         for key, value in (given.items() if isinstance(given, dict) else ()):
             prop = declared_props.get(key)
             if key != identifier and not (_measure_unit(prop) or _closed_values(prop)):

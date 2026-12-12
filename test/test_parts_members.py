@@ -63,3 +63,20 @@ def test_alias_match_links():
             "_vocabulary_id": "v-1", "chunk_id": "doc_c1"}
     member_obs, rels = members(list_obs, lst, nodes, body, [role], folder="f", version=1)
     assert len(member_obs) == 2 and rels[-1]["target_observation_id"] == "R1"
+
+
+def test_classified_titled_item_links_instead_of_a_member_node_and_subitems_fold():
+    body = "Steps:\n- **Verify** the customer.\n  - check photo id\n  - check address\n- Sign form\n"
+    nodes = parse(body)
+    cands = candidates(nodes, body)
+    lst = next(c for c in cands if c.kind == "titled_list")
+    titled = next(c for c in cands if c.kind == "titled_item")
+    list_obs = {"id": "L1", "key": "x|REQUIRED_DOCUMENTS|lending", "name": "Steps", "entity_class": "REQUIRED_DOCUMENTS",
+                "_domain": "lending", "chunk_id": "c1", "_key_identity": "lk"}
+    classified = {"T1": 1}
+    item_obs = {"id": "T1", "name": "Verify", "entity_class": "REQUIRED_DOCUMENTS", "chunk_id": "c1"}
+    member_obs, rels = members(list_obs, lst, nodes, body, [], folder="f", version=1,
+                               classified={titled.node_id: item_obs})
+    assert [o["name"] for o in member_obs] == ["Sign form"]       # sub-items fold into their parent
+    assert [r["target_observation_id"] for r in rels] == ["T1", member_obs[0]["id"]]
+    assert member_obs[0]["_key_identity"] == "lk/item:2"
