@@ -100,3 +100,15 @@ def test_pattern7_folds_a_member_hit_into_its_canonical_before_counting():
     # the canonical's documents include its in-scope members'
     assert "(e)<-[:SAME_AS*0..1]-(x:Entity)" in flat
     assert params["domains"] == ["bank"]
+
+
+def test_same_as_links_name_each_far_node_s_role():
+    s = Recorder(lambda c, p: [{"id": "m1", "same_as": [
+        {"_id": "c1", "name": "Security count of 40", "same_as_role": "canonical"}]}])
+    out = gq.same_as_links(s, ["m1"])
+    (cypher, _), = s.calls
+    flat = " ".join(cypher.split())
+    # this one points at the far node: the far node is its canonical; the reverse: a member
+    assert "WHEN startNode(r) = e THEN 'canonical' ELSE 'member'" in flat
+    assert ".same_as_role" in flat or "same_as_role:" in flat
+    assert out["m1"][0]["same_as_role"] == "canonical"

@@ -8,10 +8,10 @@ LINK = {"_id": "e2", "name": "Zephyr Saver Policy", "entity_class": "POLICY", "_
 
 def test_same_as_links_reads_both_directions_for_the_ids_sent():
     s = Recorder(lambda c, p: [{"id": "e1", "same_as": [LINK, {"_id": "e1", "name": "self"}]}]
-                 if "[:SAME_AS]-" in c else [])
+                 if "[r:SAME_AS]-" in c else [])
     out = graph_query.same_as_links(s, ["e1", None, "e1", "e9"])
     (cypher, params), = s.calls
-    assert "MATCH (e:Entity {_id: id})-[:SAME_AS]-(t:Entity)" in cypher  # undirected
+    assert "MATCH (e:Entity {_id: id})-[r:SAME_AS]-(t:Entity)" in cypher  # undirected
     assert params == {"ids": ["e1", "e9"]}
     assert out == {"e1": [LINK]}
 
@@ -29,7 +29,7 @@ def test_entity_resolve_rows_carry_same_as(monkeypatch):
     from artmind import vector_query
 
     def respond(cypher, params):
-        if "[:SAME_AS]-" in cypher:
+        if "[r:SAME_AS]-" in cypher:
             return [{"id": "e1", "same_as": [LINK]}]
         if "toLower(e.name) = toLower($reference)" in cypher:
             return [{"entity": {"_id": "e1", "name": "Zephyr Saver", "entity_class": "PRODUCT", "_domain": "bank"}}]

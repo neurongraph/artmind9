@@ -1799,8 +1799,11 @@ def _query_score(var: str) -> str:
 # is that the same thing also lives elsewhere.
 SAME_AS_CYPHER = """
 UNWIND $ids AS id
-MATCH (e:Entity {_id: id})-[:SAME_AS]-(t:Entity)
-RETURN id, collect(DISTINCT t {._id, .name, .entity_class, ._domain}) AS same_as
+MATCH (e:Entity {_id: id})-[r:SAME_AS]-(t:Entity)
+// `same_as_role` is the far node's role: `canonical` when this entity points at it (this is the
+// member), `member` when it points at this one (P7b link groups; a merge-group link has the same shape).
+RETURN id, collect(DISTINCT t {._id, .name, .entity_class, ._domain,
+  same_as_role: CASE WHEN startNode(r) = e THEN 'canonical' ELSE 'member' END}) AS same_as
 """
 
 
