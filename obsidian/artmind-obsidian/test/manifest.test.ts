@@ -47,6 +47,8 @@ describe("manifest", () => {
   it("prompts only for a binary or table in a mapped folder", () => {
     expect(promptsOnArrival(mappings, "Team_performance_management/deck.PPTX")).toBe(true);
     expect(promptsOnArrival(mappings, "Team_performance_management/export.xlsx")).toBe(true);
+    expect(promptsOnArrival(mappings, "Team_performance_management/page.html")).toBe(true);
+    expect(promptsOnArrival(mappings, "Team_performance_management/old.HTM")).toBe(true);
     expect(promptsOnArrival(mappings, "Team_performance_management/notes.md")).toBe(false);
     expect(promptsOnArrival(mappings, "Team_performance_management/image.png")).toBe(false);
     expect(promptsOnArrival(mappings, "Unmapped/deck.pdf")).toBe(false);
