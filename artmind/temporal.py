@@ -894,6 +894,7 @@ def _unsupersede_state(newer_doc_id: str, older_doc_id: str, scope: str) -> dict
         "others": int((others or {}).get("n") or 0),
         "retired": bool((by_id.get(older_doc_id) or {}).get("retired")),
         "names": {i: (r.get("name") or i) for i, r in by_id.items()},
+        "older_domain": (by_id.get(older_doc_id) or {}).get("domain"),
         "domains": sorted({r["domain"] for r in by_id.values() if isinstance(r.get("domain"), str)}),
     }
 
@@ -951,9 +952,6 @@ def unsupersede_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docum
             ("; it stays retired because another supersession still points at it." if state["retired"] and state["others"] else "."))
     if reopening:
         summary += f" {reopening} node(s) this supersession ended are valid again."
-    if len(domains) > 1 and restores:
-        summary += (f" Warning: the documents span several domains ({', '.join(domains)}), so the embedding "
-                    "sweep after the restore is skipped; run `artmind ingest embed-passages` afterwards.")
     return Effect(
         summary=summary,
         changes=changes,
@@ -961,7 +959,7 @@ def unsupersede_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docum
             entity_keys=[key_string(tuple(k)) for k in keys], doc_ids=[newer_doc_id, older_doc_id],
             doc_names=[n for n in names.values() if n]),
         reversible=True,
-        undo=("artmind ingest supersede" + (f" --domain {domains[0]}" if domains else "")
+        undo=("artmind ingest supersede" + (f" --domain {','.join(domains)}" if domains else "")
               + f" --newer {newer} --older {older}"),
         travels=True, records=records,
     ).to_json()
@@ -984,8 +982,7 @@ def unapply_supersession(newer_doc_id: str, older_doc_id: str, scope: str = "doc
         if restore:
             from artmind.lifecycle import restore_document
 
-            domains = state.get("domains") or []
-            restore_document(older_doc_id, domains[0] if len(domains) == 1 else None)
+            restore_document(older_doc_id, state.get("older_domain"))
         return {"newer": newer_doc_id, "older": older_doc_id, "scope": scope, "removed": False, "restored": restore}
 
     def _tx(tx):
@@ -1009,7 +1006,7 @@ def unapply_supersession(newer_doc_id: str, older_doc_id: str, scope: str = "doc
     if restore:
         from artmind.lifecycle import restore_document
 
-        restore_document(older_doc_id, domains[0] if len(domains) == 1 else None)
+        restore_document(older_doc_id, state.get("older_domain"))
     logger.info("unsupersede: {} no longer supersedes {} (scope={}, restored={})", newer_doc_id, older_doc_id, scope, restore)
     return {"newer": newer_doc_id, "older": older_doc_id, "scope": scope, "removed": True, "restored": restore}
 

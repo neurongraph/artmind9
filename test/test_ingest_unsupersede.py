@@ -115,11 +115,12 @@ def test_no_edge_and_not_retired_does_nothing(world):
     assert payload["restored"] is False and restored == []
 
 
-def test_multi_domain_effect_warns_and_undo_names_the_domain():
+def test_multi_domain_undo_names_every_domain_and_no_sweep_warning():
     from artmind.temporal import unsupersede_effect
 
-    state = {"edge": True, "others": 0, "retired": True, "names": {"n": "v2", "o": "v1"}, "domains": ["a.one", "b.two"]}
+    state = {"edge": True, "others": 0, "retired": True, "names": {"n": "v2", "o": "v1"},
+             "domains": ["a.one", "b.two"], "older_domain": "b.two"}
     with patch("artmind.lifecycle.plan_transition", return_value={"keys": [], "observations": 0}):
         effect = unsupersede_effect("n", "o", "document", state)
-    assert "embedding sweep" in effect["summary"]
-    assert "--domain a.one" in effect["undo"]
+    assert "embedding sweep" not in effect["summary"]
+    assert "--domain a.one,b.two" in effect["undo"]
