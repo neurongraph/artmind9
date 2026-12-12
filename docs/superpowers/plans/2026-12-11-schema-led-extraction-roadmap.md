@@ -20,11 +20,36 @@ commit series on its own branch, merged to master only when its plan is done.
 | P5 | Parts (split: **P5a** (`2026-12-12-schema-led-extraction-p5a-parts.md`, built 2026-12-12) = identifier keys, candidates, classification, keys, members; **P5b** (`2026-12-12-schema-led-extraction-p5b-citations-and-part-lookup.md`, built 2026-12-12) = part links, citations, `query part` identity + trim, title-like clause openers in `structure.py`) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations; **`artmind-query` skill**: when to use `query part` for clause text, history across versions and `AMENDS` ("what amended 12.3"), and listing questions ("all approval thresholds") answered from part entities by class / type / family rather than vector search. |
 | P6 | **Readers** (`2026-12-12-schema-led-extraction-p6-readers.md`, built 2026-12-12; study bugs F1-F3 folded in as Tasks 9-11) | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed; **`artmind-query` skill** (and its references) updated to match: stated vs inferred (reading the tag, "the documents state" vs "it appears", `--inferred`); presence and participation questions through the who / where / about / why roles and occasions, never named predicates (WENT_TO); occasions named by what happened, undated ones confined to their document, happenings by role; identity (narrator from the vocabulary, document-scoped names until promoted, described people linked only by same-as review, why `entity-resolve` can show a scoped twin); general phrasings ("obligations", "authority limits") mapped to type families. Lands before P9's benchmark runs, which measure it. |
 | P7 | Extraction check | §6.8, §13 | P4 | `artmind extraction check` (sampled reconstruction) and drop-log summary in a new `extraction` group. **Built** (plan `2026-12-12-schema-led-extraction-p7-extraction-check.md`): `artmind/extraction_check/`, commands `extraction drops` and `extraction check`. **Smoke 2026-12-12** (public `cases/` notes, 16 calls): `extraction drops` on kgx_bank_d (linking) 143 items, 9 dropped (`undeclared_relationship` 4.2 %, `bad_class` 2.1 %), none over 5 %; kgx_bank_a (open) warned, no drop log. `extraction check --sample 4`: kgx_bank_d claims 0.72 / roles 1.0 / dates 0.96; kgx_bank_a on the same 4 chunks (`--sampleFrom`) 0.88 / 0.96 / 0.96, so linking recovers 0.16 fewer claims, mostly one chunk (0.38 vs 0.85, 16 vs 32 facts). One small sample, not a verdict; P9 runs 30 chunks per corpus. **Low chunk explained** (retention decision note): 3 RETENTION_DECISION labels dropped as `bad_class`, a `data_category_actions` map dropped unlogged, and the class says to fold rulings into one entity. Fixed eda06f10 (occasion-type labels become occasions; labels/occasions only in the prompt when declared) and 8c410fc6 (`unstorable_value` in the drop log). Re-extracted: 4 decision occasions (was 2), claims 0.38 -> 0.54. The rest (duplicate copies, records retention, subject access, the access request) waits on the P8 schema rework. |
-| P8 | Schema rework | §11 | P1, P4, P5 | **Before writing the P8 plan, stop and hold a design discussion with the user on joining undated occasion mentions to their dated twins (see "Carried forward from P6", first item); the user asked to be prompted (2026-12-12).** all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
+| P7b | **Undated occasion twins** (`2026-12-12-schema-led-extraction-p7b-undated-twins.md`) | §7.4, §8.1, §9 | P6 | Decided with the user 2026-12-12 ("Undated occasion twins: decisions" below): an undated (or coarser-dated) occasion mention is **linked** to its dated twin with `SAME_AS` (member → canonical), never merged; a sweep (same-as detector) finds candidates on evidence; strong unique matches link automatically, the rest are proposals in the same-as review queue; readers take the date from the canonical and never copy it; readers that count happenings resolve members to their canonical. Built before P8 so P8's schema choices rest on measured evidence. |
+| P8 | Schema rework | §11 | P1, P4, P5, P7b | Design discussion held 2026-12-12: undated twins moved to P7b (before P8). P8 also takes the retention-decision fix found by the P7 check: a decision table's rulings become parts or flat repeatable properties (never one map: `data_category_actions`), and a class for the customer access request. Depends on P7b. all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
 | P9 | Rollout and verification | §12, §13 | all | data-model bump with v1 read-only gate (C9); v2 vault procedure and carry-over commands; verification runs on banking, journal, contracts, fiction, sales against §13's pass lines (C10). |
 
 P2 and P3 can be built in parallel after P1 (different files). P6's role and family readers can start
 after P1 + P4; its part-specific bits wait for P5.
+
+## Undated occasion twins: decisions (user, 2026-12-12)
+
+Case: kgx_bank_d's four public CASE-2026-041 notes. The timeline dates each row; the overview and complaint
+record mention the same happenings undated (§8.1, keyed `#d-…` by document). Two assessments show as six
+entities; "service disabled" as two; each document carries its own copy of the 120/118 conflict.
+
+1. **Link, not merge.** The undated mention gets `SAME_AS` → its dated twin (member → canonical, as alias
+   identity). Each document keeps its own node, wording and edges; unlinking removes one edge.
+2. **Evidence, and who decides: (ii) with a sweep.** Required: same class, same domain family, twin's date not
+   after the undated document's own date, and a unique candidate. Strong (links automatically): a shared
+   `who`/`where` target plus equal declared values, or a near-identical name. Otherwise a proposal in the same-as
+   review queue. A shared `about` alone is weak. The check is a sweep (same-as detector), not an ingest-time
+   check, because the twin may be ingested later.
+3. **Dates come from the canonical, never copied.** The member keeps precision `none`; readers that resolve
+   through `SAME_AS` use the canonical's date. Unlinking removes the borrowed date with the edge.
+4. **A coarser date links to a finer twin it contains** (month `2026-07` → day `2026-07-02`); two different
+   dates of the same precision stay refused.
+5. **The undated document's validity is unchanged**: its `_doc_valid_from` stays its own date; supersession
+   closes its observation as for any document-dated fact; readers count only the live canonical.
+6. **Until linked** (no twin yet, or a proposal pending) a mention stays in the undated bucket as today.
+7. **Readers follow `SAME_AS`**: `happenings`, `graph timeline`, `survey --by` periods, mart happening and mention
+   facts, insights counts, catalogue `dated` share / orient, and pattern listings resolve members to canonicals.
+8. **Order:** P7b before P8 (it needs only P6's role readers; P8's schema choices use what it measures).
 
 ## Carried forward from P1 (final review, 2026-12-11)
 
@@ -185,7 +210,7 @@ numbered section; passages re-cut once on upgrade). The `artmind-query` skill ha
 
 ## Carried forward from P6 (built, 2026-12-12)
 
-- **P8, DESIGN DISCUSSION FIRST: undated occasions and their dated twins.** Prompt the user for this discussion
+- **Undated occasions and their dated twins (discussed 2026-12-12; now P7b, see the decisions below).** Prompt the user for this discussion
   before planning P8 (user, 2026-12-12); do not design or build it alone. Facts from `kgx_bank_d`: a summary
   document mentions a happening without its date ("the service was disabled", "Security counted 120"); spec §8.1
   rightly leaves it undated, keyed by its document (`#d-…`). Its dated twin sits in another document (a timeline
