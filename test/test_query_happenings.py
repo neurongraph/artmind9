@@ -177,8 +177,8 @@ def test_cli_envelope_and_brief_shape(monkeypatch):
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["command"] == "query happenings" and payload["warnings"] == []
-    assert set(payload["rows"][0]) == {"id", "name", "class", "date", "precision", "type", "participants",
-                                       "places", "chunk_ids"}
+    assert set(payload["rows"][0]) == {"id", "name", "class", "date", "precision", "type", "derivation",
+                                       "participants", "places", "chunk_ids"}
     (_, params), = rec.queries_containing("entity_name_ft")
     assert (params["from_"], params["to"]) == ("2024-01-01", "2025-04-30")
 
