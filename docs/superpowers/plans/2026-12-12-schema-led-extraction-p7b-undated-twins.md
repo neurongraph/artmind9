@@ -50,8 +50,10 @@ CASE-2026-041 notes): two assessments show as six entities, "service disabled" a
 3. **Evidence (decision 2).** For an occasion class with roles declared (`schema_validate.declares_roles`),
    each member candidate `m` (undated or coarser) is scored against each dated entity `c` of the same class and
    domain family:
-   - **required** (else not a candidate): `c`'s date ≤ the latest `_doc_valid_from` of `m`'s observations
-     (a summary cannot speak of a later event); `c` is not itself a link member; `m` is in no same-as group.
+   - **required** (else not a candidate): `c` is not itself a link member; `m` is in no same-as group.
+   - `after_document`: `c`'s date is later than the latest `_doc_valid_from` of `m`'s observations (a stale
+     header date, or a later happening of the same name). Such a candidate may be **proposed, never linked
+     automatically** (user, 2026-12-12).
    - `who_where`: at least one shared `who` or `where` RELATES_TO target (by entity `_id`).
    - `values`: count of declared non-temporal property keys that both carry with equal normalised values
      (`str(v).strip().casefold()`); `values_differ`: count of such keys present on both with different values.
@@ -59,8 +61,9 @@ CASE-2026-041 notes): two assessments show as six entities, "service disabled" a
      digits kept (no embedding call; deterministic, testable). `name_exact`: normalised names equal.
    - `about`: at least one shared `about` target (weak, recorded only).
    A candidate with `values_differ > 0` is dropped (two different counts are two assessments).
-   **Strong** = the only candidate left for `m`, and (`who_where` and `values ≥ 1`) or `name_exact` or
-   (`name ≥ 0.8` and `who_where`). Strong → link automatically. Any other candidate left with
+   **Strong** = the only candidate left for `m`, not `after_document`, and (`who_where` and `values ≥ 1`) or
+   `name_exact` or (`name ≥ 0.8` and `who_where`). Strong → link automatically. A candidate that would be
+   strong but is `after_document` → a proposal. Any other candidate left with
    `name ≥ 0.3` or (`who_where` and `values ≥ 1`) → a proposal (`source="twins"`, reason naming the evidence).
    Two or more candidates → one proposal per candidate pair is **not** made: the best by
    (`values`, `who_where`, `name`) is proposed, the rest counted in `ambiguous`.
@@ -409,10 +412,11 @@ def test_similar_name_without_roles_is_a_proposal():
     assert d.action == "propose" and 0.3 <= d.evidence["name"] < 0.8
 
 
-def test_a_twin_dated_after_the_mentioning_document_is_no_candidate():
+def test_a_twin_dated_after_the_mentioning_document_is_only_proposed():
     a = row("u", "service disabled and logs preserved", None, doc_dates=("2026-03-01",))
     b = row("c", "service disabled and logs preserved", "2026-03-02")
-    assert twins.decide(a, [b]).action == "none"
+    d = twins.decide(a, [b])
+    assert d.action == "propose" and d.evidence["after_document"] is True
 
 
 def test_two_strong_candidates_make_one_proposal_not_a_link():
@@ -537,13 +541,13 @@ groups listed with Unlink, `POST /api/curate/sameas/unlink {member, dry_run}` be
   for `artmind/twins.py` with the evidence rule, the command, the daily sweep and the readers' fold.
 - [ ] **Pilot on kgx_bank_d** (pilot vault only, Neo4j :7701; branch code via `uv run --project <worktree>`;
   no LLM calls):
-  1. `artmind sameas twins --domain banking.cases --dryRun` → expected under the time rule as written
-     (document dates: overview 07-02, timeline 07-05, complaint record 07-06): the complaint record's 120 and
-     118 link to the timeline's (by `who` + `count` + `source_team`); the overview's 120 links; the overview's
-     "service disabled and logs preserved" links by exact name; the overview's 118 (timeline 07-04) and
-     "removal of two failed-download events" (timeline 07-05) are **no candidates**, because the overview's own
-     date (07-02) is earlier; "unresolved conflict between 120 and 118" has no candidate. So 4 links, 0
-     proposals. See self-review note on the time rule.
+  1. `artmind sameas twins --domain banking.cases --dryRun` → expected (document dates: overview 07-02,
+     timeline 07-05, complaint record 07-06): the complaint record's 120 and 118 link to the timeline's (by
+     `who` + `count` + `source_team`); the overview's 120 links; the overview's "service disabled and logs
+     preserved" links by exact name; the overview's 118 (timeline 07-04) and "removal of two failed-download
+     events" (timeline 07-05) are dated after the overview's own
+     date (07-02) is earlier, so they are **proposals**; "unresolved conflict between 120 and 118" has no
+     candidate. So 4 links, 2 proposals.
   2. Run it for real; then `query happenings --domain banking.cases --match count` shows 2 assessment rows, not
      6, each with `members: 2`; `mart build` and `mart status` show 2 happening facts for the assessments.
   3. `sameas unlink --member <one key>` restores it; re-run the sweep.
@@ -565,11 +569,8 @@ groups listed with Unlink, `POST /api/curate/sameas/unlink {member, dry_run}` be
 - **Risk:** `save_groups` is called by existing curation paths (approve, unmerge, vault tools); the
   `link=None` default keeps the file's link modes (Task 1 test), so none of them can silently turn a link into
   a merge. `vault sync` reads groups from git text: Task 2 adds the text variant of `link_canonicals`.
-- **Open: the time rule against a stale document date.** Decision 2's rule (the twin's date is not after the
-  mentioning document's date) blocks two true twins on the pilot. kgx_bank_d's overview carries the header date
-  2026-07-02 but reports the 07-04 reconciliation, so its document date is older than its content. Options for
-  the user before Task 5 is built: keep the rule (missed twins are left undated, as today); make it a
-  proposal-only rule (a twin dated after the document can be proposed, never linked automatically); or drop it.
-  The plan builds the rule as decided; Task 5's `score` keeps it in one function so it is a one-line change.
+- **Time rule (decided 2026-12-12).** A twin dated after the mentioning document is proposed, never linked
+  automatically: kgx_bank_d's overview header (07-02) is older than what it reports (07-04, 07-05), so a hard
+  block would miss true twins, while a later same-name happening must not link unreviewed.
 - **Not in P7b:** joining two **dated** occasions with different dates (refused, as today); name classes
   (alias identity covers them); an LLM judge for doubtful twins (proposals go to people).

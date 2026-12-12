@@ -35,10 +35,13 @@ entities; "service disabled" as two; each document carries its own copy of the 1
 
 1. **Link, not merge.** The undated mention gets `SAME_AS` → its dated twin (member → canonical, as alias
    identity). Each document keeps its own node, wording and edges; unlinking removes one edge.
-2. **Evidence, and who decides: (ii) with a sweep.** Required: same class, same domain family, twin's date not
-   after the undated document's own date, and a unique candidate. Strong (links automatically): a shared
+2. **Evidence, and who decides: (ii) with a sweep.** Required: same class, same domain family, and no differing
+   declared value; a unique candidate to link automatically. Strong (links automatically): a shared
    `who`/`where` target plus equal declared values, or a near-identical name. Otherwise a proposal in the same-as
-   review queue. A shared `about` alone is weak. The check is a sweep (same-as detector), not an ingest-time
+   review queue. A shared `about` alone is weak. **Time (refined 2026-12-12):** a twin dated after the mentioning
+   document's own date is never linked automatically, only proposed (a header date can be older than the
+   content: kgx_bank_d's overview, 07-02, reports 07-04 and 07-05 steps). An undated mention never takes its
+   document's date. The check is a sweep (same-as detector), not an ingest-time
    check, because the twin may be ingested later.
 3. **Dates come from the canonical, never copied.** The member keeps precision `none`; readers that resolve
    through `SAME_AS` use the canonical's date. Unlinking removes the borrowed date with the edge.
