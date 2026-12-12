@@ -404,6 +404,7 @@ click.rich_click.COMMAND_GROUPS = {
                 "resolve-conflict",
                 "supersede",
                 "unsupersede",
+                "supersession-proposals",
                 "detect-supersession",
             ],
         },
@@ -2607,6 +2608,71 @@ def ingest_supersede(
                   "effect": effect, "dry_run": True}
     else:
         result = {**apply_supersession(newer_id, older_id, scope, effective), "effect": effect}
+    _echo_json(result, compact)
+
+
+@ingest.group("supersession-proposals")
+def ingest_supersession_proposals() -> None:
+    """Review the supersessions the conflict adjudicator proposed.
+
+    A `superseded` verdict from `ingest detect-conflicts` is never applied on its
+    own (it would retire a document from search on a model's judgement): it is
+    written here as a proposal. `accept` applies it, `reject` closes it.
+    `list --applied` shows supersessions an earlier version applied by itself.
+    """
+
+
+@ingest_supersession_proposals.command("list")
+@click.option("--domain", "domain", multiple=True, help="Only proposals touching these domains (repeatable, comma-splittable)")
+@click.option("--status", type=click.Choice(["open", "accepted", "rejected", "all"]), default="open", show_default=True)
+@click.option("--applied", is_flag=True, help="List supersessions the adjudicator applied by itself (detected_by adjudicator), each with its undo command")
+@compact_option
+def ingest_supersession_proposals_list(domain: tuple, status: str, applied: bool, compact: bool) -> None:
+    """List supersession proposals (read-only)."""
+    _setup_logger()
+    from artmind import supersession_proposals
+
+    domains = _parse_domains(domain) if domain else []
+    if applied:
+        rows = supersession_proposals.list_applied(domains)
+        nxt = rows[0]["undo"] if rows else None
+        _echo_json({"applied": rows, "rows_total": len(rows), "truncated": False, "next": nxt}, compact)
+        return
+    rows = supersession_proposals.list_proposals(status, domains)
+    nxt = (f"artmind ingest supersession-proposals accept {rows[0]['id']}" if rows and status == "open" else None)
+    _echo_json({"proposals": rows, "rows_total": len(rows), "truncated": False, "next": nxt}, compact)
+
+
+@ingest_supersession_proposals.command("accept")
+@click.argument("proposal_id")
+@click.option("--newer", "newer", default=None, help="Name of the document that replaces the other (required when the proposal's direction is undecided)")
+@dry_run_option("Report the effect of the supersession; write no record, edge or retirement")
+@compact_option
+def ingest_supersession_proposals_accept(proposal_id: str, newer: str | None, dry_run: bool, compact: bool) -> None:
+    """Apply a proposed supersession (as `ingest supersede` would) and mark it accepted."""
+    _setup_logger()
+    from artmind import supersession_proposals
+
+    try:
+        result = supersession_proposals.accept(proposal_id, newer, dry_run=dry_run)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    _echo_json(result, compact)
+
+
+@ingest_supersession_proposals.command("reject")
+@click.argument("proposal_id")
+@dry_run_option("Report the effect; write nothing")
+@compact_option
+def ingest_supersession_proposals_reject(proposal_id: str, dry_run: bool, compact: bool) -> None:
+    """Reject a proposed supersession; nothing is superseded and it is not proposed again."""
+    _setup_logger()
+    from artmind import supersession_proposals
+
+    try:
+        result = supersession_proposals.reject(proposal_id, dry_run=dry_run)
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
     _echo_json(result, compact)
 
 

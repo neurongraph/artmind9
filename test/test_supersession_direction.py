@@ -1,6 +1,8 @@
 """Supersession direction from document metadata, then _valid_from; never version numbers."""
 from unittest.mock import patch
 
+import pytest
+
 import artmind.conflicts as c
 import artmind.temporal as t
 from artmind.supersession_direction import decide
@@ -81,22 +83,28 @@ def _row(af, bf):
     return {"a": "docA", "an": "a.md", "ap": None, "af": af, "av": "1", "b": "docB", "bn": "b.md", "bp": None, "bf": bf, "bv": "1"}
 
 
-def test_adjudicator_applies_the_later_document_as_newer(monkeypatch):
-    applied = []
-    monkeypatch.setattr(c, "apply_supersession", lambda *a, **k: applied.append((a, k)))
+def test_adjudicator_proposes_the_later_document_as_newer_and_applies_nothing(monkeypatch, tmp_path):
+    import paths
+    monkeypatch.setattr(paths, "CURATION_DIR", tmp_path / "curation")
+    monkeypatch.setattr(t, "apply_supersession", lambda *a, **k: pytest.fail("the adjudicator applies nothing"))
     session = _Session(_row("2026-03-01", "2026-01-01"))
     with patch("artmind.supersession_direction.meta_for", return_value={}):
-        c.materialize(session, PAIR, VERDICT, [], [], "m")
-    assert applied == [(("docA", "docB", "document", "2026-03-01"), {"detected_by": "adjudicator"})]
+        out = c.materialize(session, PAIR, VERDICT, [], [], "m")
+    from artmind import curation_records
+    record = curation_records.read_record("supersession_proposals", out["proposed"])
+    assert (record["newer_doc_id"], record["older_doc_id"], record["direction_by"]) == ("docA", "docB", "effective_date")
     assert "da._valid_from AS af" in session.calls[0][0] and "da.valid_from" not in session.calls[0][0]
 
 
-def test_adjudicator_applies_nothing_when_direction_is_unknown(monkeypatch):
-    applied = []
-    monkeypatch.setattr(c, "apply_supersession", lambda *a, **k: applied.append(a))
-    with patch("artmind.supersession_direction.meta_for", return_value={}), patch.object(c.logger, "warning") as warn:
-        c.materialize(_Session(_row(None, None)), PAIR, VERDICT, [], [], "m")
-    assert applied == [] and warn.called
+def test_adjudicator_proposes_an_undecided_direction_for_a_person_to_choose(monkeypatch, tmp_path):
+    import paths
+    monkeypatch.setattr(paths, "CURATION_DIR", tmp_path / "curation")
+    with patch("artmind.supersession_direction.meta_for", return_value={}):
+        out = c.materialize(_Session(_row(None, None)), PAIR, VERDICT, [], [], "m")
+    from artmind import curation_records
+    record = curation_records.read_record("supersession_proposals", out["proposed"])
+    assert record["newer_doc_id"] is None and record["direction_by"] is None and record["status"] == "open"
+    assert {d["id"] for d in record["documents"]} == {"docA", "docB"}
 
 
 def test_doc_validity_reads_underscore_valid_from():
@@ -209,23 +217,16 @@ def test_title_family_pair_skipped_when_metadata_picks_the_opposite_direction(mo
     assert report["skipped"][0]["reason"] == "direction contradicts metadata"
 
 
-def test_adjudicator_returns_skip_report_when_direction_undecided(monkeypatch):
-    monkeypatch.setattr(c, "apply_supersession", lambda *a, **k: None)
-    with patch("artmind.supersession_direction.meta_for", return_value={}):
-        out = c.materialize(_Session(_row(None, None)), PAIR, VERDICT, [], [], "m")
-    assert out == {"skipped": "supersession direction undecided", "a": "docA", "b": "docB"}
-
-
-def test_detect_conflicts_report_surfaces_undecided_verdicts(monkeypatch, tmp_path):
+def test_detect_conflicts_report_counts_superseded_proposals(monkeypatch, tmp_path):
     import json
     item = {"pair": PAIR, "verdict": VERDICT, "evidence_a": [], "evidence_b": []}
     f = tmp_path / "in.json"
     f.write_text(json.dumps({"conflicts": [item]}))
-    monkeypatch.setattr(c, "materialize", lambda *a, **k: {"skipped": "supersession direction undecided", "a": "x", "b": "y"})
+    monkeypatch.setattr(c, "materialize", lambda *a, **k: {"proposed": "p1", "status": "open"})
     monkeypatch.setattr(c, "neo4j_session", lambda: _family_session([]))
     report = c.detect_conflicts(["d"], from_file=str(f))
-    assert report["skipped"] == [{"skipped": "supersession direction undecided", "a": "x", "b": "y"}]
-    assert report["conflicts"] == [] and report["stats"] == {"materialized": 0}
+    assert report["superseded_proposed"] == ["p1"]
+    assert report["conflicts"] == [] and report["stats"] == {"materialized": 0, "superseded_proposed": 1}
 
 
 def _side(name, vf, status, supersedes, superseded_by):

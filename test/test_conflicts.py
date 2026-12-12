@@ -1,5 +1,8 @@
 """Conflict detection + refine-graph guard unit tests (no Neo4j unless noted)."""
 import inspect
+from unittest.mock import patch
+
+import pytest
 import artmind.refine_graph as rg
 import artmind.conflicts as conflicts_mod
 
@@ -125,27 +128,35 @@ def test_verdict_superseded_recognized():
     assert _verdict_from_raw(raw)["verdict"] == "superseded"
 
 
-def test_materialize_superseded_creates_supersedes_not_conflict(monkeypatch):
+def test_materialize_superseded_proposes_and_never_applies(monkeypatch, tmp_path):
+    import paths
+
+    import artmind.temporal as t
     import artmind.conflicts as c
-    calls = {"supersede": 0}
-    def fake_apply(newer_doc_id, older_doc_id, scope="document", effective=None, detected_by="adjudicator"):
-        calls["supersede"] += 1
-        return {}
-    monkeypatch.setattr(c, "apply_supersession", fake_apply, raising=False)
-    # verdict=superseded must route to supersession, returning None for Conflict id
+    monkeypatch.setattr(paths, "CURATION_DIR", tmp_path / "curation")
+    monkeypatch.setattr(t, "apply_supersession", lambda *a, **k: pytest.fail("a verdict must not apply a supersession"))
+    sent = []
+
     class FakeSession:
-        def run(self, *a, **k):
+        def run(self, cypher, **k):
+            sent.append(cypher)
             class R:
-                def single(self_inner): return {"a": "docA", "b": "docB", "af": "2026-01-01", "bf": "2026-02-01"}
-                def data(self_inner): return [{"a": "docA", "b": "docB"}]
+                def single(self_inner):
+                    return {"a": "docA", "an": "policy_aml.md", "af": "2026-01-01", "ad": "banking.risk",
+                            "b": "docB", "bn": "policy_customer_identification_v2.md", "bf": "2026-02-01", "bd": "banking.risk"}
             return R()
     pair = {"id_a": "eA", "id_b": "eB", "domain_a": "d", "domain_b": "d", "entity_class": "POLICY",
             "name_a": "x", "name_b": "x"}
     verdict = {"verdict": "superseded", "aspect": "x", "claim_a": "old", "claim_b": "new", "severity": "low"}
-    cid = c.materialize(FakeSession(), pair, verdict, [], [], "m")
-    assert cid is None
-    assert calls["supersede"] == 1
-
+    with patch("artmind.supersession_direction.meta_for", return_value={}):
+        out = c.materialize(FakeSession(), pair, verdict, [], [], "m")
+    assert isinstance(out, dict) and out["proposed"]
+    assert not [q for q in sent if "SUPERSEDES" in q and "MERGE" in q], "no supersession write"
+    files = list((tmp_path / "curation" / "supersession_proposals").glob("*.json"))
+    assert len(files) == 1
+    record = _curation_records.parse(files[0].read_bytes())
+    assert record["newer_doc_id"] == "docB" and record["older_doc_id"] == "docA" and record["status"] == "open"
+    assert record["direction_by"] == "effective_date"
 
 
 # ── materialize writes the conflict's record and applies it (spec §14 A6) ────

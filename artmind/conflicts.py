@@ -18,7 +18,6 @@ from loguru import logger
 from artmind.catalogue import state as catalogue_state
 from artmind.graph_query import expand_domain_family, neo4j_session
 from artmind.ingest import _call_llm_text, _parse_json_response
-from artmind.temporal import apply_supersession
 from artmind.vault import RELATIVE, vault_ref
 
 
@@ -275,40 +274,32 @@ def materialize(session, pair: dict, verdict: dict, evidence_a: list[dict], evid
             source="adjudicator", reason=verdict.get("aspect") or "cross-domain identity match", model=model,
         )
     if verdict["verdict"] == "superseded":
-        # Resolve entity ids to their documents and record SUPERSEDES + valid_to.
-        # Reached via AGGREGATES->Observation->EXTRACTED_FROM (Phase 4) — see
-        # gather_evidence's docstring for why; :MENTIONS is NOT used here (it is
-        # never created for document chunks).
+        # A proposal, never a retirement (study bug F2): superseding retires the older
+        # document, which removes it from search, and the adjudicator's judgement is not
+        # reliable enough for that. A person accepts it (`ingest supersession-proposals`).
+        # Entity ids resolve to their documents via AGGREGATES->Observation->EXTRACTED_FROM
+        # (Phase 4; see gather_evidence's docstring -- :MENTIONS is never created for chunks).
         rec = session.run(
             """
             MATCH (a:Entity {_id:$idA})-[:AGGREGATES]->(:Observation)-[:EXTRACTED_FROM]->(:DocChunk)-[:PART_OF]->(da:Document)
             MATCH (b:Entity {_id:$idB})-[:AGGREGATES]->(:Observation)-[:EXTRACTED_FROM]->(:DocChunk)-[:PART_OF]->(db:Document)
-            RETURN da.id AS a, da.name AS an, da.path AS ap, da._valid_from AS af, da.version AS av,
-                   db.id AS b, db.name AS bn, db.path AS bp, db._valid_from AS bf, db.version AS bv
+            RETURN da.id AS a, da.name AS an, da.path AS ap, da._valid_from AS af, da.version AS av, da._domain AS ad,
+                   db.id AS b, db.name AS bn, db.path AS bp, db._valid_from AS bf, db.version AS bv, db._domain AS bd
             LIMIT 1
             """,
             idA=pair["id_a"], idB=pair["id_b"],
         ).single()
-        if rec and rec["a"] and rec["b"]:
+        if rec and rec["a"] and rec["b"] and rec["a"] != rec["b"]:
             from artmind import supersession_direction as sd
+            from artmind import supersession_proposals
 
             side_a = {"id": rec["a"], "name": rec.get("an") or "", "path": rec.get("ap"),
-                      "_valid_from": rec.get("af"), "version": rec.get("av")}
+                      "_valid_from": rec.get("af"), "version": rec.get("av"), "domain": rec.get("ad")}
             side_b = {"id": rec["b"], "name": rec.get("bn") or "", "path": rec.get("bp"),
-                      "_valid_from": rec.get("bf"), "version": rec.get("bv")}
+                      "_valid_from": rec.get("bf"), "version": rec.get("bv"), "domain": rec.get("bd")}
             side_a["meta"] = sd.meta_for(side_a) if side_a["name"] else {}
             side_b["meta"] = sd.meta_for(side_b) if side_b["name"] else {}
-            decided = sd.decide(side_a, side_b)
-            if decided is None:
-                logger.warning(
-                    "superseded verdict for {} <-> {} applies nothing: the direction of {!r} vs {!r} "
-                    "is not decided by their metadata or effective dates",
-                    pair.get("name_a"), pair.get("name_b"), side_a["name"] or side_a["id"], side_b["name"] or side_b["id"],
-                )
-                return {"skipped": "supersession direction undecided", "a": side_a["id"], "b": side_b["id"]}
-            else:
-                newer, older = decided
-                apply_supersession(newer["id"], older["id"], "document", newer.get("_valid_from"), detected_by="adjudicator")
+            return supersession_proposals.propose(side_a, side_b, verdict, evidence_a, evidence_b, model)
         return None
     if verdict["verdict"] != "conflicting_claims":
         return None
@@ -369,8 +360,8 @@ def detect_conflicts(
 
     def _record(item: dict, materialized_id) -> None:
         if isinstance(materialized_id, dict):
-            # a superseded verdict whose direction no metadata or date decided
-            report.setdefault("skipped", []).append(materialized_id)
+            # a superseded verdict: held as a proposal for a person (never applied here)
+            report.setdefault("superseded_proposed", []).append(materialized_id["proposed"])
         elif item["verdict"]["verdict"] == "same_entity_consistent":
             report["same_as_proposals"].append(materialized_id)
         else:
@@ -384,6 +375,8 @@ def detect_conflicts(
 
     def _stats() -> dict:
         stats = {"materialized": len(report["conflicts"]) + len(report["same_as_proposals"])}
+        if report.get("superseded_proposed"):
+            stats["superseded_proposed"] = len(report["superseded_proposed"])
         if report.get("skipped_identity"):
             stats["skipped_identity"] = report.pop("skipped_identity")
         return stats
