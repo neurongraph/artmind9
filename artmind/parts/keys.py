@@ -57,8 +57,14 @@ def part_key(cand: Candidate, *, identifier: str | None, doc_identity: str, fold
     if cand.kind == NUMBERED and cand.number:
         key = f"{doc_identity}#{cand.number}"
         before = prior.get((cand.number, ordinal))
-        if before is not None and before != normalise_title(cand.name):
-            key += f"@{version}"
+        if isinstance(before, str):
+            before = (before, "")
+        if before is not None:
+            title, suffix = before
+            if title != normalise_title(cand.name):
+                key += f"@{version}"
+            elif suffix:  # unchanged since the version that retitled it: that key, exactly
+                key += suffix
         return key
     path = cand.path.replace(PATH_SEP, "/")
     if cand.kind in (ROW, ITEM):
@@ -72,17 +78,22 @@ def member_key(list_key: str, k: int) -> str:
     return f"{list_key}/item:{k}"
 
 
-def prior_titles(observations: list[dict]) -> dict[tuple[str, int], str]:
-    """(number, occurrence ordinal) -> normalised title, from the part observations (those carrying
-    `_part_number`), in staged order: a number repeated in one document has ordinals 1, 2, ..."""
-    out: dict[tuple[str, int], str] = {}
+_VERSION_SUFFIX = re.compile(r"(@\d+)(?:~\d+)?$")
+
+
+def prior_titles(observations: list[dict]) -> dict[tuple[str, int], tuple[str, str]]:
+    """(number, occurrence ordinal) -> (normalised title, the staged key's `@<version>` suffix or
+    ""), from the part observations (those carrying `_part_number`), in staged order: a number
+    repeated in one document has ordinals 1, 2, ..."""
+    out: dict[tuple[str, int], tuple[str, str]] = {}
     seen: dict[str, int] = {}
     for obs in observations or []:
         number = obs.get("_part_number")
         if number:
             number = str(number)
             seen[number] = seen.get(number, 0) + 1
-            out[(number, seen[number])] = normalise_title(obs.get("name"))
+            m = _VERSION_SUFFIX.search(str(obs.get("_key_identity") or ""))
+            out[(number, seen[number])] = (normalise_title(obs.get("name")), m.group(1) if m else "")
     return out
 
 

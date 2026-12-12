@@ -69,6 +69,7 @@ _OBSERVATION_SYSTEM_KEYS = frozenset(
         # Parts (spec 2026-12-10 §6.5, §7.3): the key is the Entity's `key`, the member marker stays on
         # the observation; the part's place in the body is copied from the winner (`_PART_PLACE_KEYS`).
         "_key_identity",
+        "_key_source",
         "_member_of",
         "_part_kind",
         "_part_number",

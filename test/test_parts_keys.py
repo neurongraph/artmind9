@@ -67,9 +67,9 @@ def test_title_normalisation_ignores_case_space_and_trailing_punctuation():
 
 def test_prior_titles_from_part_observations():
     obs = [{"name": "Purpose.", "_part_number": "1"}, {"name": "Other"}, {"name": "A", "_part_number": ""}]
-    assert prior_titles(obs) == {("1", 1): "purpose"}
-    twice = obs[:1] + [{"name": "Appendix", "_part_number": "1"}]
-    assert prior_titles(twice) == {("1", 1): "purpose", ("1", 2): "appendix"}
+    assert prior_titles(obs) == {("1", 1): ("purpose", "")}
+    twice = obs[:1] + [{"name": "Appendix", "_part_number": "1", "_key_identity": "D#1@2~2"}]
+    assert prior_titles(twice) == {("1", 1): ("purpose", ""), ("1", 2): ("appendix", "@2")}
 
 
 def test_document_identity():

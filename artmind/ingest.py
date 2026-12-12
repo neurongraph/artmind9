@@ -4538,6 +4538,8 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
             identity_kind=class_identity(schema, cls), identity=identity,
         )
         obs["_key_identity"] = identity
+        if not identifiers.get(cand.n):
+            obs["_key_source"] = "part"  # keyed by structure: retime keeps it (identifier keys re-derive)
         obs["_part_kind"] = cand.kind
         obs["_part_path"] = cand.path
         obs["_span_start"], obs["_span_end"] = cand.start, cand.end

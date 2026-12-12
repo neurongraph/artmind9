@@ -175,9 +175,14 @@ def retime_observations(
             if key_identity:  # a declared identifier keys it, as ingest does (spec §7.2)
                 new["key"] = key_string(aggregate_key(name_part, cls, domain, identity=key_identity))
                 new["_key_identity"] = key_identity
+                new.pop("_key_source", None)
                 new.pop("_scope", None)
                 if obs.get("chunk_id"):
                     new["id"] = observation_id(obs["chunk_id"], name_part, cls, domain, identity=key_identity)
+            elif obs.get("_key_source") == "part" and obs.get("_key_identity"):
+                # keyed by document structure (number, path, member position), never by an identifier
+                # or a name: key, id and identity stay as staged
+                new["key"], new["_key_identity"] = obs.get("key"), obs["_key_identity"]
             else:
                 new["key"] = key_string(
                     aggregate_key(name_part, cls, domain, occurs_on=occurs_on, scope=scope))

@@ -79,7 +79,7 @@ def members(list_obs: dict, list_cand: Candidate, nodes: list[Node], body: str, 
                 "id": observation_id(chunk_id, None, entity_class, domain, identity=identity),
                 "name": " ".join(part_name(node, body).split()[:MAX_NAME_WORDS]),
                 "key": key_string(aggregate_key(None, entity_class, domain, identity=identity)),
-                "_key_identity": identity, "_part_kind": "item", "_part_path": list_cand.path,
+                "_key_identity": identity, "_key_source": "part", "_part_kind": "item", "_part_path": list_cand.path,
                 "_span_start": node.start, "_span_end": node.end, "_member_of": list_key,
             })
             member_obs.append(obs)
