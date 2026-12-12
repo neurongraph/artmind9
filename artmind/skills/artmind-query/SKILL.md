@@ -47,6 +47,8 @@ question against what it says.
 4. A saved view whose `summary` or `examples` fit the question → `views show` / `views run`
    (Views below). Otherwise choose the command from the classes, types, relation shapes and stores,
    and spell `--entityClass`, type values and relation names exactly as orient listed them. A
+   general phrasing ("obligations", "authority limits", "life changes") names a type family, not
+   one type: use the families peel 2 shows, not an invented exact type name. A
    `chunks-only` card has documents and chunks but no entities: skip views, insights, entity and pattern commands there:
    - a fact → `artmind query vector-text --shape brief --domain <d> --topK 10 --compact "<question>"`;
    - a question across documents → `artmind query survey --shape brief --domain <d> --compact "<question>"`;
@@ -379,6 +381,25 @@ mark them `identity: occasion`: five "Photography" ACTIVITY rows are five days, 
 general ("his photography over the years"), read them together: `pattern8` on the person
 (`--entityClass ACTIVITY --via mentions --all`) or `happenings --match "<name>"`, not one row.
 
+**Identity.** "I" and "me" resolve to the narrator the vocabulary names. A name seen in one document
+is scoped to that document until promoted, so `entity-resolve` may show a scoped twin beside the
+promoted entity: read both, and say which document the scoped one comes from. A described person ("the
+man in grey") is linked to a named one only by same-as review (`same_as` on the row); without that
+link, do not say they are the same.
+
+**Stated and inferred.** Relationship rows (`entity-context`, `pattern3/4/6/8`) carry `role` and
+`derivation` (`stated_count` / `inferred_count` where a row folds several edges). Write "the documents
+state" for stated rows and "it appears that" for inferred ones; never blend them. `happenings` returns
+stated rows only: add `--inferred` only when the question asks what is implied, and then say which rows
+are inferred (`derivation`). A relation shape marked `structural: true` in orient (`HAS_MEMBER`) is
+document structure, not a fact about the world.
+
+**Presence and participation.** "Where was X", "who attended", "trips with Y" are answered through
+occasions and their `who` / `where` roles (`happenings --with <id>`, `role` on entity-context rows),
+never by guessing a predicate name. An occasion is named by what happened; an undated one belongs to its
+one document, so cite that document rather than a date. A part entity row carries
+`part: {number, path, kind}`: it says where in its document the thing sits.
+
 ### 3. Retrieve — run the right pattern
 
 Every command below is written in full. The `pattern*` commands, `text2cypher`,
@@ -396,7 +417,7 @@ covers is answered by `artmind query views run <name>` (see Views), not by a row
 | Any question matching a saved view's `summary`/`examples` | `artmind query views run <name> --param <p>=<value> --render markdown` — see Views |
 | "Tell me about X / X's role / why did X…" / any question anchored on one entity — facts + relationships + source text in ONE call | `artmind query entity-context --shape brief --entityId <id> --query "<the question>" [--includeChunks 5] [--relType <REL>]` |
 | Domain-wide history / sequence of events for a class of things, ordered by date | `artmind query graph timeline --domain <d> [--from <date>] [--to <date>]` — every entity of an `identity: occasion` class, ordered by `valid_from` (undated last). Domain-scoped, NOT entity-scoped — there is no `--entityId` |
-| "Each time / every year / how many times / when did X happen" — dated happenings of an `identity: occasion` class | `artmind query happenings --domain <d> --match "<term>" [--entityClass C] [--from <date>] [--to <date>] [--by year|month] [--with <id>] --shape brief` — one row per happening (date, class, `type`, participants, places, `chunk_ids`), matched on name or aliases holding every word of the term, or an equal `type`, plus its same-as group; undated rows sort last and never fall inside a window. Then `query chunks --shape brief --idList <chunk_ids>` for detail. `happenings` matches the words in an occasion's name, so a same-day entry named differently ("New Year Celebration" vs "Eve") is not in its rows: when `coverage.matching_documents` is larger than `documents_in_rows`, or the question asks for "every" or "each" occasion of a kind, also read the dated documents themselves (`survey --by year`, then `graph pattern10 --documentName "<date>"` for each date not in the rows) before answering. Never say a date was not checked (`next` names the survey) |
+| "Each time / every year / how many times / when did X happen" — dated happenings of an `identity: occasion` class | `artmind query happenings --domain <d> --match "<term>" [--entityClass C] [--from <date>] [--to <date>] [--by year|month] [--with <id>] --shape brief` — one row per happening (date, class, `type`, participants, places by `who` / `where` role, `derivation`, `chunk_ids`; stated only unless `--inferred`), matched on name or aliases holding every word of the term, or an equal `type`, plus its same-as group; undated rows sort last and never fall inside a window. Then `query chunks --shape brief --idList <chunk_ids>` for detail. `happenings` matches the words in an occasion's name, so a same-day entry named differently ("New Year Celebration" vs "Eve") is not in its rows: when `coverage.matching_documents` is larger than `documents_in_rows`, or the question asks for "every" or "each" occasion of a kind, also read the dated documents themselves (`survey --by year`, then `graph pattern10 --documentName "<date>"` for each date not in the rows) before answering. Never say a date was not checked (`next` names the survey) |
 | "What was property P of X before it changed" / X's value at a past date | `artmind query entity-history --entityId <id> [--property P] [--asOf <date>]` (a point in valid time: facts whose own window contains it; `--knownAsOf <date>` instead reads what the graph held then) — every observation behind X, ordered by fact-level valid time (`_valid_from`), spanning both current and history sources; each row's `status` is `current` or `history` |
 | An entity entity-resolve no longer finds (a misspelling a corrected note dropped, a retired document's entity) | `artmind query entity-history --name "<name>" [--entityClass <LABEL>]` or `--key "<name>\|<CLASS>\|<domain>"` — matches observations directly, so it works after the entity is gone; `keys` lists every key the name matched |
 | The exact text of one clause, section, step or table of a named document ("what does clause 12.3 say", "the Cap on Liability section") | `artmind query part --domain <d> --document "<name>" (--number 12.3 \| --path "Cap on Liability")` — `--number 12` returns passages that start in 12 (or 12.1, 12.3.1) or contain its start, so it may include the tail of clause 11; `--path` is a case-insensitive fragment of the heading path. `rows` are the passages in order; concatenating their `text` gives the section. When the domain extracted parts, `part` is the clause itself: `key`, `name`, `class`, `type`, `family`, declared `properties` (units and closed values), `members` (list items), `cites` (what this clause amends or refers to), `cited_by` (what amends or refers to it, each with its `rel_type`: `AMENDS` or `REFERS_TO`), and `versions` (earlier versions of the same clause, with `doc_version`); each row's `text` is cut to the clause's own span, so the text is the clause only. `document.status` is `current`, `superseded` or `retired` (a retired document is still read); a superseded one carries a `next` for the successor; an ambiguous name returns `candidates`, an unknown one `closest`; an empty result says whether the passages predate structure-aware splitting (`ingest embed-passages`) or the section is absent |
