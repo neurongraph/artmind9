@@ -20,7 +20,7 @@ commit series on its own branch, merged to master only when its plan is done.
 | P5 | Parts (split: **P5a** (`2026-12-12-schema-led-extraction-p5a-parts.md`, built 2026-12-12) = identifier keys, candidates, classification, keys, members; **P5b** (`2026-12-12-schema-led-extraction-p5b-citations-and-part-lookup.md`, built 2026-12-12) = part links, citations, `query part` identity + trim, title-like clause openers in `structure.py`) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations; **`artmind-query` skill**: when to use `query part` for clause text, history across versions and `AMENDS` ("what amended 12.3"), and listing questions ("all approval thresholds") answered from part entities by class / type / family rather than vector search. |
 | P6 | **Readers** (`2026-12-12-schema-led-extraction-p6-readers.md`, built 2026-12-12; study bugs F1-F3 folded in as Tasks 9-11) | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed; **`artmind-query` skill** (and its references) updated to match: stated vs inferred (reading the tag, "the documents state" vs "it appears", `--inferred`); presence and participation questions through the who / where / about / why roles and occasions, never named predicates (WENT_TO); occasions named by what happened, undated ones confined to their document, happenings by role; identity (narrator from the vocabulary, document-scoped names until promoted, described people linked only by same-as review, why `entity-resolve` can show a scoped twin); general phrasings ("obligations", "authority limits") mapped to type families. Lands before P9's benchmark runs, which measure it. |
 | P7 | Extraction check | §6.8, §13 | P4 | `artmind extraction check` (sampled reconstruction) and drop-log summary in a new `extraction` group. |
-| P8 | Schema rework | §11 | P1, P4, P5 | all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
+| P8 | Schema rework | §11 | P1, P4, P5 | **Before writing the P8 plan, stop and hold a design discussion with the user on joining undated occasion mentions to their dated twins (see "Carried forward from P6", first item); the user asked to be prompted (2026-12-12).** all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
 | P9 | Rollout and verification | §12, §13 | all | data-model bump with v1 read-only gate (C9); v2 vault procedure and carry-over commands; verification runs on banking, journal, contracts, fiction, sales against §13's pass lines (C10). |
 
 P2 and P3 can be built in parallel after P1 (different files). P6's role and family readers can start
@@ -184,6 +184,17 @@ numbered section; passages re-cut once on upgrade). The `artmind-query` skill ha
   before P6 relies on citation edges.
 
 ## Carried forward from P6 (built, 2026-12-12)
+
+- **P8, DESIGN DISCUSSION FIRST: undated occasions and their dated twins.** Prompt the user for this discussion
+  before planning P8 (user, 2026-12-12); do not design or build it alone. Facts from `kgx_bank_d`: a summary
+  document mentions a happening without its date ("the service was disabled", "Security counted 120"); spec §8.1
+  rightly leaves it undated, keyed by its document (`#d-…`). Its dated twin sits in another document (a timeline
+  row). Nothing joins them: the insights same-as detector pairs only within one date token, and
+  `sameas.identity_refusal` refuses a fold whose tokens differ, undated against a day included. Result: 2 counts show
+  as 7 assessments. Questions to settle: may an undated mention join a dated occasion at all, and on what evidence
+  (class, name similarity, shared case or `about` target, same participants); proposal for review or automatic;
+  does the joined fact take the twin's date, and what does the undated document's own validity mean then; how
+  counts per period and `happenings` treat the undated mentions meanwhile.
 
 P6 built the schema readers (`declares_roles`, `role_classes`, `family_classes_types`, `stated_predicate`), happenings
 by role and stated by default (`--inferred`), `role` / `derivation` / `part` on entity and pattern rows, the mart by role
