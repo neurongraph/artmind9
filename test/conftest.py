@@ -151,6 +151,9 @@ class _NullResult:
 
 class _NullSession:
     def run(self, cypher, **params):
+        from _neo4j_recorder import explain_check
+
+        explain_check(cypher)
         return _NullResult()
 
     def execute_write(self, fn, *args, **kwargs):
@@ -480,3 +483,54 @@ def _builtin_text2sql(monkeypatch):
     """Hermetic text2sql: never delegate to an installed sql-browser (artmind/sql_browser.py).
     Tests that exercise the delegation set ARTMIND_TEXT2SQL_ENGINE themselves."""
     monkeypatch.setenv("ARTMIND_TEXT2SQL_ENGINE", "builtin")
+
+
+@pytest.fixture(autouse=True)
+def _cypher_explain_check(monkeypatch):
+    """Opt-in (`ARTMIND_TEST_CYPHER_VAULT=<vault>`, `just dev-test-cypher <vault>`): every query a test
+    hands to a fake session (the recorders, `_NullSession`, a `MagicMock` session's `run`) is also
+    EXPLAINed on that vault's Neo4j, and a syntax error fails the test. EXPLAIN plans without running, so
+    the vault's data is never read or written. Off by default: the suite stays hermetic."""
+    import _neo4j_recorder as rec
+
+    if not os.environ.get(rec.EXPLAIN_VAULT_ENV):
+        yield
+        return
+    from unittest import mock
+
+    original = mock.NonCallableMock.__getattr__
+
+    def getattr_(self, name):
+        attr = original(self, name)
+        if name == "run" and isinstance(attr, mock.Mock) and not getattr(attr, "_explain_wrapped", False):
+            inner = attr.side_effect
+
+            def side_effect(*args, **kwargs):
+                if args:
+                    rec.explain_check(args[0])
+                if inner is None:
+                    return mock.DEFAULT
+                return inner(*args, **kwargs) if callable(inner) else next(iter([inner]))
+
+            if inner is None or callable(inner):
+                attr.side_effect = side_effect
+                attr._explain_wrapped = True
+        return attr
+
+    monkeypatch.setattr(mock.NonCallableMock, "__getattr__", getattr_)
+    start = len(rec.EXPLAIN_FAILURES)
+    yield
+    failures = rec.EXPLAIN_FAILURES[start:]
+    if failures:
+        pytest.fail("Cypher that Neo4j rejects:\n" + "\n\n".join(
+            f"{msg}\n--- query ---\n{q.strip()[:1500]}" for q, msg in failures), pytrace=False)
+
+
+def pytest_terminal_summary(terminalreporter):
+    """With the opt-in EXPLAIN check on, say how many distinct queries Neo4j parsed, so a run that
+    quietly checked nothing cannot pass for a clean one."""
+    import _neo4j_recorder as rec
+
+    if os.environ.get(rec.EXPLAIN_VAULT_ENV):
+        bad = sum(1 for e in rec._explained.values() if e)
+        terminalreporter.write_line(f"cypher explain check: {len(rec._explained)} distinct queries, {bad} rejected")

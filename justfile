@@ -95,6 +95,11 @@ dev-stop-daemons: (_free-port SERVE_PORT "artmind serve" "0") (_free-port CHAT_U
 dev-test:
     uv run --group dev pytest test/ -v -m "not slow_docling"
 
+# the hermetic suite, with every query the tests build also EXPLAINed on <vault>'s Neo4j (parse + plan,
+# never run: the vault's data is not read or written); a Cypher syntax error fails the test that built it
+dev-test-cypher vault:
+    ARTMIND_TEST_CYPHER_VAULT="{{vault}}" uv run --group dev pytest test/ -q -m "not slow_docling"
+
 # real-docling regression tests (slow): converts the pptx/pdf fixtures in test/data/docs
 dev-test-docling:
     env -u ANTHROPIC_BASE_URL uv run --group dev pytest test/ -v -m slow_docling

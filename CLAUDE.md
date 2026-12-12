@@ -237,6 +237,15 @@ mocked. That makes them fast and hermetic, but it means they:
 Unit tests are the right first check, but end-to-end behaviour needs a real invocation
 against a live Neo4j with `ARTMIND_NO_PROXY=1` (or a freshly restarted daemon).
 
+**Cypher syntax: `just dev-test-cypher <vault>`.** Tests that assert on fragments of a query's
+text pass for Cypher that Neo4j rejects (P7b's pilot found two). With `ARTMIND_TEST_CYPHER_VAULT`
+set, every query a test hands a fake session (`_neo4j_recorder.Recorder`, conftest's
+`_NullSession`, a `MagicMock` session's `run`) is also sent as `EXPLAIN` to that vault's Neo4j,
+which parses and plans it without running it, so the vault's data is never read or written. Only
+a syntax error fails the test; a missing parameter or label is the fake's doing. The run ends with
+`cypher explain check: N distinct queries, M rejected`. Run it with any local vault's Neo4j
+before pushing Cypher changes.
+
 **A mocked graph session answers every query successfully.** A bare `MagicMock()` session
 returns a truthy result for *any* Cypher, so a test passes identically whether the query
 matched the right node, the wrong node, or nothing at all — and an empty Neo4j `MATCH`
