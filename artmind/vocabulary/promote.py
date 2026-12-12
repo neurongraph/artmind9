@@ -56,7 +56,7 @@ def _read(path: Path, default):
 
 def find(domain: str, vocab: Vocabulary, schema: dict) -> list[Promotion]:
     """The promotions the staged observations of `domain` call for under `vocab`."""
-    from artmind import retime
+    from artmind import lifecycle_records, retime
     from artmind.schema_validate import class_admit, class_identity
 
     seen: dict[tuple[str, str], dict] = {}
@@ -64,6 +64,8 @@ def find(domain: str, vocab: Vocabulary, schema: dict) -> list[Promotion]:
         document = _read(folder / "document.json", {}) or {}
         if document.get("source_kind") in ("table", ingest.USER_CHAT_SOURCE_KIND):
             continue
+        if lifecycle_records.retired_in_working_tree(document.get("id")):
+            continue  # a retired document no longer vouches for a name
         for o in _read(folder / "observations.json", []) or []:
             if o.get("_scope") != "document" or o.get("_described") or o.get("_vocabulary_id"):
                 continue

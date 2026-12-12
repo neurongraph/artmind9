@@ -259,3 +259,13 @@ def test_the_hook_reports_a_failed_commit(voc_home, linking):
     _stage(voc_home, "note~bbb", _scoped("note~bbb", "Raj"))
     (warning,) = promote.run_hook("journal")
     assert "commit failed for 2 documents" in warning and "vocabulary rekey --domain journal" in warning
+
+
+def test_a_retired_document_does_not_count_towards_promotion(voc_home, linking, monkeypatch):
+    from artmind import lifecycle_records
+
+    _stage(voc_home, "note~aaa", _scoped("note~aaa", "Raj"))
+    _stage(voc_home, "note~bbb", _scoped("note~bbb", "Raj"))
+    monkeypatch.setattr(lifecycle_records, "retired_in_working_tree", lambda doc_id: doc_id == "note~bbb")
+    assert promote.find("journal", model.load("journal"), yaml.safe_load(
+        (voc_home / "schemas" / "journal_schema.yaml").read_text())) == []
