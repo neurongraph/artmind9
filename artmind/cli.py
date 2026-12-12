@@ -373,7 +373,7 @@ click.rich_click.MAX_WIDTH = 100
 click.rich_click.COMMAND_GROUPS = {
     "artmind": [
         {"name": "Domains", "commands": ["domains"]},
-        {"name": "Ingestion", "commands": ["ingest", "preprocess"]},
+        {"name": "Ingestion", "commands": ["ingest", "preprocess", "extraction"]},
         {"name": "Structured store", "commands": ["db", "mart"]},
         {"name": "Query", "commands": ["query", "catalogue", "retrieval", "views", "insights", "topic", "traces", "review"]},
         {"name": "Documents", "commands": ["docs"]},
@@ -434,6 +434,9 @@ click.rich_click.COMMAND_GROUPS = {
     ],
     "artmind catalogue": [
         {"name": "Cache", "commands": ["refresh"]},
+    ],
+    "artmind extraction": [
+        {"name": "Extraction check", "commands": ["drops", "check"]},
     ],
     "artmind retrieval": [
         {"name": "Retrieval eval", "commands": ["labels", "eval"]},
@@ -7019,6 +7022,99 @@ def retrieval_eval_cmd(file_path: Path | None, top_k: str,
     out = {"command": "retrieval eval", "run": str(run_path), "summary": run["summary"]}
     if compare_path:
         out["compare"] = runner.compare_runs(json.loads(compare_path.read_text(encoding="utf-8")), run)
+    _echo_json(out, compact)
+
+
+# ── artmind extraction ─────────────────────────────────────────────────────────
+
+
+@cli.group("extraction")
+def extraction_group() -> None:
+    """Measure what extraction kept (spec 2026-12-10 §6.8, §13).
+
+    `drops` summarises the drop log (what code rejected from the model's answers, per reason);
+    `check` is the sampled reconstruction check. Not proxied. Both read staging and logs/ only;
+    `check` sends sampled chunk text to the configured provider and keeps its runs private under
+    `<vault>/.artmind/logs/extraction-check/`.
+    """
+
+
+@extraction_group.command("drops")
+@click.option("--domain", required=True, help="Domain (a family root includes its children)")
+@click.option("--samples", type=click.IntRange(0, 50), default=0, show_default=True,
+              help="Items to show per reason (names the model wrote; off by default)")
+@compact_option
+def extraction_drops(domain: str, samples: int, compact: bool) -> None:
+    """Drop-log summary: per reason, its count, share of items and documents; reasons above 5 % warned."""
+    import paths
+    from artmind.extraction_check.drops import summarise_drops
+
+    _echo_json(summarise_drops(domain, kg_dir=paths.KG_DIR, logs_dir=paths.LOGS_DIR, samples=samples), compact)
+
+
+def _extraction_check_model() -> str:
+    from utils.functions import load_env, resolve_llm_model
+
+    return resolve_llm_model(load_env())
+
+
+#: Per-chunk keys that hold claim text; kept in the run file, never printed.
+_CHECK_PRIVATE_KEYS = ("written", "judged")
+
+
+@extraction_group.command("check")
+@click.option("--domain", required=True, help="Domain (a family root includes its children)")
+@click.option("--sample", "sample_size", type=click.IntRange(1, 500), default=30, show_default=True,
+              help="Chunks to sample")
+@click.option("--seed", type=int, default=0, show_default=True, help="Sampling seed (same seed, same chunks)")
+@click.option("--sampleFrom", "sample_from", type=click.Path(path_type=Path), default=None,
+              help="An earlier run: sample only chunks with the same text (compare two vaults)")
+@click.option("--compare", "compare_path", type=click.Path(path_type=Path), default=None,
+              help="An earlier run to diff the summary against")
+@click.option("--dryRun", "dry_run", is_flag=True, default=False,
+              help="Show the sample, call count and cost estimate; make no call, write nothing")
+@compact_option
+def extraction_check(domain: str, sample_size: int, seed: int, sample_from: Path | None,
+                     compare_path: Path | None, dry_run: bool, compact: bool) -> None:
+    """Reconstruction check: a model writes each sampled chunk's claims from what was extracted
+    from it; a judge reports the share of the chunk's claims, roles and dates recovered."""
+    import paths
+    from artmind.extraction_check import runner, sample
+    from artmind.extraction_check.drops import summarise_drops
+
+    try:
+        only = runner.sample_shas(runner.load_run(sample_from)) if sample_from else None
+        before = runner.load_run(compare_path) if compare_path else None
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    eligible = sample.eligible_chunks(domain, kg_dir=paths.KG_DIR)
+    rows = sample.pick(eligible, sample_size, seed, only_shas=only)
+    for r in rows:
+        r["neighbourhood"] = sample.neighbourhood(Path(r["folder"]), r["chunk_id"])
+    model = _extraction_check_model()
+    warnings = ["sends the sampled chunk text to the configured provider"]
+    if not rows:
+        warnings.append(f"{domain}: no chunk to check" + (" with the same text as --sampleFrom" if only is not None else ""))
+    head = {"domain": domain, "seed": seed, "warnings": warnings,
+            "sample": {"requested": sample_size, "eligible": len(eligible), "chunks": len(rows)}}
+    if dry_run:
+        _echo_json({**head, "dry_run": True,
+                    "chunks": [{"chunk_id": r["chunk_id"], "doc_id": r["doc_id"], "domain": r["domain"],
+                                "facts": len(r["neighbourhood"]["entities"]) + len(r["neighbourhood"]["relationships"])}
+                               for r in rows],
+                    "llm": runner.plan_check(rows, model=model, cache_dir=runner.cache_dir())}, compact)
+        return
+    run = runner.run_check(rows, llm=runner.default_llm(model), model=model, cache_dir=runner.cache_dir())
+    run.update({"domain": domain, "seed": seed, "sample": head["sample"]})
+    path = runner.write_run(run)
+    drops = summarise_drops(domain, kg_dir=paths.KG_DIR, logs_dir=paths.LOGS_DIR)
+    warnings += [c["chunk_id"] + ": " + c["failed"] for c in run["chunks"] if "failed" in c]
+    warnings += drops["warnings"]
+    out = {**head, "run": str(path), "model": model, "summary": run["summary"],
+           "chunks": [{k: v for k, v in c.items() if k not in _CHECK_PRIVATE_KEYS} for c in run["chunks"]],
+           "drops": {k: v for k, v in drops.items() if k != "warnings"}}
+    if before is not None:
+        out["compare"] = runner.compare_runs(before, run)
     _echo_json(out, compact)
 
 
