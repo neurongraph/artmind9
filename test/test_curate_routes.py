@@ -232,3 +232,67 @@ def test_mart_batch_refuses_a_bad_op(client, monkeypatch):
     monkeypatch.setattr(curate_routes, "_mart_declaration", lambda d: "decl")
     r = client.post("/api/curate/mart/batch", json={"domain": "demo", "ops": [{"action": "nuke", "id": "a"}]})
     assert r.status_code == 400
+
+
+# ── P7b: twin proposals and link groups ──────────────────────────────
+T1 = "Review call|MEETING|demo.one"
+T2 = "Review call~2026-07-02|MEETING|demo.one"
+
+
+def test_classify_uses_link_mode_for_same_class_twins():
+    row = curate_routes.classify_proposal({**prop("t", T2, [T2, T1]), "mode": "link"})
+    assert row["action"] == "link" and row["mode"] == "link"
+
+
+def test_classify_merge_mode_keeps_class_domain_rule():
+    row = curate_routes.classify_proposal({**prop("m", A, [A, B]), "mode": "merge"})
+    assert row["action"] == "merge" and row["mode"] == "merge"
+    row = curate_routes.classify_proposal({**prop("m2", A, [A, C]), "mode": "merge"})
+    assert row["action"] == "link" and row["mode"] == "merge"
+    assert curate_routes.classify_proposal(prop("old", A, [A, B]))["mode"] == "merge"
+
+
+def test_link_groups_listed(client, monkeypatch):
+    monkeypatch.setattr(curate_routes, "_link_groups", lambda: [[T2, T1], ["X~2026|MEETING|demo.two", "X|MEETING|demo.two"]])
+    body = client.get("/api/curate/sameas/links", params={"domain": "demo.one"}).json()
+    assert len(body["rows"]) == 1
+    row = body["rows"][0]
+    assert row["canonical"]["name"] == "Review call~2026-07-02" and row["canonical"]["class"] == "MEETING"
+    assert [m["key"] for m in row["members"]] == [T1]
+
+
+def test_unlink_dry_run_and_real(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(curate_routes, "_unlink",
+                        lambda member, dry_run: calls.append((member, dry_run)) or
+                        {"member": member, "effect": {"summary": "Unlink"}})
+    r = client.post("/api/curate/sameas/unlink", json={"member": T1, "dry_run": True})
+    assert r.status_code == 200 and r.json()["effect"] == {"summary": "Unlink"}
+    client.post("/api/curate/sameas/unlink", json={"member": T1, "dry_run": False})
+    assert calls == [(T1, True), (T1, False)]
+
+
+def test_unlink_error_is_400(client, monkeypatch):
+    def boom(member, dry_run):
+        raise ValueError("not a member of a link group")
+    monkeypatch.setattr(curate_routes, "_unlink", boom)
+    r = client.post("/api/curate/sameas/unlink", json={"member": T1})
+    assert r.status_code == 400 and "not a member" in r.json()["detail"]
+
+
+def test_unlink_library_dry_run_writes_nothing(monkeypatch):
+    from artmind import same_as
+    from artmind import sameas
+    seen = []
+    monkeypatch.setattr(same_as, "load_groups", lambda *a, **k: [[sameas._parse_key(T2), sameas._parse_key(T1)]])
+    monkeypatch.setattr(same_as, "link_canonicals", lambda *a, **k: {sameas._parse_key(T2)})
+    monkeypatch.setattr(same_as, "save_groups", lambda *a, **k: seen.append("save"))
+    out = curate_routes._unlink(T1, True)
+    assert seen == [] and out["effect"]["summary"]
+
+
+def test_curate_js_uses_no_inner_html():
+    from pathlib import Path
+    js = Path(curate_routes.__file__).parent.joinpath("static", "curate.js").read_text()
+    assert "innerHTML" not in js
+    assert "/api/curate/sameas/unlink" in js and "/api/curate/sameas/links" in js

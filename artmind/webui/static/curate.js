@@ -109,6 +109,7 @@ function curRowNode(row) {
   const head = el("div");
   head.appendChild(el("strong", null, row.members.map((m) => m.name).join("  =  ")));
   head.appendChild(el("span", `curate-badge ${row.action}`, row.action === "merge" ? "Merge" : "Link"));
+  if (row.mode === "link") head.appendChild(el("span", "curate-badge", "twin"));
   if (row.status !== "open") head.appendChild(el("span", "curate-badge", row.status));
   main.appendChild(head);
   main.appendChild(el("div", "dash-note", `canonical: ${row.canonical} · ${row.source} · ${row.reason}`));
@@ -133,6 +134,7 @@ async function curLoadSameAs() {
     const ask = `Review the ${curRows.length} same-as proposals${domain ? ` in ${domain}` : ""} and suggest decisions with reasons`;
     document.getElementById("curate-ask").href = `/?ask=${encodeURIComponent(ask)}`;
     await curLoadOverview();
+    await curLoadLinks();
   } catch (err) { curStatusEl.textContent = `Failed to load: ${err.message}`; }
 }
 
@@ -157,6 +159,35 @@ async function curPreviewAndConfirm(path, body, label, onDone) {
     });
     curPreviewEl.appendChild(go);
   } catch (err) { curPreviewEl.appendChild(el("p", "dash-note", `Preview failed: ${err.message}`)); }
+}
+
+// Linked twins: link-mode groups of same_as.yaml, one Unlink button per member (dry run, then Confirm).
+async function curLoadLinks() {
+  const holder = document.getElementById("curate-links");
+  if (!holder) return;
+  try {
+    const q = new URLSearchParams();
+    if (curDomainEl.value) q.set("domain", curDomainEl.value);
+    const { rows } = await api(`/api/curate/sameas/links?${q}`);
+    holder.replaceChildren(el("h4", null, "Linked twins"));
+    if (!rows.length) holder.appendChild(el("p", "dash-note", "No linked twins."));
+    for (const g of rows) {
+      const box = el("div", "curate-row");
+      box.appendChild(el("strong", null, `${g.canonical.name} (${g.canonical.class}, ${g.canonical.domain})`));
+      for (const m of g.members) {
+        const line = el("div");
+        line.appendChild(el("span", null, `${m.name} · ${m.domain} `));
+        const btn = el("button", "btn-secondary", "Unlink");
+        btn.type = "button";
+        btn.addEventListener("click", () => curPreviewAndConfirm(
+          "/api/curate/sameas/unlink", { member: m.key }, `Unlink ${m.name}`,
+          async () => { curClearPreview(); await curLoadLinks(); curStatusEl.textContent = `Unlinked ${m.name}`; }));
+        line.appendChild(btn);
+        box.appendChild(line);
+      }
+      holder.appendChild(box);
+    }
+  } catch (err) { holder.replaceChildren(el("p", "dash-note", `Linked twins failed to load: ${err.message}`)); }
 }
 
 curApproveBtn.addEventListener("click", () => {

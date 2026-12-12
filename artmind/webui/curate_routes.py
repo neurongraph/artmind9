@@ -30,15 +30,18 @@ def domain_matches(member_domain: str, wanted: str) -> bool:
 
 def classify_proposal(proposal: dict) -> dict:
     """Row for the pane: parsed members and Merge/Link, as `sameas._plan_group` decides it
-    at approve time (spec §2.2): merge when members share class and domain, else link."""
+    at approve time (spec §2.2): a `mode: link` proposal is a link; a merge-mode one is a merge when
+    members share class and domain, else a link."""
     members = [parse_member(m) for m in proposal.get("members") or []]
+    mode = proposal.get("mode") or "merge"
     same = len({(m["class"], m["domain"]) for m in members}) <= 1
+    action = "link" if mode == "link" else ("merge" if same else "link")
     return {
         "id": proposal.get("id"), "canonical": proposal.get("canonical"), "members": members,
         "reason": proposal.get("reason") or "", "source": proposal.get("source") or "",
         "status": proposal.get("status"), "detected_at": proposal.get("detected_at"),
         "resolution_reason": proposal.get("resolution_reason"),
-        "class": members[0]["class"] if members else "", "action": "merge" if same else "link",
+        "class": members[0]["class"] if members else "", "action": action, "mode": mode,
     }
 
 
@@ -56,6 +59,16 @@ def _proposal(pid):
 def _approve_many(ids, canonical, dry_run):
     from artmind import sameas
     return sameas.approve_many(ids, canonical=canonical, dry_run=dry_run)
+
+
+def _link_groups() -> list:
+    from artmind import same_as
+    return [[same_as.key_string(k) for k in g] for g in same_as.load_link_groups()]
+
+
+def _unlink(member, dry_run):
+    from artmind import sameas
+    return sameas.unlink(member, dry_run=dry_run)
 
 
 def _reject(pid, reason, dry_run):
@@ -105,6 +118,11 @@ def _run_sweep() -> dict:
 class ApproveRequest(BaseModel):
     ids: list[str]
     canonical: str | None = None
+    dry_run: bool = True
+
+
+class UnlinkRequest(BaseModel):
+    member: str
     dry_run: bool = True
 
 
@@ -394,6 +412,23 @@ def register_curate_routes(app: FastAPI) -> FastAPI:
         if source:
             rows = [r for r in rows if r["source"] == source]
         return {"status": status, "rows": rows}
+
+    @app.get("/api/curate/sameas/links")
+    async def sameas_links(domain: str = ""):
+        rows = []
+        for group in await asyncio.to_thread(_link_groups):
+            canonical, members = parse_member(group[0]), [parse_member(k) for k in group[1:]]
+            if domain and not any(domain_matches(m["domain"], domain) for m in [canonical, *members]):
+                continue
+            rows.append({"canonical": canonical, "members": members})
+        return {"rows": rows}
+
+    @app.post("/api/curate/sameas/unlink", dependencies=[Depends(data_model_gate)])
+    async def sameas_unlink(req: UnlinkRequest):
+        try:
+            return await asyncio.to_thread(_unlink, req.member, req.dry_run)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.get("/api/curate/sameas/{pid}/evidence")
     async def sameas_evidence(pid: str):
