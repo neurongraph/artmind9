@@ -310,6 +310,18 @@ def test_a_label_names_the_staged_id_of_its_owner(run_extract):
     assert by_name["joy"]["_label_of"].startswith(result.file_result["artmind_id"])
 
 
+def test_a_label_relationship_is_staged_between_staged_ids(run_extract):
+    result = run_extract(NOTE, call1={
+        "mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}],
+        "labels": [{"class": "EMOTION", "value": "joy", "of": 1, "span": "Mara"}]})
+    chunk = _chunk_json(result)
+    by_name = {e["name"]: e for e in chunk["entities"]}
+    feels = [r for r in chunk["relationships"] if r["rel_type"] == "FEELS"]
+    assert [(r["source_id"], r["target_id"], r["_derivation"]) for r in feels] == \
+        [(by_name["Mara Quill"]["id"], by_name["joy"]["id"], "stated")]
+    assert all("_label_of" not in o for o in result.observations)
+
+
 def test_proposed_and_described_names_are_scoped_to_the_document(run_extract):
     text = "Mara met a man in a grey suit and Pell Rowan at the harbour."
     result = run_extract(text, call1={

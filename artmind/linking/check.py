@@ -147,6 +147,10 @@ def check_links(answers: list, chunk_text: str, schema: dict, candidates, *, anc
                     ent["_label_of"] = target["id"]
             ent["id"] = f"{prefix}l{len(entities) + 1}"
             entities.append(ent)
+            if ent.get("_label_of"):
+                edge = _label_edge(target, ent, raw, schema, text_n, drops)
+                if edge is not None:
+                    edges.append(edge)
         occasions: dict[str, dict] = {}
         pending_roles = []
         for raw in _list(answer.get("occasions"), drops):
@@ -186,6 +190,29 @@ def check_links(answers: list, chunk_text: str, schema: dict, candidates, *, anc
         entities.extend(mentions.values())
         entities.extend(occasions.values())
     return entities, edges, drops
+
+
+def _label_edge(owner: dict, label: dict, raw: dict, schema: dict, text_n: str, drops: Drops) -> dict | None:
+    """The one relationship the schema declares between the label's class and its owner's
+    (either side); none or several is a drop."""
+    types = schema.get("entity_types") or {}
+    found: dict[str, tuple[dict, dict, str | None]] = {}
+    for src, dst in ((owner, label), (label, owner)):
+        decl = types.get(src["entity_class"])
+        targets = decl.get("relates_to") if isinstance(decl, dict) else None
+        for entry in relationship_entries(targets.get(dst["entity_class"]) if isinstance(targets, dict) else None):
+            found.setdefault(entry.name, (src, dst, entry.role))
+    item = f"{owner['entity_class']}-{label['entity_class']}"
+    if not found:
+        drops.add("undeclared_relationship", item=item)
+        return None
+    if len(found) > 1:
+        drops.add("ambiguous_relationship", item=item)
+        return None
+    (name, (src, dst, role)), = found.items()
+    span = normalise(str(raw.get("span") or ""))
+    derivation = "stated" if span and occurs(span, text_n) else "inferred"
+    return _edge(src, dst, name, role, derivation, label["context"][0] if label["context"] else "")
 
 
 def _key(value, prefix: str) -> str:
