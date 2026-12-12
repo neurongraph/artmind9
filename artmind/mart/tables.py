@@ -26,6 +26,21 @@ def _time_row(day: str, periods: list[dict]) -> dict:
             "year": str(d.year), "period": names[0] if names else None}
 
 
+def _schema_family(decl, cls, value) -> str | None:
+    """The family the schema's `types:` map gives a class's type; with no class (a type row), the one family every
+    declaring class agrees on."""
+    from artmind.schema_validate import type_key
+
+    fams = getattr(decl, "schema_families", None) or {}
+    key = type_key(value) if value not in (None, "") else None
+    if key is None:
+        return None
+    if cls is not None:
+        return (fams.get(cls) or {}).get(key)
+    found = {m[key] for m in fams.values() if key in m}
+    return next(iter(found)) if len(found) == 1 else None
+
+
 def assemble(decl, happenings, mentions, bridges, recs, periods, *, members, same_chunk=None) -> dict[str, list[dict]]:
     """`bridges`: edge rows (`graph.bridges`). With `from_properties` / `same_chunk` declared on a dimension, a fact's
     members also come from its properties and its chunks (`links.link_all`, spec 2026-11-19); the fact's one
@@ -39,20 +54,23 @@ def assemble(decl, happenings, mentions, bridges, recs, periods, *, members, sam
     for b in linked:
         role = str(b.get("role") or "").lower()
         if b["member_class"] == decl.person.entity_class:
-            bridge_person.append({"entity_key": b["fact_key"], "person_key": b["member_key"], "role": role})
+            bridge_person.append({"entity_key": b["fact_key"], "person_key": b["member_key"], "role": role,
+                                  "derivation": b.get("derivation") or "stated"})
         elif b["member_class"] == decl.place.entity_class:
-            bridge_place.append({"entity_key": b["fact_key"], "place_key": b["member_key"], "role": role})
+            bridge_place.append({"entity_key": b["fact_key"], "place_key": b["member_key"], "role": role,
+                                 "derivation": b.get("derivation") or "stated"})
             place_of.setdefault(b["fact_key"], b["member_key"])
 
     def place_levels(key):
         return (recs.get(("place", key)) or {}).get("levels") or {}
 
-    def family(value, name=None):
+    def family(value, name=None, cls=None):
         by_name = decl.type.family_by_name(name) if name else None
         if by_name:
             return by_name
         rec = recs.get(("type", f"type:{str(value or '').lower()}"))
-        return (rec or {}).get("levels", {}).get("family") or decl.type.family_of(value)
+        found = (rec or {}).get("levels", {}).get("family") or decl.type.family_of(value)
+        return found or _schema_family(decl, cls, value)
 
     place_types = {p["key"]: (p.get("props") or {}).get("place_type") for p in members.get(decl.place.entity_class, [])}
 
@@ -64,9 +82,9 @@ def assemble(decl, happenings, mentions, bridges, recs, periods, *, members, sam
         pk = place_of.get(h["key"])
         fact_happening.append({
             "entity_key": h["key"], "name": h.get("name"), "class": h.get("class"), "date": _day(h.get("date")),
-            "type": h.get("type"), "type_family": family(h.get("type"), h.get("name")), "place_key": pk,
+            "type": h.get("type"), "type_family": family(h.get("type"), h.get("name"), h.get("class")), "place_key": pk,
             "home_away": ha(pk), "participants": [str(x) for x in (h.get("participants") or [])],
-            "outcome": h.get("outcome"), "first_mention": _day(h.get("first")), "last_mention": _day(h.get("last")),
+            "outcome": h.get("outcome"), "derivation": h.get("derivation") or "stated", "first_mention": _day(h.get("first")), "last_mention": _day(h.get("last")),
             "mention_count": len(h.get("obs") or []), "observation_ids": list(h.get("obs") or []),
             "chunk_ids": list(h.get("chunks") or []), "doc_ids": list(h.get("docs") or [])})
     fact_mention = []
@@ -74,8 +92,8 @@ def assemble(decl, happenings, mentions, bridges, recs, periods, *, members, sam
         pk = place_of.get(m["entity_key"])
         fact_mention.append({
             "observation_id": m["id"], "entity_key": m["entity_key"], "class": m.get("class"),
-            "date": _day(m.get("date")), "type": m.get("type"), "type_family": family(m.get("type")),
-            "place_key": pk, "home_away": ha(pk),
+            "date": _day(m.get("date")), "type": m.get("type"), "type_family": family(m.get("type"), None, m.get("class")),
+            "derivation": m.get("derivation") or "stated", "place_key": pk, "home_away": ha(pk),
             "doc_id": m.get("doc_id"), "chunk_id": m.get("chunk_id"), "sentence": m.get("sentence")})
     dim_person = [{"person_key": p["key"], "name": (p.get("props") or {}).get("name"),
                    "aliases": [str(a) for a in ((p.get("props") or {}).get("aliases") or [])],

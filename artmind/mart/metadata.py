@@ -39,6 +39,8 @@ _WHOLE_DESCRIPTION = {
             "Its parts are in {fw}.",
     "life_event": "Every row is already one life event (a death, a wedding, a birth and its rites); "
                   "its parts are in {fw}."}
+DERIVATION_RULE = ("Filter derivation <> 'inferred' (on fact_happening, fact_mention, bridge_person, bridge_place) "
+                   "unless the question asks for inferred facts: an inferred row is a guess the text did not state.")
 _SYNONYMS = {"family": ["relative", "relatives", "kin"], "away": ["trip", "travel", "outside home"]}
 
 
@@ -96,7 +98,8 @@ def write(domain: str, tables: dict[str, list[dict]]):
             "mention": f"one dated mention of a thing: a row of {v('fact_mention')}; count these for trends",
             **{f"{k[len('whole_'):]}": f"a row of {v(k)}; its parts are in {v('fact_whole')}"
                for k in tables if k.startswith("whole_")}},
-        "rules": ["Always select the evidence columns (observation_ids, chunk_ids, doc_ids, or observation_id, "
+        "rules": [DERIVATION_RULE,
+                  "Always select the evidence columns (observation_ids, chunk_ids, doc_ids, or observation_id, "
                   "chunk_id, doc_id) so every answer can be cited.",
                   f"Count happenings in {v('fact_happening')}; count how often or per period in {v('fact_mention')}.",
                   *[f"For a question about {k.replace('_', ' ')}s, select rows of {v('whole_' + k)}: each is "

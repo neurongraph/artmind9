@@ -13,6 +13,16 @@ def _generation(domains) -> int:
         return sum(generations(session, list(domains)).values())
 
 
+def _part_classes(decl) -> list[str]:
+    from artmind.parts.classify import part_classes
+    from artmind.schema_validate import family_schema
+
+    try:
+        return part_classes(family_schema(decl.domain))
+    except Exception:  # an unreadable schema: no part filter (`mart validate` reports the schema)
+        return []
+
+
 def assemble_all(decl, domains) -> dict[str, list[dict]]:
     classes = sorted(set(decl.happening_classes))
     members = {decl.person.entity_class: mart_graph.members(domains, decl.person.entity_class),
@@ -20,7 +30,8 @@ def assemble_all(decl, domains) -> dict[str, list[dict]]:
     dim_props = sorted({p for dim in (decl.person, decl.place) for props in dim.from_properties.values() for p in props})
     happen = mart_graph.happenings(domains, classes, dim_props)
     mention = mart_graph.mentions(domains, decl.mention_classes)
-    bridge = mart_graph.bridges(domains, classes, [decl.person.entity_class, decl.place.entity_class])
+    bridge = mart_graph.bridges(domains, classes, [decl.person.entity_class, decl.place.entity_class],
+                                _part_classes(decl))
     same = {dim.entity_class: mart_graph.same_chunk_members(domains, classes, dim.entity_class)
             for dim in (decl.person, decl.place) if dim.same_chunk}
     recs = records.load_dimensions(decl.domain)

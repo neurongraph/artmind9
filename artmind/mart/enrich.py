@@ -15,7 +15,7 @@ def _undecided(existing, dimension, key):
 def enrich(decl, domains, *, dry_run: bool, use_llm: bool, llm=None, limit: int | None = None,
            dimensions: tuple | list | None = None) -> dict:
     existing = records.load_dimensions(decl.domain, include_proposed=True)
-    word_list = words.load(decl.person.words or "kinship")
+    word_list = words.load_with_vocabulary(decl.person.words or "kinship", decl.domain, decl.person.entity_class)
     decided: dict[str, dict[str, int]] = {}
     pending: list[dict] = []
 

@@ -14,7 +14,7 @@ class MartDeclarationError(ValueError):
 
 @dataclass
 class PersonDim:
-    entity_class: str = "PERSON"
+    entity_class: str = "PERSON"  # legacy: removed in P8 (default for a schema that declares no roles)
     seed_property: str | None = None
     words: str | None = None
     collectives: dict[str, list[str]] = field(default_factory=dict)  # "children" -> [person names]
@@ -26,7 +26,7 @@ class PersonDim:
 
 @dataclass
 class PlaceDim:
-    entity_class: str = "LOCATION"
+    entity_class: str = "LOCATION"  # legacy: removed in P8 (default for a schema that declares no roles)
     seed_property: str | None = None
     seed_edges: list[str] = field(default_factory=list)
     from_properties: dict[str, list[str]] = field(default_factory=dict)
@@ -84,6 +84,12 @@ class MartDeclaration:
     wholes: dict[str, Whole]
     raw: dict
     away_place_types: list[str] = field(default_factory=list)
+    #: {class: {type_key: family}} read from the schema (spec 2026-12-10 §7.5); the declaration's own
+    #: `dimensions.type.families` stays an override.
+    schema_families: dict[str, dict[str, str]] = field(default_factory=dict)
+    #: Set by `resolve_from_schema`: why a dimension class could not be chosen, and softer notes.
+    dimension_errors: list[str] = field(default_factory=list)
+    dimension_warnings: list[str] = field(default_factory=list)
 
 
 def declaration_path(domain: str):
@@ -95,6 +101,41 @@ def _from_properties(dim: dict) -> dict[str, list[str]]:
     if not isinstance(raw, dict):
         raise MartDeclarationError("from_properties must map a fact class to a list of property names")
     return {str(c): [str(p) for p in (v if isinstance(v, list) else [v]) if p] for c, v in raw.items()}
+
+
+def resolve_from_schema(decl: MartDeclaration, schema: dict, person_given: bool = True,
+                        place_given: bool = True) -> MartDeclaration:
+    """Fill what the schema declares (P6 spec §9.1): a dimension whose `class:` the declaration omits takes the
+    schema's `who` / `where` role class (one: it; several: an error naming them; none: the legacy default with
+    a warning), and the type families the schema's `types:` maps declare. A schema declaring no roles changes
+    nothing. Pure; mutates and returns `decl`."""
+    from artmind.schema_validate import class_types, declares_roles, role_classes, type_key, type_family
+
+    types = (schema or {}).get("entity_types") if isinstance(schema, dict) else None
+    types = types if isinstance(types, dict) else {}
+    decl.schema_families = {}
+    for cls, cdecl in types.items():
+        fams = {type_key(t): f for t in class_types(cdecl) if (f := type_family(cdecl, t))}
+        if fams:
+            decl.schema_families[cls] = fams
+    decl.dimension_errors, decl.dimension_warnings = [], []
+    if not declares_roles(schema):
+        return decl  # legacy: removed in P8
+    for label, dim, given, role in (("person", decl.person, person_given, "who"),
+                                    ("place", decl.place, place_given, "where")):
+        if given:
+            continue
+        found = role_classes(schema, role)
+        if len(found) == 1:
+            dim.entity_class = found[0]
+        elif len(found) > 1:
+            decl.dimension_errors.append(
+                f"dimensions.{label}.class: the schema has several `{role}` role classes ({', '.join(found)}); "
+                f"name one with `class:`")
+        else:
+            decl.dimension_warnings.append(
+                f"dimensions.{label}.class: the schema declares no `{role}` role class; using {dim.entity_class}")  # legacy: removed in P8
+    return decl
 
 
 def load_declaration(domain: str) -> MartDeclaration | None:
@@ -122,7 +163,7 @@ def load_declaration(domain: str) -> MartDeclaration | None:
             anchor=w.get("anchor"), match=list(w.get("match") or []),
             window_gap_days=(w.get("window") or {}).get("grows_while_gap_days"))
     facts = data.get("facts") or {}
-    return MartDeclaration(
+    decl = MartDeclaration(
         domain=data.get("domain") or domain, version=int(data.get("version") or 1),
         home_city=(data.get("home") or {}).get("city"),
         happening_classes=list(facts.get("happening") or []), mention_classes=list(facts.get("mention") or []),
@@ -138,6 +179,13 @@ def load_declaration(domain: str) -> MartDeclaration | None:
                      {k: list(v or []) for k, v in (typ.get("families_by_name") or {}).items()}),
         wholes=wholes, raw=data,
         away_place_types=[str(x).lower() for x in ((data.get("home") or {}).get("away_place_types") or [])])
+    try:
+        from artmind.schema_validate import family_schema
+
+        schema = family_schema(domain)
+    except Exception:  # an unreadable schema leaves the declaration as written; `mart validate` reports it
+        schema = {}
+    return resolve_from_schema(decl, schema, "class" in person, "class" in place)
 
 
 def validate_declaration(decl: MartDeclaration, schema: dict) -> tuple[list[str], list[str]]:
@@ -154,12 +202,15 @@ def validate_declaration(decl: MartDeclaration, schema: dict) -> tuple[list[str]
                      ("dimensions.place.class", decl.place.entity_class)):
         if c not in classes:
             errors.append(f"{label}: class {c!r} is not in the domain schema")
+    errors.extend(decl.dimension_errors)
+    warnings.extend(decl.dimension_warnings)
     for fam in decl.type.families_by_name:
         if fam not in decl.type.families:
             errors.append(f"dimensions.type.families_by_name: {fam!r} is not declared under dimensions.type.families")
     for kind, w in decl.wholes.items():
+        schema_fams = {f for m in decl.schema_families.values() for f in m.values()}
         for fam in w.families:
-            if fam not in decl.type.families:
+            if fam not in decl.type.families and fam not in schema_fams:
                 errors.append(f"wholes.{kind}: type_family {fam!r} is not declared under dimensions.type.families")
         if w.source != "happening":
             errors.append(f"wholes.{kind}: `from` must be `happening`")

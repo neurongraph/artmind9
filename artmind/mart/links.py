@@ -14,6 +14,9 @@ from __future__ import annotations
 
 import re
 
+#: The edge roles that link a member to a fact (spec 2026-12-10 §7.4): `who` the person dimension, `where` the place.
+EDGE_ROLE_BY_DIM = {"person": "who", "place": "where"}
+
 #: A person's name needs this many characters to match by text (`_people` has always used 4); a place's name is
 #: matched whole, so a short one ("Goa") is fine.
 MIN_PERSON_NAME = 4
@@ -83,7 +86,7 @@ def link_all(facts: list[dict], edges: list[dict], same_chunk: dict[str, list[di
              members: dict[str, list[dict]]) -> list[dict]:
     """Bridge rows `{fact_key, member_key, member_class, role}` for every fact and both dimensions.
 
-    `facts`: `{key, class, dim_props: {property name: value}}`. `edges`: `graph.bridges()` rows.
+    `facts`: `{key, class, dim_props: {property name: value}}`. `edges`: `graph.bridges()` rows (`edge_role`: the edge's declared role, absent for a role-less edge; `derivation`).
     `same_chunk`: per dimension class, `{fact_key, member_key}` rows from the fact's chunks.
     `person` / `place`: the declaration's dimensions (`from_properties`, `same_chunk`, `collectives`).
     `members`: per dimension class, `graph.members()` rows.
@@ -92,15 +95,26 @@ def link_all(facts: list[dict], edges: list[dict], same_chunk: dict[str, list[di
     dims = ((person, MIN_PERSON_NAME), (place, MIN_PLACE_NAME))
     seen: set[tuple] = set()
 
-    def add(fact_key, member_key, member_class, role):
+    def add(fact_key, member_key, member_class, role, derivation=None):
         k = (fact_key, member_key)
         if k not in seen:
             seen.add(k)
-            out.append({"fact_key": fact_key, "member_key": member_key, "member_class": member_class, "role": role})
+            out.append({"fact_key": fact_key, "member_key": member_key, "member_class": member_class, "role": role,
+                        "derivation": derivation or "stated"})
 
     for e in edges:
-        if e.get("member_class") in (person.entity_class, place.entity_class):
-            add(e["fact_key"], e["member_key"], e["member_class"], e.get("role"))
+        if str(e.get("rel_type") or e.get("role") or "").upper() == "HAS_MEMBER":
+            continue
+        edge_role = e.get("edge_role")
+        mc = e.get("member_class")
+        if edge_role:
+            # a role-bearing edge links by its role, whatever its rel_type
+            wanted = ((person, "who"), (place, "where"))
+            if not any(mc == dim.entity_class and edge_role == role for dim, role in wanted):
+                continue
+            add(e["fact_key"], e["member_key"], mc, edge_role, e.get("derivation"))
+        elif mc in (person.entity_class, place.entity_class):  # legacy: removed in P8 (a role-less edge)
+            add(e["fact_key"], e["member_key"], mc, e.get("role"), e.get("derivation"))
     edged = {(b["fact_key"], b["member_class"]) for b in out}
     for dim, min_len in dims:
         names = _index(members.get(dim.entity_class) or [], min_len)

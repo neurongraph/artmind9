@@ -24,7 +24,8 @@ def test_assemble_all_tables():
     assert fh["type_family"] == "trip" and fh["place_key"] == "l1" and fh["home_away"] == "away"
     assert fh["observation_ids"] == ["o1"] and fh["chunk_ids"] == ["c1"]
     assert t["fact_mention"][0]["entity_key"] == "e1" and t["fact_mention"][0]["home_away"] == "away"
-    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "participates_in"}]
+    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "participates_in",
+                                   "derivation": "stated"}]
     assert t["dim_place"][0]["country"] == "C" and t["dim_person"][0]["group"] == "family"
     assert t["dim_time"][0] == {"date": "2025-03-02", "week": "2025-W09", "month": "2025-03", "quarter": "2025-Q1",
                                 "year": "2025", "period": "Spring fest"}
@@ -52,7 +53,8 @@ def test_a_fact_with_no_edge_gets_its_place_from_a_declared_property():
                         MENTION, [], RECORDS, PERIODS, members=PLACE_MEMBERS)
     fh = t["fact_happening"][0]
     assert fh["place_key"] == "l1" and fh["home_away"] == "away"
-    assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "property:location"}]
+    assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "property:location",
+                                 "derivation": "stated"}]
     assert t["fact_mention"][0]["place_key"] == "l1"
 
 
@@ -72,12 +74,14 @@ def test_same_chunk_places_only_when_declared():
     on = tables.assemble(_links_decl(same_chunk=True), _no_edge_happening(), MENTION, [], RECORDS, PERIODS,
                          members=PLACE_MEMBERS, same_chunk=same)
     assert on["fact_happening"][0]["place_key"] == "l2"
-    assert on["bridge_place"] == [{"entity_key": "e1", "place_key": "l2", "role": "same_chunk"}]
+    assert on["bridge_place"] == [{"entity_key": "e1", "place_key": "l2", "role": "same_chunk", "derivation": "stated"}]
 
 
 def test_old_declarations_keep_todays_bridges():
     t = tables.assemble(DECL, HAPPEN, MENTION, BRIDGE, RECORDS, PERIODS,
                         members={"PERSON": [{"key": "p1", "props": {"name": "A"}}],
                                  "LOCATION": [{"key": "l1", "props": {"name": "Park"}}]})
-    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "participates_in"}]
-    assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "occurs_at"}]
+    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "participates_in",
+                                   "derivation": "stated"}]
+    assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "occurs_at",
+                                 "derivation": "stated"}]

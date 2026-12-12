@@ -24,8 +24,10 @@ def test_edges_come_first_and_keep_their_role():
     out = _run(_facts(location="Lake Inn"),
                edges=[{"fact_key": "e", "member_key": "hill", "member_class": "LOCATION", "role": "OCCURS_AT"}],
                place=PlaceDim(from_properties={"EVENT": ["location"]}))
-    assert out[0] == {"fact_key": "e", "member_key": "hill", "member_class": "LOCATION", "role": "OCCURS_AT"}
-    assert {"fact_key": "e", "member_key": "inn", "member_class": "LOCATION", "role": "property:location"} in out
+    assert out[0] == {"fact_key": "e", "member_key": "hill", "member_class": "LOCATION", "role": "OCCURS_AT",
+                      "derivation": "stated"}
+    assert {"fact_key": "e", "member_key": "inn", "member_class": "LOCATION", "role": "property:location",
+            "derivation": "stated"} in out
 
 
 def test_a_property_links_a_fact_with_no_edge():

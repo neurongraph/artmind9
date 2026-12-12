@@ -25,6 +25,7 @@ def happenings(domains, classes, dim_props=()) -> list[dict]:
     WITH e, collect(o.id) AS obs, collect(o.chunk_id) AS chunks, collect(DISTINCT o.doc_id) AS docs,
          min(o._valid_from) AS first, max(o._valid_from) AS last
     RETURN e.key AS key, e.name AS name, e.entity_class AS class, e._valid_from AS date, e.type AS type,
+           coalesce(e._derivation, 'stated') AS derivation,
            e.outcome AS outcome, coalesce(e.participants, []) AS participants, obs, chunks, docs, first, last,
            [k IN $dimProps WHERE e[k] IS NOT NULL | [k, e[k]]] AS _dim_pairs"""
     rows = graph_query._run_read_query(cypher, {"domains": list(domains), "classes": list(classes),
@@ -46,19 +47,53 @@ def same_chunk_members(domains, fact_classes, dim_class) -> list[dict]:
     return graph_query._run_read_query(cypher, {"domains": list(domains), "facts": list(fact_classes), "dim": dim_class})
 
 
+#: A part's own text, as a mention's sentence, is cut here.
+PART_SENTENCE_CHARS = 600
+
+
+def part_sentence(m: dict) -> str | None:
+    """A mention's sentence: a part observation's own text read by span from its chunk (`span_start` / `span_end`
+    are the observation's, `chunk_start` and `chunk_text` the chunk's), capped; any other mention keeps its first
+    context sentence."""
+    text, start, end, base = m.get("chunk_text"), m.get("span_start"), m.get("span_end"), m.get("chunk_start")
+    if isinstance(text, str) and all(isinstance(x, int) for x in (start, end, base)):
+        lo = max(start - base, 0)
+        piece = text[lo:max(end - base, lo)].strip()
+        if piece:
+            return piece[:PART_SENTENCE_CHARS]
+    return m.get("sentence")
+
+
 def mentions(domains, classes) -> list[dict]:
     cypher = f"""
     MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)
     WHERE {domain_predicate("e")} AND e.entity_class IN $classes
+    OPTIONAL MATCH (o)-[:EXTRACTED_FROM]->(c:DocChunk)
+    WITH e, o, head(collect(c)) AS c
     RETURN o.id AS id, e.key AS entity_key, e.entity_class AS class, o._valid_from AS date, o.type AS type,
-           o.doc_id AS doc_id, o.chunk_id AS chunk_id, head(coalesce(o.context, [])) AS sentence"""
-    return graph_query._run_read_query(cypher, {"domains": list(domains), "classes": list(classes)})
+           coalesce(o._derivation, 'stated') AS derivation,
+           o.doc_id AS doc_id, o.chunk_id AS chunk_id, head(coalesce(o.context, [])) AS sentence,
+           CASE WHEN o._span_start IS NOT NULL THEN o._span_start END AS span_start,
+           CASE WHEN o._span_start IS NOT NULL THEN o._span_end END AS span_end,
+           CASE WHEN o._span_start IS NOT NULL THEN c.char_start END AS chunk_start,
+           CASE WHEN o._span_start IS NOT NULL THEN c.text END AS chunk_text"""
+    rows = graph_query._run_read_query(cypher, {"domains": list(domains), "classes": list(classes)})
+    for r in rows:
+        r["sentence"] = part_sentence(r)
+        for k in ("span_start", "span_end", "chunk_start", "chunk_text"):
+            r.pop(k, None)
+    return rows
 
 
-def bridges(domains, fact_classes, dim_classes) -> list[dict]:
+def bridges(domains, fact_classes, dim_classes, part_classes=()) -> list[dict]:
+    """Edges from a fact to a dimension member. `HAS_MEMBER` edges and part-class entities never link
+    (`part_classes`); a row carries the edge's declared `edge_role` (null for a role-less edge) and `derivation`."""
     cypher = f"""
     MATCH (f:Entity)-[r:RELATES_TO]-(d:Entity)
     WHERE {domain_predicate("f")} AND f.entity_class IN $facts AND d.entity_class IN $dims
-    RETURN DISTINCT f.key AS fact_key, d.key AS member_key, d.entity_class AS member_class, r.rel_type AS role"""
+      AND r.rel_type <> 'HAS_MEMBER'
+      AND NOT f.entity_class IN $partClasses AND NOT d.entity_class IN $partClasses
+    RETURN DISTINCT f.key AS fact_key, d.key AS member_key, d.entity_class AS member_class, r.rel_type AS role,
+           r.rel_type AS rel_type, r.role AS edge_role, coalesce(r._derivation, 'stated') AS derivation"""
     return graph_query._run_read_query(cypher, {"domains": list(domains), "facts": list(fact_classes),
-                                                "dims": list(dim_classes)})
+                                                "dims": list(dim_classes), "partClasses": list(part_classes)})
