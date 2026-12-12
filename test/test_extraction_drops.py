@@ -109,7 +109,8 @@ def test_unreadable_drops_file_is_warned_and_skipped(tmp_path):
 
 
 def test_adjusting_set_matches_spec():
-    assert ADJUSTING == {"downgraded", "undeclared_type", "undeclared_property", "bad_value"}
+    assert ADJUSTING == {"downgraded", "undeclared_type", "undeclared_property", "bad_value",
+                         "label_as_occasion", "unstorable_value"}
 
 
 def test_non_dict_counts_or_non_int_value_skips_the_file(tmp_path):

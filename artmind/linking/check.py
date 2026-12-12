@@ -7,6 +7,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from artmind.linking.dates import relative_words, resolve
+from artmind.linking.prompts import role_slots
 from artmind.schema_validate import (
     class_identity, class_types, relationship_entries, relationship_role, type_key,
 )
@@ -134,7 +135,24 @@ def check_links(answers: list, chunk_text: str, schema: dict, candidates, *, anc
             else:
                 ent["id"] = f"{prefix}m{key}"
                 (described if ent.get("_described") else mentions)[key] = ent
+        converted = 0
         for raw in _list(answer.get("labels"), drops):
+            occ = _label_as_occasion(raw, schema, chunk_text, text_n, anchor, words, interpreted, drops)
+            if occ is not None:
+                converted += 1
+                occ["id"] = f"{prefix}lo{converted}"  # never an `o<key>` id, so no answer reference reaches it
+                entities.append(occ)
+                k = _key(raw.get("of"), "m") if raw.get("of") not in (None, "") else ""
+                owner = mentions.get(k)
+                if owner is not None:
+                    about = [(o, n) for o, n in role_slots(schema, occ["entity_class"])["about"]
+                             if o == owner["entity_class"]]
+                    if len(about) == 1:
+                        edge = _role_edge({"ref": k, "rel": about[0][1]}, "about", occ, mentions, {}, {},
+                                          schema, drops)
+                        if edge is not None:
+                            edges.append(edge)
+                continue
             ent = _label(raw, schema, chunk_text, drops)
             if ent is None:
                 continue
@@ -279,6 +297,29 @@ def _mention(raw, chunk_text, text_n, by_number, name_classes, stems, drops) -> 
                     "_scope": "document", **extra}
     drops.add("malformed", item=span)
     return None
+
+
+def _label_as_occasion(raw, schema, chunk_text, text_n, anchor, words, interpreted, drops) -> dict | None:
+    """A label whose class is an occasion class and whose value is one of its declared types is
+    the occasion itself (the model put a type where a label goes): kept as an occasion with no
+    date, and recorded as `label_as_occasion`. Any other value of such a class is left to `_label`
+    (`bad_class`)."""
+    cls = str(raw.get("class") or "").upper()
+    decl = (schema.get("entity_types") or {}).get(cls)
+    if class_identity(schema, cls) != "occasion" or not isinstance(decl, dict):
+        return None
+    wanted = type_key(raw.get("value") or "")
+    typ = next((t for t in class_types(decl) if wanted and type_key(t) == wanted), None)
+    if typ is None:
+        return None
+    span = str(raw.get("span") or "").strip()
+    occ = _occasion({"class": cls, "what": span or typ, "type": typ,
+                     "context": sentence(chunk_text, span) if span else "",
+                     "derivation": "stated" if span else "inferred"},
+                    schema, chunk_text, text_n, anchor, words, interpreted, drops)
+    if occ is not None:
+        drops.add("label_as_occasion", item=f"{cls}.{typ}")
+    return occ
 
 
 def _label(raw, schema, chunk_text, drops) -> dict | None:

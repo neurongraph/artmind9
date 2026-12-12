@@ -63,8 +63,10 @@ def call1(text: str, schema: dict, candidates) -> str:
             if pairs:
                 role_lines.append(f"  {occ} {role}: " + "; ".join(f"{other} via {name}" for other, name in pairs))
     sections = [
-        "You link mentions in a text to a fixed list of known entities, record the occasions the text "
-        "describes, and label the states it expresses. Do not invent names for known entities.",
+        "You link mentions in a text to a fixed list of known entities"
+        + (", record the occasions the text describes" if occasions else "")
+        + (", and label the states it expresses" if categories else "")
+        + ". Do not invent names for known entities.",
     ]
     if names:
         sections.append("NAMED CLASSES (mentions of these):\n" + "\n".join(_describe(schema, c) for c in names))
@@ -87,27 +89,32 @@ def call1(text: str, schema: dict, candidates) -> str:
         "- A person described but not named (\"a man in a grey suit\") is \"described\", and only as the who "
         "of an occasion.\n"
         "- One entry per distinct entity (its first mention).\n"
-        "- A label is a state the text expresses; give the class, a value from its list and the mention it "
-        "belongs to (who felt it) when the text says.\n"
-        "- An occasion: what (a short name of what happened, never only its type), type (from its class's "
-        "list), when (the date phrase as written, or omit; also your own ISO date for it as when_iso if you "
-        "can tell), and its roles who/where/about/why, each a list of {\"ref\": mention or occasion id, "
-        "\"rel\": the relationship name for that role}. A first-person occasion's who includes the narrator. "
-        "Something planned for later is an occasion with a future when or none.\n"
-        "- context: the sentence of TEXT it comes from, copied exactly. derivation: \"stated\" when TEXT "
+        + ("- A label is a state the text expresses, only for a LABEL CLASS; a type of an occasion class "
+           "goes on an occasion. Give the class, a value from its list and the mention it belongs to (who "
+           "felt it) when the text says.\n" if categories else "")
+        + ("- An occasion: what (a short name of what happened, never only its type), type (from its class's "
+           "list), when (the date phrase as written, or omit; also your own ISO date for it as when_iso if you "
+           "can tell), and its roles who/where/about/why, each a list of {\"ref\": mention or occasion id, "
+           "\"rel\": the relationship name for that role}. A first-person occasion's who includes the narrator. "
+           "Something planned for later is an occasion with a future when or none.\n" if occasions else "")
+        + "- context: the sentence of TEXT it comes from, copied exactly. derivation: \"stated\" when TEXT "
         "says it, \"inferred\" when you conclude it.\n"
     )
-    sections.append(
-        'Return JSON only:\n'
+    template = (
         '{"mentions": [{"m": 1, "span": "<exact>", "link": "C1"}, '
         '{"m": 2, "span": "<exact>", "proposed": {"name": "<as written>", "class": "<CLASS>"}}, '
-        '{"m": 3, "span": "<exact>", "described": {"class": "<CLASS>"}}],\n'
-        ' "labels": [{"class": "<CLASS>", "value": "<from its list>", "of": 1, "span": "<exact or omit>"}],\n'
-        ' "occasions": [{"o": 1, "class": "<CLASS>", "what": "<short name>", "type": "<from list>", '
-        '"when": "<as written>", "when_iso": "<YYYY-MM-DD or omit>", '
-        '"who": [{"ref": "m1", "rel": "<REL>"}], "where": [], "about": [], "why": [], '
-        '"context": "<sentence>", "derivation": "stated"}]}'
+        '{"m": 3, "span": "<exact>", "described": {"class": "<CLASS>"}}]'
     )
+    if categories:
+        template += ',\n "labels": [{"class": "<CLASS>", "value": "<from its list>", "of": 1, "span": "<exact or omit>"}]'
+    if occasions:
+        template += (
+            ',\n "occasions": [{"o": 1, "class": "<CLASS>", "what": "<short name>", "type": "<from list>", '
+            '"when": "<as written>", "when_iso": "<YYYY-MM-DD or omit>", '
+            '"who": [{"ref": "m1", "rel": "<REL>"}], "where": [], "about": [], "why": [], '
+            '"context": "<sentence>", "derivation": "stated"}]'
+        )
+    sections.append("Return JSON only:\n" + template + "}")
     return "\n\n".join(sections)
 
 

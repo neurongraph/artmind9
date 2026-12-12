@@ -15,7 +15,8 @@ from pathlib import Path
 from artmind.atomic_dir import is_scratch
 
 #: Reasons that change an item and keep it (spec §6.8): not counted as removed items.
-ADJUSTING = frozenset({"downgraded", "undeclared_type", "undeclared_property", "bad_value"})
+ADJUSTING = frozenset({"downgraded", "undeclared_type", "undeclared_property", "bad_value",
+                       "label_as_occasion", "unstorable_value"})
 #: Spec §13: a reason above this share of items needs an explanation.
 WARN_SHARE = 0.05
 

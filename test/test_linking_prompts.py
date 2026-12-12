@@ -68,3 +68,15 @@ def test_empty_sections_are_omitted_and_no_dangling_colon():
     assert "NAMED CLASSES" not in p
     assert "  ACTOR  types: x" in p
     assert "ACTOR:" not in p
+
+
+def test_call1_names_labels_only_when_the_schema_has_label_classes():
+    from artmind.linking.prompts import call1 as c1
+    occ_only = {"entity_types": {"EVENT": {"identity": "occasion", "types": ["meeting"]}}}
+    p = c1("text", occ_only, [])
+    assert "labels" not in p.lower() and "label" not in p.lower()
+    assert '"occasions"' in p
+    lab_only = {"entity_types": {"ACTOR": {"identity": "category", "types": ["x"]}}}
+    p = c1("text", lab_only, [])
+    assert '"labels"' in p and "only for a LABEL CLASS; a type of an occasion class goes on an occasion" in p
+    assert '"occasions"' not in p and "- An occasion:" not in p

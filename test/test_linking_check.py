@@ -1,3 +1,5 @@
+import re
+
 from artmind.linking.candidates import build
 from artmind.linking.check import Drops, check_links, check_relationships, declared_direction, sentence
 from _linking import SCHEMA, vocabulary
@@ -320,3 +322,49 @@ def test_sentence_survives_abbreviations_and_decimals():
     assert sentence(t, "Mara") == "Dr. Quill arrived at 3.5pm with Mara!"
     assert sentence("The cat sat. Cathedral bells rang.", "cat") == "The cat sat."
     assert sentence("A. Quill came. Done.", "came") == "A. Quill came."
+
+
+ABOUT_SCHEMA = {
+    **SCHEMA,
+    "entity_types": {
+        **SCHEMA["entity_types"],
+        "PLACE": {**SCHEMA["entity_types"]["PLACE"],
+                  "relates_to": {"EVENT": [{"name": "HOSTS", "role": "about"}]}},
+    },
+}
+
+
+def run_with(schema, answer, text=TEXT):
+    cands, _ = build(text, vocabulary(), schema)
+    return check_links([answer], text, schema, cands, anchor=ANCHOR, stems=())
+
+
+def test_label_naming_an_occasion_type_becomes_an_occasion():
+    text = "Mara visited Northwind Harbour. The trip was cut short by the storm."
+    answer = {"mentions": [{"m": 1, "span": "Northwind Harbour", "proposed": {"name": "Northwind Harbour", "class": "PLACE"}}],
+              "labels": [{"class": "EVENT", "value": "Trip", "of": 1, "span": "The trip was cut short by the storm"}]}
+    ents, edges, drops = run_with(ABOUT_SCHEMA, answer, text)
+    occ = by_name(ents)["The trip was cut short by the storm"]
+    assert occ["entity_class"] == "EVENT" and occ["type"] == "trip"
+    assert occ["_when"]["precision"] == "none"
+    assert occ["context"] == ["The trip was cut short by the storm."] and occ["_derivation"] == "stated"
+    assert occ["id"] not in {e["id"] for e in ents if e is not occ}
+    assert not re.fullmatch(r"o\d+", occ["id"])
+    assert [(e["rel_type"], e["role"], e["source_name"], e["target_name"]) for e in edges] == [
+        ("HOSTS", "about", "Northwind Harbour", "The trip was cut short by the storm")]
+    assert drops.counts == {"label_as_occasion": 1}
+    assert drops.items == [{"reason": "label_as_occasion", "item": "EVENT.trip"}]
+
+
+def test_converted_label_without_span_or_declared_about_has_no_edge():
+    answer = {"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}],
+              "labels": [{"class": "EVENT", "value": "meeting", "of": 1}]}
+    ents, edges, drops = run(answer)
+    occ = by_name(ents)["meeting"]
+    assert occ["type"] == "meeting" and occ["context"] == [] and edges == []
+    assert drops.counts == {"label_as_occasion": 1}
+
+
+def test_an_occasion_class_label_with_an_undeclared_value_is_still_bad_class():
+    ents, _, drops = run({"labels": [{"class": "EVENT", "value": "erasure", "span": "Mara"}]})
+    assert ents == [] and drops.counts == {"bad_class": 1}
