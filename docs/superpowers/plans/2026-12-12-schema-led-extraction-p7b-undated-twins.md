@@ -580,7 +580,7 @@ groups listed with Unlink, `POST /api/curate/sameas/unlink {member, dry_run}` be
 - [x] **Docs:** CLAUDE.md canonicalize row: "`SAME_AS` is one edge member → canonical; a `mode: link` group in
   `same_as.yaml` keeps every member as its own Entity (undated occasion twins, `artmind/twins.py`)". New row
   for `artmind/twins.py` with the evidence rule, the command, the daily sweep and the readers' fold.
-- [ ] **Pilot on kgx_bank_d** (pilot vault only, Neo4j :7701; branch code via `uv run --project <worktree>`;
+- [x] **Pilot on kgx_bank_d** (done 2026-12-12; results in the roadmap's P7b row) (pilot vault only, Neo4j :7701; branch code via `uv run --project <worktree>`;
   no LLM calls):
   1. `artmind sameas twins --domain banking.cases --dryRun` → expected (document dates: overview 07-02,
      timeline 07-05, complaint record 07-06): the complaint record's 120 and 118 link to the timeline's (by
