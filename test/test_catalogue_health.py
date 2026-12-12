@@ -31,7 +31,7 @@ class HealthGraph:
             if self.fail_conflicts:
                 raise RuntimeError("boom")
             return [{"id": "c1", "domain": "journal"}]
-        if "NOT EXISTS" in cypher:
+        if "NOT EXISTS { MATCH (:DocSummary" in cypher:  # a doc without a summary (a link-member fold also uses NOT EXISTS)
             return [{"id": "d1", "name": "a.md", "domain": "journal"}]
         return []
 
