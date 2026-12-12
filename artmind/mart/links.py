@@ -106,8 +106,6 @@ def link_all(facts: list[dict], edges: list[dict], same_chunk: dict[str, list[di
             out[seen[k]]["derivation"] = "stated"
 
     for e in edges:
-        if str(e.get("rel_type") or e.get("role") or "").upper() == "HAS_MEMBER":
-            continue
         edge_role = e.get("edge_role")
         mc = e.get("member_class")
         if edge_role:

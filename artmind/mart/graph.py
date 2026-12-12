@@ -91,12 +91,12 @@ def mentions(domains, classes) -> list[dict]:
 
 
 def bridges(domains, fact_classes, dim_classes, part_classes=()) -> list[dict]:
-    """Edges from a fact to a dimension member. `HAS_MEMBER` edges and part-class entities never link
-    (`part_classes`); a row carries the edge's declared `edge_role` (null for a role-less edge) and `derivation`."""
+    """Edges from a fact to a dimension member. Part-class entities never link (`part_classes`), which
+    also keeps out the structural `HAS_MEMBER` a part list writes; a schema's own `HAS_MEMBER` links like any
+    relationship. A row carries the edge's declared `edge_role` (null for a role-less edge) and `derivation`."""
     cypher = f"""
     MATCH (f:Entity)-[r:RELATES_TO]-(d:Entity)
     WHERE {domain_predicate("f")} AND f.entity_class IN $facts AND d.entity_class IN $dims
-      AND r.rel_type <> 'HAS_MEMBER'
       AND NOT f.entity_class IN $partClasses AND NOT d.entity_class IN $partClasses
     RETURN DISTINCT f.key AS fact_key, d.key AS member_key, d.entity_class AS member_class, r.rel_type AS role,
            r.rel_type AS rel_type, r.role AS edge_role, coalesce(r._derivation, 'stated') AS derivation"""

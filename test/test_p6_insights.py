@@ -162,10 +162,12 @@ def test_part_classes_leave_the_profile():
     assert [e._id for e in entities] == ["a1"]
 
 
-def test_projections_skip_parts_has_member_and_inferred():
+def test_projections_skip_parts_and_inferred():
+    # a part list's HAS_MEMBER leaves with its part-class source; a schema's own HAS_MEMBER between named
+    # classes (an org unit's members) stays a relationship, so no rel_type filter (kgx_bank_a, 2026-12-12)
     for name in ("relation_triples", "anchor_relations", "entity_edges"):
         text = PROJECTIONS[name]
-        assert "'HAS_MEMBER'" in text and "coalesce(r._derivation, 'stated') <> 'inferred'" in text
+        assert "HAS_MEMBER" not in text and "coalesce(r._derivation, 'stated') <> 'inferred'" in text
         assert "$skip_classes" in text
     assert "$skip_classes" in PROJECTIONS["entity_evidence"]
     calls = []

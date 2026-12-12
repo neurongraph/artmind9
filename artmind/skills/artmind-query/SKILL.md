@@ -391,8 +391,8 @@ link, do not say they are the same.
 `derivation` (`stated_count` / `inferred_count` where a row folds several edges). Write "the documents
 state" for stated rows and "it appears that" for inferred ones; never blend them. `happenings` returns
 stated rows only: add `--inferred` only when the question asks what is implied, and then say which rows
-are inferred (`derivation`). A relation shape marked `structural: true` in orient (`HAS_MEMBER`) is
-document structure, not a fact about the world.
+are inferred (`derivation`). A relation shape marked `structural: true` in orient (a list's `HAS_MEMBER`) is
+document structure, not a fact about the world; an unmarked `HAS_MEMBER` is a stated membership.
 
 **Presence and participation.** "Where was X", "who attended", "trips with Y" are answered through
 occasions and their `who` / `where` roles (`happenings --with <id>`, `role` on entity-context rows),

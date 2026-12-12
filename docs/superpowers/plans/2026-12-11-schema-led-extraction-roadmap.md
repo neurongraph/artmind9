@@ -210,6 +210,14 @@ proposals, cross-domain `unsupersede` / `supersede` and `--id`, measure-shaped v
   proposals is left to P9's Curate work.
 - **Lint is textual.** View warnings read the masked Cypher. They cannot tie a `name CONTAINS` to the variable bound to
   an occasion class, and they warn on any `entity_class = $param` when the schema has an occasion class.
+- **Real-vault smoke (2026-12-12, no LLM).** On `kgx_bank_a` and `kgx_brain_a` (both pre-contract schemas, so the
+  legacy paths): `orient`, `happenings` (incl. `--with`, `--by`), entity-context, pattern3/4/8, hierarchy, catalogue,
+  date-audit, `supersession-proposals list [--applied]`, `mart status/build/enrich --dryRun`, `insights profile` and a
+  real `insights refresh --noNarrate` on scratch copies all ran against real Neo4j and matched master (same rows, same
+  findings and scores, keys only added). It found one bug: insights and the mart dropped every `HAS_MEMBER`, including
+  a schema's own (an org unit's members); only a part list's `HAS_MEMBER` is structural, so the filters now go by part
+  class. On `kgx_brain_a` the narrator anchor picks the entity the legacy `type=self` rule picked. Roles, derivation and
+  families were not exercised: neither vault has them.
 - **Hierarchy rows.** The hierarchy Cypher returns `role` on `via` rows, but the `parents` / `back_edges` payload dicts
   do not show it yet.
 - **Single part rows.** No `next` pointing at `query part` was added for a single part row. The row's `part` block

@@ -33,13 +33,17 @@ def test_shapes_carry_most_common_role_and_structural(monkeypatch):
     rows = [{"src": "TRIP", "rel": "ATTENDED", "dst": "PERSON", "n": 5,
              "roles": [{"role": "who", "c": 2}, {"role": "where", "c": 3}, {"role": None, "c": 0}]},
             {"src": "LIST", "rel": "HAS_MEMBER", "dst": "ITEM", "n": 4, "roles": [{"role": None, "c": 0}]},
-            {"src": "A", "rel": "KNOWS", "dst": "B", "n": 1, "roles": []}]
+            {"src": "A", "rel": "KNOWS", "dst": "B", "n": 1, "roles": []},
+            {"src": "UNIT", "rel": "HAS_MEMBER", "dst": "PERSON", "n": 2, "roles": []}]
     calls = _capture(monkeypatch, rows)
+    monkeypatch.setattr(parts, "_part_classes", lambda domain: {"LIST", "ITEM"})
     shapes = parts.build_shapes("d")["shapes"]
     assert "r.role" in calls[0][0] and calls[0][1]["domains"] == ["d"]
     assert shapes[0] == ("TRIP", "ATTENDED", "PERSON", 5, "where", False)
     assert shapes[1] == ("LIST", "HAS_MEMBER", "ITEM", 4, None, True)
     assert shapes[2] == ("A", "KNOWS", "B", 1, None, False)
+    # a schema's own HAS_MEMBER between named classes is a statement, not structure
+    assert shapes[3] == ("UNIT", "HAS_MEMBER", "PERSON", 2, None, False)
 
 
 def test_shapes_with_role_and_structural_round_trip_through_json():

@@ -209,11 +209,23 @@ def _shape_role(roles) -> str | None:
     return min(counted, key=lambda k: (-counted[k], k)) if counted else None
 
 
+def _part_classes(domain: str) -> set[str]:
+    from artmind.schema_validate import classes_without_identity_tools, family_schema
+
+    try:
+        return classes_without_identity_tools(family_schema(domain))
+    except Exception:  # an unreadable schema: nothing marked structural
+        return set()
+
+
 def build_shapes(domain: str) -> dict:
     """(src, rel, dst, count, role, structural): `role` the shape's most common edge role, `structural`
-    true for HAS_MEMBER (a list's membership, not a statement)."""
+    true for the `HAS_MEMBER` a part list writes (its source is a part class): a list's membership, not
+    a statement. A schema's own `HAS_MEMBER` between named classes is a relationship like any other."""
+    parts_ = _part_classes(domain)
     return {"shapes": tuple(
-        (r["src"], r["rel"], r["dst"], int(r["n"]), _shape_role(r.get("roles")), r["rel"] == "HAS_MEMBER")
+        (r["src"], r["rel"], r["dst"], int(r["n"]), _shape_role(r.get("roles")),
+         r["rel"] == "HAS_MEMBER" and r["src"] in parts_)
         for r in _run(_SHAPES_CYPHER, {"domains": [domain], "limit": SHAPES_MAX})
     )}
 

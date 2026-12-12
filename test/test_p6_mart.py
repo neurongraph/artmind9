@@ -79,10 +79,16 @@ def test_a_role_edge_to_the_wrong_dimension_does_not_link():
     assert out == []
 
 
-def test_a_roleless_edge_keeps_its_rel_type_as_role_and_has_member_never_links():
-    out = links.link_all([], [_edge("PERSON", "WITH"), _edge("PERSON", "HAS_MEMBER", key="m2")], {},
-                         PersonDim("PERSON"), PlaceDim("PLACE"), {})
+def test_a_roleless_edge_keeps_its_rel_type_as_role():
+    out = links.link_all([], [_edge("PERSON", "WITH")], {}, PersonDim("PERSON"), PlaceDim("PLACE"), {})
     assert [(r["member_key"], r["role"]) for r in out] == [("m1", "WITH")]
+
+
+def test_a_schema_declared_has_member_links_like_any_relationship():
+    # only part classes keep a part list's HAS_MEMBER out (the Cypher's $partClasses); an org unit's
+    # declared HAS_MEMBER to a person is a real membership
+    out = links.link_all([], [_edge("PERSON", "HAS_MEMBER", key="m2")], {}, PersonDim("PERSON"), PlaceDim("PLACE"), {})
+    assert [(r["member_key"], r["role"]) for r in out] == [("m2", "HAS_MEMBER")]
 
 
 def test_a_link_carries_its_derivation():
@@ -91,12 +97,13 @@ def test_a_link_carries_its_derivation():
     assert out[0]["derivation"] == "inferred"
 
 
-def test_bridges_cypher_skips_has_member_and_parts_and_returns_role_and_derivation(monkeypatch):
+def test_bridges_cypher_skips_parts_and_returns_role_and_derivation(monkeypatch):
     calls = []
     monkeypatch.setattr(graph_query, "_run_read_query", lambda c, p: calls.append((c, p)) or [])
     mg.bridges(["j"], ["EVENT"], ["PERSON"], ["CLAUSE"])
     cypher, params = calls[0]
-    assert "r.rel_type <> 'HAS_MEMBER'" in cypher and "r.role AS edge_role" in cypher
+    assert "HAS_MEMBER" not in cypher and "r.role AS edge_role" in cypher
+    assert "NOT f.entity_class IN $partClasses AND NOT d.entity_class IN $partClasses" in cypher
     assert "coalesce(r._derivation, 'stated') AS derivation" in cypher
     assert params["partClasses"] == ["CLAUSE"] and params["dims"] == ["PERSON"]
 

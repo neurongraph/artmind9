@@ -50,7 +50,7 @@ ORDER BY cls, property
 MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE a._domain IN $domains AND b._domain IN $domains
   AND NOT coalesce(a.entity_class, '') IN $skip_classes AND NOT coalesce(b.entity_class, '') IN $skip_classes
-  AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
+  AND %(stated_r)s
 WITH a, r, b ORDER BY b._id
 WITH r.rel_type AS rel, a.entity_class AS src, b.entity_class AS dst, count(*) AS n, collect(DISTINCT b._id) AS targets
 RETURN rel AS rel, src AS src, dst AS dst, n AS n, targets[..$max_targets] AS targets
@@ -60,7 +60,7 @@ ORDER BY n DESC, rel, src, dst
     "anchor_relations": """
 MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)-[r:ASSERTS_RELATION]->(:Observation)<-[:AGGREGATES]-(t:Entity)
 WHERE e._id IN $anchors AND e._domain IN $domains AND t._domain IN $domains
-  AND NOT coalesce(t.entity_class, '') IN $skip_classes AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
+  AND NOT coalesce(t.entity_class, '') IN $skip_classes AND %(stated_r)s
 WITH r.rel_type AS rel, t, collect(DISTINCT o._doc_valid_from) AS days
 RETURN rel AS rel, t._id AS _id, t.name AS name, t.entity_class AS cls, t.type AS type, days AS days
 ORDER BY rel, _id
@@ -86,7 +86,7 @@ ORDER BY _id
 MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE a._domain IN $domains AND b._domain IN $domains AND a._id <> b._id
   AND NOT coalesce(a.entity_class, '') IN $skip_classes AND NOT coalesce(b.entity_class, '') IN $skip_classes
-  AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
+  AND %(stated_r)s
 RETURN DISTINCT a._id AS a, b._id AS b
 ORDER BY a, b
 """,
