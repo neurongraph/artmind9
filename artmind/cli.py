@@ -5422,6 +5422,8 @@ def vocabulary_propose(domain: str, match: str | None, dry_run: bool, compact: b
     for n, (w, p) in enumerate(zip(wins, prompts), 1):
         try:
             answer = sources.ask(llm_model, p)
+        except (TypeError, AttributeError, KeyError, NameError):
+            raise  # a bug is a traceback; a provider failure is exit 1
         except Exception as exc:
             raise click.ClickException(
                 f"window {n} of {len(wins)} failed: {exc}. Answers received so far are cached, "

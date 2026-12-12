@@ -4526,6 +4526,12 @@ def extract_kg(
     doc_kg_dir = _document_staging_dir(domain, registered_path, file_result.get("artmind_id") or "")
     doc_kg_dir.mkdir(parents=True, exist_ok=True)
     llm_debug_dir = _llm_debug_dir(doc_kg_dir)
+    if not linking:
+        # A domain switched from linking back to open: its earlier drops are not this run's.
+        try:
+            (llm_debug_dir / "drops.json").unlink(missing_ok=True)
+        except OSError:
+            pass
     # Scoped by doc_sha256 (not just the file stem) so a genuine resume of an
     # interrupted run — same content, same sha256 — still hits this cache and
     # skips already-ok steps, while a re-ingest with *changed* content lands in
@@ -4595,7 +4601,7 @@ def extract_kg(
         from artmind.vocabulary import model as vocab_model
 
         try:
-            linking_vocab = vocab_model.load(domain)
+            linking_vocab = vocab_model.load_for(domain)
         except vocab_model.VocabularyError as exc:
             file_result["kg_error"] = f"{registered_path.name}: {exc}"
             logger.error("{}", file_result["kg_error"])
@@ -4603,9 +4609,12 @@ def extract_kg(
             return None
         if not linking_vocab.entries:
             logger.warning(
-                "{}: domain {!r} has an empty vocabulary ({}); linking proposes every name. "
+                "{}: domain {!r} has an empty vocabulary (looked for {}{}); linking proposes every name. "
                 "Run `artmind vocabulary propose --domain {}` first.",
-                registered_path.name, domain, vocab_model.vocabulary_file(domain), domain,
+                registered_path.name, domain, vocab_model.vocabulary_file(domain),
+                (f" and the family root's {vocab_model.vocabulary_file(domain.split('.')[0])}"
+                 if "." in domain else ""),
+                domain,
             )
     interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
     try:
