@@ -528,6 +528,38 @@ def normalize_property_keys(props: dict, aliases: dict[str, str], declared: froz
     return out
 
 
+_MEASURE_VALUE_KEYS = ("value", "amount", "number", "quantity")
+_MEASURE_UNIT_KEYS = ("unit", "currency")
+
+
+def measure_value(obj) -> "str | int | float | bool | None":
+    """The single value a measure-shaped object stands for, else None.
+
+    An object whose keys are exactly one value key (`value`, `amount`,
+    `number`, `quantity`) plus optionally one unit key (`unit`, `currency`)
+    becomes `"<value> <unit>"`, or the bare value without a unit. A list or
+    object value, an empty value, or any extra key is not a measure.
+    """
+    if not isinstance(obj, dict):
+        return None
+    keys = set(obj)
+    values = keys & set(_MEASURE_VALUE_KEYS)
+    units = keys & set(_MEASURE_UNIT_KEYS)
+    if len(values) != 1 or len(units) > 1 or keys != values | units:
+        return None
+    value = obj[next(iter(values))]
+    if value is None or value == "" or isinstance(value, (dict, list)):
+        return None
+    if not units:
+        return value
+    unit = obj[next(iter(units))]
+    if unit is None or unit == "":
+        return value
+    if isinstance(unit, (dict, list)):
+        return None
+    return f"{value} {unit}"
+
+
 def flatten_domain_props(props: dict | None) -> dict:
     """Flatten extracted domain properties to Neo4j-storable values.
 
@@ -550,6 +582,11 @@ def flatten_domain_props(props: dict | None) -> dict:
         if value is None or value == "" or value == []:
             continue
         if isinstance(value, dict):
+            measure = measure_value(value)
+            if measure is not None:
+                logger.debug("Observation: flattened measure object for {!r} to {!r}", key, measure)
+                out[key] = measure
+                continue
             logger.warning(
                 "Observation: dropped nested-object property {!r} (JSON blobs are forbidden; "
                 "declare it as flat scalars in the domain schema)", key

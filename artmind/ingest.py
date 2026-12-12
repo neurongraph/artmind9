@@ -3246,6 +3246,12 @@ def _neo4j_value(key, value):
     invisible to the property-key hygiene the scorecard tracks.
     """
     if isinstance(value, dict):
+        from artmind.observations import measure_value
+
+        measure = measure_value(value)
+        if measure is not None:
+            logger.debug("Neo4j: flattened measure object for {!r} to {!r}", key, measure)
+            return measure
         logger.warning("Neo4j: dropped nested-object property {!r} (JSON blobs are forbidden)", key)
         return None
     if isinstance(value, list):
