@@ -130,3 +130,18 @@ def test_sync_has_no_next_without_pending(voc_home, monkeypatch, tmp_path):
 def test_sync_of_an_open_mode_domain_has_no_vocabulary_block(voc_home, monkeypatch, tmp_path):
     payload = _sync(monkeypatch, tmp_path, [0, 0], pending=1, linking=False)
     assert "vocabulary" not in payload
+
+
+def test_a_retry_clears_job_warnings(tmp_path, monkeypatch):
+    import artmind.db as db
+    from artmind import jobs
+
+    _three_files(tmp_path, monkeypatch)
+    jobs._add_job_warnings("j1", ["promotion failed: boom"])
+    assert jobs._get_job_status("j1")["warnings"]
+    conn = db._get_db()
+    conn.execute("UPDATE ingestion_job_files SET status='failed' WHERE filename='a.md'")
+    conn.commit()
+    conn.close()
+    jobs._retry_job("j1")
+    assert "warnings" not in jobs._get_job_status("j1")

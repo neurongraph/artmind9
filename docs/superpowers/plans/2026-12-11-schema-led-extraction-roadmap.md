@@ -128,6 +128,9 @@ plugin notice (P9); `named_classes` / `retrieve_vocabulary` stay for open mode a
   `rekey`; a reader that expects `rekey` will not find them.
 - **One-word names.** A one-word name whose only match is another name's first word neither folds nor is flagged
   ambiguous.
+- **Promotion counts per domain.** `promote.find` counts documents within one domain, so a name seen once in each
+  of two sibling children of a family is never promoted; and a retired document's staging folder still counts
+  towards the two-document threshold.
 - **Not run yet.** Nothing was run against a real vault or an LLM; the behaviour is covered by hermetic tests only.
   Try `artmind vocabulary rekey --dryRun` and one ingest on a private vault before relying on it.
 

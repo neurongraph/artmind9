@@ -768,7 +768,7 @@ def _retry_job(job_id: str, include_skipped: bool = False) -> dict:
 
         conn.execute(
             "UPDATE ingestion_jobs SET status='queued', processed_count=?,"
-            " started_at=NULL, completed_at=NULL, error_message=NULL WHERE job_id = ?",
+            " started_at=NULL, completed_at=NULL, error_message=NULL, job_warnings=NULL WHERE job_id = ?",
             (remaining, job_id),
         )
         conn.commit()
