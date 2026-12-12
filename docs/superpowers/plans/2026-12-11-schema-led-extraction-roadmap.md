@@ -17,7 +17,7 @@ commit series on its own branch, merged to master only when its plan is done.
 | P3 | Domain vocabulary | §6.3, §10 | P1 | `domains/vocabulary/<domain>.yaml` store; `artmind vocabulary propose/list/show/accept/merge/rename/split/reject` (tier 1, `--dryRun`, `effect`); admission rules; promotion and rekey in staging; kin words split (C11); narrator and name corrections read from it. |
 | P4a | **Linking pipeline** (`2026-12-11-schema-led-extraction-p4a-linking.md`, built) | §6.1, §6.3 (items 1, 2, 4), §6.4, §6.6, §6.8, §7.4, §7.6, §8.1 | P1, P3 | `extraction: linking` switch; per-chunk candidates; call 1 linking (mentions, labels, occasions with role edges; proposed and described names document-scoped) and call 2 relationships as the `entities` / `relationships` steps; code checks + drop log (`drops.json`, job row, `job-status`); `_derivation`; occasion dates by code first (C6), undated occasions precision `none`; `role` / `_derivation` merged on `RELATES_TO`; no canonicalisation call in linking mode; deletes `artmind/experiments/`. |
 | P4b | **Document identity and vocabulary upkeep** (`2026-12-11-schema-led-extraction-p4b-document-identity.md`, built) | §6.3 (item 3), §6.7, §10.2 promotion, §10.3, §10.4 (ingest reporting) | P4a | document-scoped candidates across chunks; proposed-name variant folding by code + narrowed canonicalisation call (C3) with described-person same-as (B7); staged observations rekeyed after review decisions (`merged_ids`, `split_from`/`split_alias`) with dry-run effect; promotion (C1c); pending names in `ingest sync` / `job-status`; `retrieve_vocabulary` / `named_classes` retired for every caller; dotted-child vocabulary decided; alias-equals-other-name check; `vocabulary propose`'s except narrowed; occasion `:Entity` `_derivation` merge. |
-| P5 | Parts (split: **P5a** (`2026-12-12-schema-led-extraction-p5a-parts.md`, built 2026-12-12) = identifier keys, candidates, classification, keys, members; **P5b** (`2026-12-12-schema-led-extraction-p5b-citations-and-part-lookup.md`) = part links, citations, `query part` identity + trim, `1. DEFINITIONS` layout) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations; **`artmind-query` skill**: when to use `query part` for clause text, history across versions and `AMENDS` ("what amended 12.3"), and listing questions ("all approval thresholds") answered from part entities by class / type / family rather than vector search. |
+| P5 | Parts (split: **P5a** (`2026-12-12-schema-led-extraction-p5a-parts.md`, built 2026-12-12) = identifier keys, candidates, classification, keys, members; **P5b** (`2026-12-12-schema-led-extraction-p5b-citations-and-part-lookup.md`, built 2026-12-12) = part links, citations, `query part` identity + trim, title-like clause openers in `structure.py`) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations; **`artmind-query` skill**: when to use `query part` for clause text, history across versions and `AMENDS` ("what amended 12.3"), and listing questions ("all approval thresholds") answered from part entities by class / type / family rather than vector search. |
 | P6 | Readers | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed; **`artmind-query` skill** (and its references) updated to match: stated vs inferred (reading the tag, "the documents state" vs "it appears", `--inferred`); presence and participation questions through the who / where / about / why roles and occasions, never named predicates (WENT_TO); occasions named by what happened, undated ones confined to their document, happenings by role; identity (narrator from the vocabulary, document-scoped names until promoted, described people linked only by same-as review, why `entity-resolve` can show a scoped twin); general phrasings ("obligations", "authority limits") mapped to type families. Lands before P9's benchmark runs, which measure it. |
 | P7 | Extraction check | §6.8, §13 | P4 | `artmind extraction check` (sampled reconstruction) and drop-log summary in a new `extraction` group. |
 | P8 | Schema rework | §11 | P1, P4, P5 | all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
@@ -152,6 +152,31 @@ members (`HAS_MEMBER`), and their projection and validation. P5b takes the rest 
   bundles treat list membership and part entities like domain relationships. Decide per reader and filter.
 - **Nothing run yet.** P5a was not run against a real vault or model: the classification, keys and members are covered
   by hermetic tests only. Run one contracts or journal document in linking mode on a private vault before P5b relies on it.
+
+## Carried forward from P5b (built, 2026-12-12)
+
+P5b built part links (the parts call sees known vocabulary names and may link a part with a declared relationship),
+citations by code (`AMENDS` / `REFERS_TO`, resolved by the plan's order, stored as `_cites` and projected as
+`RELATES_TO` to the cited part's entity), `query part` identity (`part` block: measures, members, `cites`,
+`cited_by`, `versions`; rows trimmed to the part's span), linking labels that become relationships when one name is
+declared between the classes, and `STRUCTURE_VERSION` 2 (a title-like `N.` line followed by `N.<k>` clauses opens a
+numbered section; passages re-cut once on upgrade). The `artmind-query` skill has a "Clauses and rules" section.
+
+- **P5b, title-line rule had no effect on the private contract vaults.** Counts only: of 162 plain `N. TITLE` lines
+  on the contract vaults, 124 have no `N.k` clause after them and 38 have another numbered line first, so the new
+  opener changed no section there. Its effect on other corpora is untested.
+- **Citations to documents by key.** A citation that names a document (`MSA7 12.3`) becomes the key `MSA7#12.3`. The
+  projection matches it by key prefix, so a document whose identity differs from the name written in the citation
+  does not reach its clause and is counted in `citations_unresolved`. An unqualified citation resolves to the one
+  other document in the opening only; with two or more it stays unresolved.
+- **Citations outside classified parts.** A citation in text no part covers (a preamble, a schedule the classifier
+  skipped) is not found: `_cites` lives on a part observation only.
+- **`structure.json` fingerprinting.** It is still not in `sync_state.OPTIONAL_FINGERPRINTED_FILES`, so a changed
+  structure file does not by itself mark a folder for sync.
+- **Re-cut on upgrade.** `STRUCTURE_VERSION` 2 re-cuts passages once, on the next passage sweep (`ingest embed-passages`).
+- **Nothing run yet.** P5b was not run against a real vault or model: links, citations, the projection edges and the
+  `part` block are covered by hermetic tests only. Run one contracts document in linking mode on a private vault
+  before P6 relies on citation edges.
 
 ## Cross-plan rules
 
