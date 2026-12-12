@@ -535,6 +535,41 @@ Two optional keys tune the variant fold within one document (no LLM):
   named by surname in the text; elsewhere a one-word name stays separate. Each must be a
   declared entity class (`domains validate` checks).
 
+### Step 8b3 — Part classes (`identity: part`)
+
+A part is a section of the document itself: a numbered clause, a schedule, an appendix.
+artmind finds the candidates from the document's structure, a classification call picks
+each one's class, type and values, and code keys it. A part class needs
+`extraction: linking` (an open schema gets no part entities; `domains validate` warns).
+
+```yaml
+entity_types:
+  CLAUSE:
+    kind: occurrent
+    identity: part
+    identifier: reference          # keys the part: CL-12.3 and cl 12.3 agree
+    types:                         # closed; a map gives each type its family
+      payment: {family: money}
+      termination: {family: exit}
+    properties:
+      reference:
+        hint: The clause number as written, e.g. 12.3.
+      notice_days:
+        unit: days                 # measure: the value keeps its unit
+      payment_terms:
+        values: [net_30, net_60, on_receipt]   # closed: one of these only
+```
+
+- A part class keeps only its `identifier:` property, measures (`unit:`) and closed values
+  (`values:`). Do not declare free-text properties on it: the text is read from the document,
+  not filled into a property, and `domains validate` warns.
+- Declare `types:` as a closed list. A part class with `type_examples:` and no `types:` warns.
+- Do not declare `HAS_MEMBER` on a part class; artmind writes it from a titled list
+  (`1. Parties` with its items) to the members it finds.
+- Without an identifier value, a numbered part is keyed by its number and keeps that key in a
+  later version while its title is unchanged; any other part is keyed by its position in the
+  document, with the version in the key.
+
 ### Step 8c — Preparing converted text (`preprocess:`)
 
 A domain whose binaries need their converted text prepared before extraction (an audio

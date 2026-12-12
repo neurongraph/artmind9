@@ -17,7 +17,7 @@ commit series on its own branch, merged to master only when its plan is done.
 | P3 | Domain vocabulary | §6.3, §10 | P1 | `domains/vocabulary/<domain>.yaml` store; `artmind vocabulary propose/list/show/accept/merge/rename/split/reject` (tier 1, `--dryRun`, `effect`); admission rules; promotion and rekey in staging; kin words split (C11); narrator and name corrections read from it. |
 | P4a | **Linking pipeline** (`2026-12-11-schema-led-extraction-p4a-linking.md`, built) | §6.1, §6.3 (items 1, 2, 4), §6.4, §6.6, §6.8, §7.4, §7.6, §8.1 | P1, P3 | `extraction: linking` switch; per-chunk candidates; call 1 linking (mentions, labels, occasions with role edges; proposed and described names document-scoped) and call 2 relationships as the `entities` / `relationships` steps; code checks + drop log (`drops.json`, job row, `job-status`); `_derivation`; occasion dates by code first (C6), undated occasions precision `none`; `role` / `_derivation` merged on `RELATES_TO`; no canonicalisation call in linking mode; deletes `artmind/experiments/`. |
 | P4b | **Document identity and vocabulary upkeep** (`2026-12-11-schema-led-extraction-p4b-document-identity.md`, built) | §6.3 (item 3), §6.7, §10.2 promotion, §10.3, §10.4 (ingest reporting) | P4a | document-scoped candidates across chunks; proposed-name variant folding by code + narrowed canonicalisation call (C3) with described-person same-as (B7); staged observations rekeyed after review decisions (`merged_ids`, `split_from`/`split_alias`) with dry-run effect; promotion (C1c); pending names in `ingest sync` / `job-status`; `retrieve_vocabulary` / `named_classes` retired for every caller; dotted-child vocabulary decided; alias-equals-other-name check; `vocabulary propose`'s except narrowed; occasion `:Entity` `_derivation` merge. |
-| P5 | Parts (split: **P5a** `2026-12-12-schema-led-extraction-p5a-parts.md` = identifier keys, candidates, classification, keys, members; **P5b** = part links, citations, `query part` identity + trim, `1. DEFINITIONS` layout) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations. |
+| P5 | Parts (split: **P5a** (`2026-12-12-schema-led-extraction-p5a-parts.md`, built 2026-12-12) = identifier keys, candidates, classification, keys, members; **P5b** = part links, citations, `query part` identity + trim, `1. DEFINITIONS` layout) | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations. |
 | P6 | Readers | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed. |
 | P7 | Extraction check | §6.8, §13 | P4 | `artmind extraction check` (sampled reconstruction) and drop-log summary in a new `extraction` group. |
 | P8 | Schema rework | §11 | P1, P4, P5 | all 17 packaged schemas rewritten; `extraction: linking` made the default and the switch removed; `artmind-create-schema` skill and references; vault-only schema ports documented. |
@@ -39,6 +39,8 @@ after P1 + P4; its part-specific bits wait for P5.
   property `role`, which collides with the schema-level `role:`) before P8 converts them.
 - **P5:** `class_identifier` returns only the property name; §7.2's normalisation of identifier values
   is still to build. Until P5, a `part` class is keyed by name (`contract_warnings` says so).
+  *Resolved in P5a: identifier values are normalised (`observations.normalize_identifier`) and parts are keyed
+  by `artmind/parts/`.*
 - **P6:** readers import `type_family` / `class_types`; none re-reads `types:`.
 - **P8:** `contract_warnings` is WARN-only; P8 moves its rules into `validate_schema`, and
   `test_shipped_schemas_validate` becomes the gate. Uncovered §11.5 / §7.5 checks to add there:
@@ -132,6 +134,18 @@ plugin notice (P9); `named_classes` / `retrieve_vocabulary` stay for open mode a
   of two sibling children of a family is never promoted. (A retired document no longer counts: fixed 2026-12-12.)
 - **Not run yet.** Nothing was run against a real vault or an LLM; the behaviour is covered by hermetic tests only.
   Try `artmind vocabulary rekey --dryRun` and one ingest on a private vault before relying on it.
+
+## Carried forward from P5a (built, 2026-12-12)
+
+P5a built identifier keys, part candidates from the structure tree, the classification call, part keys, titled-list
+members (`HAS_MEMBER`), and their projection and validation. P5b takes the rest of P5.
+
+- **P5b, nesting.** A part and a nested list or table can classify overlapping text (`structure.parse` nests lists
+  and tables under the preceding clause). P5b's trim-by-span must handle that nesting, not only sibling spans.
+- **P5b, chunk placement.** A candidate in a later chunk than its list matches entities only in the list's chunk. A candidate with no chunk offsets falls back to
+  chunk 1 and is counted `unplaced` in `file_result["parts"]`.
+- **Nothing run yet.** P5a was not run against a real vault or model: the classification, keys and members are covered
+  by hermetic tests only. Run one contracts or journal document in linking mode on a private vault before P5b relies on it.
 
 ## Cross-plan rules
 
