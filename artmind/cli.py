@@ -4545,6 +4545,8 @@ def query_part(domain: tuple, document: str, number: str | None, path: str | Non
     structure-aware splitting carry none until `artmind ingest embed-passages` re-cuts them.
     A superseded document is flagged (`document.status`) with a `next` for its successor;
     an unknown or ambiguous name returns `closest` / `candidates` and a runnable `next`.
+    When the domain extracted parts, `part` names the clause (class, type, family, measures, members,
+    `cites` / `cited_by`, `versions`) and the rows hold only its text.
     """
     domains = _parse_domains(domain)
     try:

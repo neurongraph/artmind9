@@ -2860,26 +2860,74 @@ def _find_document(domains: list[str], name: str) -> tuple[dict | None, list[str
     return None, [f"no document named {name!r} in {', '.join(domains)}"], {"closest": closest}
 
 
+def _locate_part_texts(passages: list[dict]) -> list[tuple[str, int, int | None]]:
+    """For each passage: (text, head, offset) -- its text with what an earlier passage of the same
+    chunk already showed removed, the number of leading characters of that text that are not source
+    (a re-attached table header, or the blank line a gap in the source left), and the chunk-text
+    offset of the first source character after the head (None when unknown)."""
+    out: list[tuple[str, int, int | None]] = []
+    prev_chunk, prev_end = None, None
+    for p in passages:
+        text = p.get("text") or ""
+        start, end = p.get("char_start"), p.get("char_end")
+        head, offset = 0, start if isinstance(start, int) else None
+        if p.get("chunk_id") == prev_chunk and isinstance(prev_end, int) and isinstance(start, int):
+            prefix = max(len(text) - (end - start), 0) if isinstance(end, int) else 0
+            text = text[prefix + max(prev_end - start, 0):]
+            offset = max(start, prev_end)
+            if start > prev_end:
+                text = "\n\n" + text      # the source had a break here (trimmed whitespace)
+                head = 2
+        elif isinstance(start, int) and isinstance(end, int):
+            head = max(len(text) - (end - start), 0)
+        out.append((text, head, offset))
+        prev_chunk = p.get("chunk_id")
+        prev_end = end if isinstance(end, int) else None
+    return out
+
+
 def _trim_part_texts(passages: list[dict]) -> list[str]:
     """Each passage's text with what an earlier passage of the same chunk already showed removed.
     A passage's text is its source span `[char_start, char_end)` plus, when it starts mid-table, the
     table header re-attached in front (`ingest.reattach_table_headers`), so `prefix` is the header's
     length; a later passage of the chunk drops the header and the span's overlap with the previous
     one. The first passage of a chunk keeps its header."""
-    texts: list[str] = []
-    prev_chunk, prev_end = None, None
-    for p in passages:
-        text = p.get("text") or ""
-        start, end = p.get("char_start"), p.get("char_end")
-        if p.get("chunk_id") == prev_chunk and isinstance(prev_end, int) and isinstance(start, int):
-            prefix = max(len(text) - (end - start), 0) if isinstance(end, int) else 0
-            text = text[prefix + max(prev_end - start, 0):]
-            if start > prev_end:
-                text = "\n\n" + text      # the source had a break here (trimmed whitespace)
-        texts.append(text)
-        prev_chunk = p.get("chunk_id")
-        prev_end = end if isinstance(end, int) else None
-    return texts
+    return [text for text, _, _ in _locate_part_texts(passages)]
+
+
+def _body_base(row: dict) -> int | None:
+    """Body offset of index 0 of the passage's chunk text (passage offsets are chunk-relative):
+    the chunk's `char_start` less any table header re-attached in front of its text."""
+    lo, hi, length = row.get("chunk_start"), row.get("chunk_end"), row.get("chunk_len")
+    if not (isinstance(lo, int) and isinstance(hi, int)):
+        return None
+    return lo - (max(length - (hi - lo), 0) if isinstance(length, int) else 0)
+
+
+def _span_trimmed(rows: list[dict], span: tuple[int, int]) -> tuple[list[dict], int]:
+    """Rows (`passage` + chunk offsets, in order) cut to the body span `[start, end)`: each row's
+    text keeps only the characters inside it, a row wholly outside is dropped. A row whose chunk
+    offsets are unknown is kept as is and counted in the second value."""
+    start, end = span
+    passages = [r["passage"] for r in rows]
+    kept, unlocated = [], 0
+    for r, (text, head, offset) in zip(rows, _locate_part_texts(passages)):
+        base = _body_base(r)
+        if base is None or offset is None:
+            unlocated += 1
+            kept.append({**r["passage"], "text": text})
+            continue
+        body = text[head:]
+        lo = base + offset
+        hi = lo + len(body)
+        if hi <= start or lo >= end:
+            continue
+        front, back = max(start - lo, 0), max(hi - end, 0)
+        cut = body[front:len(body) - back]
+        if not cut.strip():
+            continue
+        kept.append({**r["passage"], "text": (text[:head] if front == 0 else "") + cut})
+    return kept, unlocated
 
 
 def _section_sort_key(value) -> tuple:
@@ -2913,12 +2961,110 @@ def _part_passage_rows(doc_id: str, *, number: str | None, path: str | None, his
         WITH p ORDER BY coalesce(toInteger(last(split(p.chunk_id, '_'))), 0), p.chunk_id, p.seq
         WITH collect(p) AS ps
         UNWIND ps[..$limit] AS q
+        OPTIONAL MATCH (c1:DocChunk {{id: q.chunk_id}})
+        OPTIONAL MATCH (c2:DocChunkHistory {{id: q.chunk_id}})
+        WITH q, ps, coalesce(c1, c2) AS c
         RETURN q {{.id, .chunk_id, .seq, .char_start, .char_end, .section_path, .section_number,
                    .section_numbers, .text}} AS passage,
-               size(ps) AS total
+               size(ps) AS total,
+               c.char_start AS chunk_start, c.char_end AS chunk_end, size(c.text) AS chunk_len
         """,
         {"docId": doc_id, "limit": PART_MAX_PASSAGES, **params},
     )
+
+
+def _part_identity(domains: list[str], doc: dict, *, number: str | None, path: str | None, history: bool) -> dict | None:
+    """The part itself (spec 2026-12-10 §9.3): the document's current observation carrying
+    `_part_number` = `number` (or whose `_part_path` holds the fragment, the shallowest first) and
+    its entity -- identity, class, type, family, declared measure and closed-value properties,
+    members, citations out and in, earlier versions. None when the document has no such part
+    (a domain that extracted none). The observation, not the entity, is read for the span: an
+    entity shared through an identifier may carry another document's. `span` is for trimming."""
+    label = "ObservationHistory" if history else "Observation"
+    if number:
+        where, params = "o._part_number = $number", {"number": number}
+    else:
+        where, params = "toLower(o._part_path) CONTAINS toLower($path)", {"path": path}
+    rows = _run_read_query(
+        f"""
+        MATCH (o:{label} {{doc_id: $docId}})
+        WHERE {where} AND o._span_start IS NOT NULL
+        WITH o ORDER BY size(coalesce(o._part_path, '')), o._span_start LIMIT 1
+        OPTIONAL MATCH (e:Entity)-[:AGGREGATES]->(o)
+        RETURN o {{.*}} AS observation, e {{.*}} AS entity, e._id AS entity_id
+        """,
+        {"docId": doc["id"], **params},
+    )
+    if not rows or not isinstance(rows[0].get("observation"), dict):
+        return None
+    obs, ent = rows[0]["observation"], rows[0].get("entity") or {}
+    cls, ptype = obs.get("entity_class") or ent.get("entity_class"), obs.get("type") or ent.get("type")
+    key = obs.get("key") or ent.get("key")
+    part: dict = {"key": key, "name": obs.get("name") or ent.get("name"), "class": cls, "type": ptype,
+                  "number": obs.get("_part_number"), "path": obs.get("_part_path"), "kind": obs.get("_part_kind"),
+                  "family": None, "properties": {}}
+    decl = _part_class_decl(doc.get("_domain") or obs.get("_domain"), cls)
+    if decl is not None:
+        from artmind.schema_validate import type_family
+        part["family"] = type_family(decl, ptype)
+        props = decl.get("properties") if isinstance(decl.get("properties"), dict) else {}
+        for k, pd in props.items():
+            if isinstance(pd, dict) and ("unit" in pd or "values" in pd):
+                value = ent.get(k) if ent.get(k) is not None else obs.get(k)
+                if value is not None:
+                    part["properties"][str(k)] = value
+    if isinstance(obs.get("_span_start"), int) and isinstance(obs.get("_span_end"), int):
+        part["span"] = [obs["_span_start"], obs["_span_end"]]
+    part["members"], part["cites"], part["cited_by"] = [], [], []
+    if rows[0].get("entity_id"):
+        for r in _run_read_query(
+            """
+            MATCH (e:Entity {_id: $entityId})-[r:RELATES_TO]-(t:Entity)
+            WHERE r.rel_type IN $relTypes
+            OPTIONAL MATCH (t)-[:AGGREGATES]->(to:Observation)
+            WITH e, r, t, collect(DISTINCT to.doc_id) AS docIds
+            OPTIONAL MATCH (d:Document) WHERE d.id IN docIds
+            RETURN startNode(r) = e AS outgoing, r.rel_type AS rel_type, t.name AS name, t.key AS key,
+                   t._part_number AS number, collect(DISTINCT d.name) AS documents
+            ORDER BY coalesce(t._span_start, 0), t.name
+            """,
+            {"entityId": rows[0]["entity_id"], "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"]},
+        ):
+            if r.get("rel_type") == "HAS_MEMBER":
+                if r.get("outgoing"):
+                    part["members"].append(r.get("name"))
+                continue
+            item = {"rel_type": r.get("rel_type"), "name": r.get("name"), "number": r.get("number"),
+                    "key": r.get("key"), "documents": r.get("documents") or []}
+            part["cites" if r.get("outgoing") else "cited_by"].append(item)
+    part["versions"] = []
+    if key:
+        for r in _run_read_query(
+            f"""
+            MATCH (h:ObservationHistory {{key: $key}})
+            WHERE {domain_predicate("h")}
+            RETURN h.doc_id AS doc_id, h.doc_version AS doc_version, h._retired_at AS _retired_at,
+                   h.name AS title
+            ORDER BY h._retired_at DESC, h.id
+            LIMIT {PART_CANDIDATES * 2}
+            """,
+            {"key": key, "domains": domains},
+        ):
+            part["versions"].append({k: r.get(k) for k in ("doc_id", "doc_version", "_retired_at", "title")})
+    return part
+
+
+def _part_class_decl(domain: str | None, cls: str | None) -> dict | None:
+    """The class declaration from this machine's schema for `domain`, None when unreadable."""
+    if not domain or not cls:
+        return None
+    try:
+        from artmind.temporal import load_schema
+        decl = (load_schema(domain).get("entity_types") or {}).get(cls)
+    except Exception as exc:   # a missing or malformed schema only costs the family and measures
+        logger.warning(f"part lookup: {domain}: schema unreadable: {exc}")
+        return None
+    return decl if isinstance(decl, dict) else None
 
 
 def part_passages(
@@ -2936,8 +3082,10 @@ def part_passages(
     rows' text gives the section. `number` returns passages that start in the clause or contain
     its start, so it may include the tail of the previous clause. `document.status` is `current`,
     `superseded` or `retired`; a retired document is read from its history passages. The payload has
-    no top-level `text`, so the output budget cuts and pages whole rows. Part identity
-    (class, type, members, citations, versions) is added when parts are extracted (plan P5)."""
+    no top-level `text`, so the output budget cuts and pages whole rows. When the document's domain extracted parts, `part` carries the part
+    (key, class, type, family, declared measures, members, `cites`, `cited_by`, `versions`) and each
+    row's `text` is cut to the part's span (passage offsets are chunk-relative; the chunk's `char_start`
+    makes them body offsets); without parts the payload has no `part` and rows are whole."""
     from artmind import passages as passage_module
 
     domains = normalize_domains(domains)
@@ -2983,12 +3131,24 @@ def part_passages(
             out["next"] = _part_next(domains, successor[0]["id"], number, path)
         out["warnings"].append(note + "; its text may be out of date")
     history = bool(doc.get("retired"))
+    part = _part_identity(domains, doc, number=number, path=path, history=history)
     rows = _part_passage_rows(doc["id"], number=number, path=path, history=history)
     found = [r["passage"] for r in rows]
-    out["rows"] = [{**{k: v for k, v in p.items() if k != "text"}, "text": text}
-                   for p, text in zip(found, _trim_part_texts(found))]
     out["rows_total"] = rows[0].get("total", len(found)) if rows else 0
     out["truncated"] = out["rows_total"] > len(found)
+    if part and isinstance(part.get("span"), list) and rows:
+        found, unlocated = _span_trimmed(rows, (part["span"][0], part["span"][1]))
+        out["rows"] = found
+        out["rows_total"] = max(out["rows_total"] - (len(rows) - len(found)), len(found))
+        out["truncated"] = out["rows_total"] > len(found)
+        if unlocated:
+            out["warnings"].append(
+                f"{unlocated} passage(s) could not be placed in the body (chunk offsets missing); shown whole")
+    else:
+        out["rows"] = [{**{k: v for k, v in p.items() if k != "text"}, "text": text}
+                       for p, text in zip(found, _trim_part_texts(found))]
+    if part:
+        out["part"] = {k: v for k, v in part.items() if k != "span"}
     if not found:
         what = f"no section {number}" if number else f"no section matching {path!r}"
         state = _run_read_query(
