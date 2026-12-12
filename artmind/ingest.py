@@ -5256,9 +5256,13 @@ def extract_kg(
     if linking:
         # The document-scoped names this extraction proposed: distinct keys carrying a scope token.
         from artmind.observations import SCOPE_SEP
+        from artmind.schema_validate import class_identity
 
         file_result.pop("proposed_names", None)
-        scoped_keys = {o["key"] for o in all_observations if SCOPE_SEP in o["key"].split("|", 1)[0]}
+        # Names only: an undated occasion is document-keyed too, but it is not a name awaiting review.
+        scoped_keys = {o["key"] for o in all_observations
+                       if o.get("_scope") == "document" and SCOPE_SEP in o["key"].split("|", 1)[0]
+                       and class_identity(schema, o.get("entity_class") or "") == "name"}
         if scoped_keys:
             file_result["proposed_names"] = len(scoped_keys)
 

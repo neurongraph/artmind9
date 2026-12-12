@@ -25,6 +25,7 @@ from loguru import logger
 from artmind import ingest
 from artmind.observations import aggregate_key, key_string, observation_id
 from artmind.vocabulary.forms import normalise
+from artmind.vocabulary import model
 from artmind.vocabulary.model import Entry, Vocabulary
 
 SAMPLE_LIMIT = 10
@@ -296,3 +297,58 @@ def rekey_domain(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dic
         "commit_failed": failed,
         "rebuild": rebuilt,
     }
+
+
+def family_domains(vocab_domain: str) -> list[str]:
+    """The domains whose staging a vocabulary file speaks for: `vocab_domain` itself and, when it is
+    a family root, its dotted children that have no vocabulary file of their own (`model.load_for`
+    reads the root's file for them)."""
+    out = [vocab_domain]
+    if "." not in vocab_domain and ingest.KG_DIR.is_dir():
+        for d in sorted(ingest.KG_DIR.glob(f"{vocab_domain}.*")):
+            if d.is_dir() and not model.vocabulary_file(d.name).is_file():
+                out.append(d.name)
+    return out
+
+
+def linking_targets(domain: str, vocab_domain: str) -> list[str]:
+    """`domain` and the domains sharing `vocab_domain`'s file whose schema is `extraction: linking`."""
+    from artmind.vocabulary import promote
+
+    return [d for d in dict.fromkeys([domain, *family_domains(vocab_domain)]) if promote.is_linking(d)]
+
+
+def failed_family(domain: str, vocab_domain: str) -> dict[str, list[str]]:
+    """`{domain: folders whose last rekey commit failed}` over the targets that have any."""
+    out = {}
+    for d in dict.fromkeys([domain, *family_domains(vocab_domain)]):
+        if failed := failed_folders(d):
+            out[d] = failed
+    return out
+
+
+def rekey_family(domain: str, vocab: Vocabulary, *, dry_run: bool, promoted: dict | None = None,
+                 rebuild: bool = True, retry: bool = False, check_worker: bool = True) -> dict:
+    """`rekey_domain` over `domain` and every linking domain sharing `vocab`'s file.
+
+    `promoted` and `rebuild` apply to `domain` alone: a promotion is counted per domain, and a
+    caller that rebuilds `domain` itself cannot rebuild the others, so each of those rebuilds once
+    here. The result has `rekey_domain`'s keys summed over the domains, plus `domains` and
+    `changed_paths` (full folder paths; `changed` keeps the folder names)."""
+    out = {"domain": domain, "dry_run": dry_run, "scanned": 0, "folders": 0, "observations": 0,
+           "changed": [], "changed_paths": [], "sample": [], "committed": 0, "commit_failed": [],
+           "rebuild": None, "domains": []}
+    for target in linking_targets(domain, vocab.domain):
+        own = target == domain
+        done = rekey_domain(target, vocab, dry_run=dry_run, promoted=promoted if own else None,
+                            rebuild=rebuild if own else True, retry=retry, check_worker=check_worker)
+        out["domains"].append(target)
+        for k in ("scanned", "folders", "observations", "committed"):
+            out[k] += done[k]
+        out["changed"] += done["changed"]
+        out["changed_paths"] += [str(ingest.KG_DIR / target / n) for n in done["changed"]]
+        out["sample"] += done["sample"][:max(0, SAMPLE_LIMIT - len(out["sample"]))]
+        out["commit_failed"] += done["commit_failed"]
+        if own:
+            out["rebuild"] = done["rebuild"]
+    return out

@@ -246,7 +246,10 @@ def test_a_failing_promotion_is_reported_and_the_rebuild_still_runs(voc_home, li
     worker_module._finalize_job(job_id)  # must not raise
     assert rebuilt == ["journal"]
     fin = _get_finalize(job_id)
-    assert fin["state"] == "failed" and "journal: vocabulary promotion failed: boom" in fin["error"]
+    assert fin["state"] == "done" and fin["error"] is None  # a promotion failure is a job warning, not a finalize error
+    from artmind.jobs import _get_job_status
+
+    assert _get_job_status(job_id)["warnings"] == ["journal: vocabulary promotion failed: boom"]
 
 
 def test_the_hook_reports_a_failed_commit(voc_home, linking):

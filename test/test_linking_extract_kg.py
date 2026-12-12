@@ -503,6 +503,19 @@ def test_proposed_names_counts_the_distinct_document_scoped_keys(run_extract):
     assert result.file_result["proposed_names"] == 1
 
 
+def test_an_undated_occasion_is_not_a_proposed_name(run_extract):
+    text = "Mara met Pell Rowan at the harbour."
+    result = run_extract(text, call1={
+        "mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"},
+                     {"m": 2, "span": "Pell Rowan", "proposed": {"name": "Pell Rowan", "class": "PERSON"}}],
+        "occasions": [{"o": 1, "class": "EVENT", "what": "harbour meeting", "type": "meeting",
+                       "context": "Mara met Pell Rowan at the harbour.", "derivation": "stated",
+                       "who": [{"ref": "m1", "rel": "PARTICIPATES_IN"}]}]})
+    events = [o for o in result.observations if o["entity_class"] == "EVENT"]
+    assert events and "#d-" in events[0]["key"].split("|")[0]  # the occasion is document-keyed...
+    assert result.file_result["proposed_names"] == 1  # ...but is not a name awaiting review
+
+
 def test_no_proposed_names_is_not_reported(run_extract):
     result = run_extract(NOTE, call1={"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]})
     assert "proposed_names" not in result.file_result

@@ -108,7 +108,7 @@ def promote_domain(domain: str, *, dry_run: bool, rebuild: bool = True, check_wo
         "promotions": [{"class": p.entity_class, "name": p.name, "documents": p.documents,
                         "entry_id": p.entry_id, "new": p.new} for p in promotions],
         "new_entries": [p.name for p in promotions if p.new],
-        "observations": 0, "folders": 0, "changed": [], "sample": [], "committed": 0,
+        "observations": 0, "folders": 0, "changed": [], "changed_paths": [], "sample": [], "committed": 0,
         "commit_failed": [], "rebuild": None, "path": str(model.vocabulary_file(vocab.domain)),
     }
     if not promotions:
@@ -124,20 +124,22 @@ def promote_domain(domain: str, *, dry_run: bool, rebuild: bool = True, check_wo
         if result["new_entries"]:
             model.save(vocab)
     promoted = {(p.entity_class, normalise(p.name)): vocab.get(p.entry_id) for p in promotions}
-    done = rekey.rekey_domain(domain, vocab, dry_run=dry_run, promoted=promoted, rebuild=rebuild,
+    done = rekey.rekey_family(domain, vocab, dry_run=dry_run, promoted=promoted, rebuild=rebuild,
                               check_worker=check_worker)
-    for k in ("observations", "folders", "changed", "sample", "committed", "commit_failed", "rebuild"):
+    for k in ("observations", "folders", "changed", "changed_paths", "sample", "committed", "commit_failed",
+              "rebuild"):
         result[k] = done[k]
     return result
 
 
-def run_hook(domain: str, *, in_worker: bool = False) -> list[str]:
-    """Promotion before a deferred rebuild: the caller rebuilds once. Never raises; returns what
-    went wrong as lines for the finalize errors / sync warnings."""
+def run_hook(domain: str, *, in_worker: bool = False, rebuild: bool = False) -> list[str]:
+    """Promotion at the end of a job or sync. Before a deferred rebuild the caller rebuilds once
+    (`rebuild=False`); after an incremental commit there is no later rebuild, so `rebuild=True`
+    rebuilds only if something was rekeyed. Never raises; returns what went wrong as warning lines."""
     try:
         if not is_linking(domain):
             return []
-        done = promote_domain(domain, dry_run=False, rebuild=False, check_worker=not in_worker)
+        done = promote_domain(domain, dry_run=False, rebuild=rebuild, check_worker=not in_worker)
         if done["new_entries"] or done["observations"]:
             logger.info("Promoted {} names in {}: {} observations rekeyed in {} documents",
                         len(done["new_entries"]), domain, done["observations"], done["folders"])

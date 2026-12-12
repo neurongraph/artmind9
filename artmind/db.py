@@ -83,7 +83,8 @@ def _create_schema(cursor: sqlite3.Cursor) -> None:
             reextract        INTEGER DEFAULT 0,
             finalize_domains TEXT,
             finalize_state   TEXT,
-            finalize_error   TEXT
+            finalize_error   TEXT,
+            job_warnings     TEXT
         )
     """)
     cursor.execute("""
@@ -266,6 +267,10 @@ def _create_schema(cursor: sqlite3.Cursor) -> None:
     for col in ("finalize_domains", "finalize_state", "finalize_error"):
         if col not in existing:
             cursor.execute(f"ALTER TABLE ingestion_jobs ADD COLUMN {col} TEXT")
+    # Things a job finished with but did not fail on (a JSON list of lines): a vocabulary promotion
+    # that could not run, for one. Shown by `job-status` as `warnings`.
+    if "job_warnings" not in existing:
+        cursor.execute("ALTER TABLE ingestion_jobs ADD COLUMN job_warnings TEXT")
     # What a file's extraction staged, for the progress views (admin console,
     # Obsidian panel). NULL, not 0, until a file has been extracted: a file
     # that was skipped, failed, or took a no-op/metadata-only fast path has

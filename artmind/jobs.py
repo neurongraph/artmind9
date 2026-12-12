@@ -246,6 +246,28 @@ def _get_finalize(job_id: str) -> dict:
     return _finalize(*row) if row else _finalize(None, None, None)
 
 
+def _add_job_warnings(job_id: str, lines: list[str]) -> None:
+    """Append warning lines to the job row (repeats are kept once)."""
+    if not lines:
+        return
+    conn = _get_db()
+    try:
+        row = conn.execute("SELECT job_warnings FROM ingestion_jobs WHERE job_id = ?", (job_id,)).fetchone()
+        if row is None:
+            return
+        have = _json_list(row[0]) or []
+        have += [line for line in lines if line not in have]
+        conn.execute("UPDATE ingestion_jobs SET job_warnings = ? WHERE job_id = ?", (json.dumps(have), job_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _job_warnings(raw) -> dict:
+    lines = _json_list(raw) or []
+    return {"warnings": lines} if lines else {}
+
+
 def _set_finalize_state(job_id: str, state: str, error: str | None = None) -> None:
     """Set the finalize state; `error` is written as given, so `done` clears it."""
     if state not in FINALIZE_STATES:
@@ -295,7 +317,7 @@ def _fetch_active_jobs() -> list[dict]:
     try:
         rows = conn.execute(
             "SELECT job_id, status, file_count, processed_count,"
-            " queued_at, started_at, domain, finalize_state, finalize_domains, finalize_error"
+            " queued_at, started_at, domain, finalize_state, finalize_domains, finalize_error, job_warnings"
             " FROM ingestion_jobs WHERE status IN ('queued','processing')"
             " ORDER BY queued_at DESC LIMIT 20"
         ).fetchall()
@@ -345,6 +367,7 @@ def _fetch_active_jobs() -> list[dict]:
                 "stalled": _stalled(row[1]),
                 "finalize": _finalize(row[7], row[8], row[9]),
                 "files": file_entries,
+                **_job_warnings(row[10]),
                 **_job_drops(file_entries),
                 **_job_proposed_names(file_entries),
             })
@@ -552,8 +575,8 @@ def _get_job_status(job_id: str) -> dict | None:
     try:
         cursor.execute(
             "SELECT job_id, status, file_count, processed_count, queued_at, started_at,"
-            " completed_at, error_message, domain, finalize_state, finalize_domains, finalize_error"
-            " FROM ingestion_jobs WHERE job_id = ?",
+            " completed_at, error_message, domain, finalize_state, finalize_domains, finalize_error,"
+            " job_warnings FROM ingestion_jobs WHERE job_id = ?",
             (job_id,),
         )
         row = cursor.fetchone()
@@ -600,6 +623,7 @@ def _get_job_status(job_id: str) -> dict | None:
             "stalled": _stalled(row[1]),
             "finalize": _finalize(row[9], row[10], row[11]),
             "files": files,
+            **_job_warnings(row[12]),
             **_job_drops(files),
             **_job_proposed_names(files),
         }

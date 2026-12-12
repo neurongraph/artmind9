@@ -1223,6 +1223,7 @@ def ingest_sync(
     # One file rebuilds incrementally; a directory defers to one full rebuild.
     defer_rebuild = len(files) > 1 and not stage_only
     deferred_domains: set[str] = set()
+    committed_domains: set[str] = set()  # committed with their own incremental rebuild
     proposed_by_domain: dict[str, int] = {}  # linking domains this run staged names for
     for f in files:
         try:
@@ -1277,6 +1278,8 @@ def ingest_sync(
                 # latter leaves anything for a deferred rebuild to pick up.
                 if kg_ok and defer_rebuild and kg_work_was_done(result):
                     deferred_domains.add(effective_domain)
+                elif kg_ok and not stage_only and kg_work_was_done(result):
+                    committed_domains.add(effective_domain)
                 if kg_ok:
                     proposed_by_domain[effective_domain] = (
                         proposed_by_domain.get(effective_domain, 0) + int(result.get("proposed_names") or 0))
@@ -1296,6 +1299,11 @@ def ingest_sync(
             logger.error("Unexpected error processing {}: {}", f, e)
 
     promote_warnings: list[str] = []
+    if committed_domains - deferred_domains:
+        from artmind.vocabulary import promote as _promote_now
+
+        for committed in sorted(committed_domains - deferred_domains):  # no later rebuild: its own, if it rekeyed
+            promote_warnings.extend(_promote_now.run_hook(committed, rebuild=True))
     if deferred_domains:
         from artmind.ingest import rebuild_projection
 
@@ -5186,13 +5194,16 @@ def vocabulary_group() -> None:
     `domains/vocabulary/<domain>.yaml`."""
 
 
-def _vocabulary_load(domain: str):
+def _vocabulary_load(domain: str, *, own: bool = False):
+    """The vocabulary `domain` reads (`model.load_for`: its own file, else its family root's; the
+    result's `.domain` names the file, and `model.save` writes it back there). `own` reads only
+    the domain's own file (`propose` writes it)."""
     import paths as _paths
     from artmind.vocabulary import model
 
     try:
-        vocab = model.load(domain)
-        known = model.vocabulary_file(domain).is_file() or (
+        vocab = model.load(domain) if own else model.load_for(domain)
+        known = model.vocabulary_file(vocab.domain).is_file() or (
             Path(_paths.DOMAIN_SCHEMAS_DIR) / f"{domain}_schema.yaml").is_file()
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -5207,15 +5218,6 @@ def _vocabulary_load(domain: str):
     return vocab
 
 
-def _vocabulary_is_linking(domain: str) -> bool:
-    """Whether the domain's schema is `extraction: linking` (only then do decisions rekey staging)."""
-    import paths as _paths
-    from artmind.schema_validate import extraction_mode
-    from artmind.temporal import load_schema
-
-    return extraction_mode(load_schema(domain, schemas_dir=Path(_paths.DOMAIN_SCHEMAS_DIR))) == "linking"
-
-
 def _vocabulary_rekey_command(domain: str) -> str:
     return f"artmind vocabulary rekey --domain {shlex.quote(domain)}"
 
@@ -5226,8 +5228,8 @@ def _vocabulary_rekey_changes(domain: str, plan: dict) -> tuple[list[Change], li
 
     if not plan["observations"] and not plan["folders"]:
         return [], []
-    return ([Change("staged_observation", plan["observations"], plan["sample"])],
-            [str(ingest.KG_DIR / domain / name) for name in plan["changed"]])
+    paths_ = plan.get("changed_paths") or [str(ingest.KG_DIR / domain / name) for name in plan["changed"]]
+    return [Change("staged_observation", plan["observations"], plan["sample"])], paths_
 
 
 def _vocabulary_failed_warnings(domain: str, failed: list[str]) -> list[str]:
@@ -5245,7 +5247,7 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
     try:
         new, line = action(vocab)
         model.check(new)
-        path = model.vocabulary_file(domain)
+        path = model.vocabulary_file(vocab.domain)  # the file read: the root's for a child without its own
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
     changes = [Change("vocabulary_entry", 1, [line])]
@@ -5253,7 +5255,8 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
         after = next((e for e in new.entries if e.id == entry.id), None)
         if entry.narrator and after is not None and not after.narrator:
             changes.append(Change("vocabulary_entry", 1, [f"{entry.id} {entry.name} no longer the narrator"]))
-    plan = rekey.rekey_domain(domain, new, dry_run=True) if _vocabulary_is_linking(domain) else None
+    targets = rekey.linking_targets(domain, new.domain)
+    plan = rekey.rekey_family(domain, new, dry_run=True) if targets else None
     records = [str(path)]
     summary = f"{line} in {path}"
     if plan is not None:
@@ -5264,13 +5267,13 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
             summary += f"; rekeys {plan['observations']} observations in {plan['folders']} documents"
     effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
     payload = {"domain": domain, "path": str(path), "decision": line, "warnings": [],
-               "next": f"artmind vocabulary list --domain {shlex.quote(domain)} --status pending"}
+               "next": f"artmind vocabulary list --domain {shlex.quote(new.domain)} --status pending"}
     if not dry_run:
         if plan is not None:
             rekey._refuse_while_worker_runs()  # before the vocabulary changes, not after
         model.save(new)
         if plan is not None:
-            done = rekey.rekey_domain(domain, new, dry_run=False)
+            done = rekey.rekey_family(domain, new, dry_run=False)
             if done["commit_failed"]:
                 payload["warnings"] = _vocabulary_failed_warnings(domain, done["commit_failed"])
                 payload["next"] = _vocabulary_rekey_command(domain)
@@ -5292,22 +5295,23 @@ def vocabulary_rekey(domain: str, dry_run: bool, compact: bool) -> None:
         vocab = model.load_for(domain)
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
-    failed = rekey.failed_folders(domain)
+    failed_by = rekey.failed_family(domain, vocab.domain)
+    failed = [f"{d}/{n}" if d != domain else n for d, names in failed_by.items() for n in names]
     payload: dict = {"domain": domain, "warnings": [], "next": None}
     plan = None
     if failed:
         changes = [Change("staged_document", len(failed), failed)]
         summary = f"recommit {len(failed)} documents of {domain} whose last rekey commit failed"
         payload["warnings"] = [f"{len(failed)} documents still wait for a commit: {', '.join(failed[:5])}"]
-        records = [str(ingest.KG_DIR / domain / name) for name in failed]
+        records = [str(ingest.KG_DIR / d / n) for d, names in failed_by.items() for n in names]
     else:
-        plan = rekey.rekey_domain(domain, vocab, dry_run=True) if _vocabulary_is_linking(domain) else None
+        plan = rekey.rekey_family(domain, vocab, dry_run=True) if rekey.linking_targets(domain, vocab.domain) else None
         changes, records = _vocabulary_rekey_changes(domain, plan) if plan else ([], [])
         summary = (f"rekey {plan['observations']} observations in {plan['folders']} documents of {domain}"
                    if changes else f"nothing to rekey in {domain}")
     effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
     if not dry_run and (failed or plan is not None):
-        done = rekey.rekey_domain(domain, vocab, dry_run=False, retry=bool(failed))
+        done = rekey.rekey_family(domain, vocab, dry_run=False, retry=bool(failed))
         if done["commit_failed"]:
             payload["warnings"] = _vocabulary_failed_warnings(domain, done["commit_failed"])
             payload["next"] = _vocabulary_rekey_command(domain)
@@ -5379,7 +5383,7 @@ def vocabulary_propose(domain: str, match: str | None, dry_run: bool, compact: b
     classes = model.classes(schema)
     if not classes:
         raise click.ClickException(f"the {domain} schema declares no class with identity name; nothing to propose")
-    vocab = _vocabulary_load(domain)
+    vocab = _vocabulary_load(domain, own=True)
     try:
         path = model.vocabulary_file(domain)
         size = sources.window_chars()

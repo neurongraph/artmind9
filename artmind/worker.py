@@ -16,6 +16,7 @@ from artmind.db import _get_db
 from artmind.ingest import ingest_file, ingest_to_kg, kg_work_was_done
 from artmind.jobs import (
     _add_finalize_domain,
+    _add_job_warnings,
     _get_finalize,
     _set_finalize_state,
     _update_job_file_status,
@@ -143,11 +144,12 @@ def _finalize_job(job_id: str) -> None:
     _set_finalize_state(job_id, "pending")
     logger.info("═══ Deferred projection rebuild over {} domain(s)", len(finalize["domains"]))
     errors: list[str] = []
-    from artmind.vocabulary.promote import run_hook as promote_names
+    from artmind.vocabulary import promote
 
     for domain in finalize["domains"]:
-        # Promotion rekeys staging first (no rebuild of its own); a failure is reported, never stops the rebuild.
-        errors.extend(promote_names(domain, in_worker=True))
+        # Promotion rekeys staging first (no rebuild of its own); a failure is a job warning,
+        # never an error of the finalize and never stops the rebuild.
+        _add_job_warnings(job_id, promote.run_hook(domain, in_worker=True))
         try:
             summary = rebuild_projection(domain)
         except Exception as e:
@@ -218,6 +220,7 @@ def _process_job(
             return domain
         return vault_manifest.domain_for_path(f, ARTMIND_VAULT_DIR) or domain
 
+    committed_domains: set[str] = set()
     for file_path_str in queued_files:
         file_path = Path(file_path_str)
         logger.info("File: {}", file_path.name)
@@ -271,6 +274,8 @@ def _process_job(
                     # to pick up (see ingest.kg_work_was_done).
                     if kg_ok and defer_rebuild and kg_work_was_done(result):
                         _add_finalize_domain(job_id, effective_domain)
+                    elif kg_ok and not stage_only and kg_work_was_done(result):
+                        committed_domains.add(effective_domain)  # committed with its own incremental rebuild
                     _update_job_file_status(
                         job_id,
                         file_path_str,
@@ -317,6 +322,17 @@ def _process_job(
         processed_count += 1
         _update_job_status(job_id, processed_count=processed_count)
         logger.info("Progress: {} processed", processed_count)
+
+    # Names promoted by what this job committed incrementally: the domains with a deferred rebuild
+    # promote in `_finalize_job`, before it. Nothing here may fail the job.
+    from artmind.vocabulary import promote
+
+    for committed in sorted(committed_domains):
+        try:
+            _add_job_warnings(job_id, promote.run_hook(committed, in_worker=True, rebuild=True))
+        except Exception as e:
+            logger.error("Vocabulary promotion failed for {}: {}", committed, e)
+            _add_job_warnings(job_id, [f"{committed}: vocabulary promotion failed: {e}"])
 
     _finalize_job(job_id)
 
