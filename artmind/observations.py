@@ -147,6 +147,21 @@ def normalize_identity(value: str | None) -> str:
     return " ".join(text.split())
 
 
+_IDENTIFIER_DROP = re.compile(r"[\s\-_./]+")
+_DIGIT_RUN = re.compile(r"\d+")
+
+
+def normalize_identifier(value) -> str | None:
+    """A declared identifier's key form (spec 2026-12-10 §7.2): lowercase, spaces and `-_./` dropped,
+    each digit run without its leading zeros, so `CTL-017`, `ctl 17` and `CTL17` agree. Empty or
+    absent is None. Pure."""
+    if value is None:
+        return None
+    text = _IDENTIFIER_DROP.sub("", unicodedata.normalize("NFKC", str(value)).casefold())
+    text = _DIGIT_RUN.sub(lambda m: str(int(m.group())), text)
+    return text or None
+
+
 #: Joins an occasion's name and date token inside the key's name part: `tennis~2024-03-30`.
 #: Never a fourth `|` part -- every key parser expects three (spec 2026-11-15 question 1).
 OCCASION_SEP = "~"

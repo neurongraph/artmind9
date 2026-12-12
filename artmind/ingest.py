@@ -4176,9 +4176,9 @@ def _build_observations(
     """
     from artmind.observations import (
         LLM_BAG_OWN_KEYS, build_observation, class_kind, declared_property_keys, filter_declared,
-        normalize_property_keys, property_key_rules, strip_occasion_date,
+        normalize_identifier, normalize_property_keys, property_key_rules, strip_occasion_date,
     )
-    from artmind.schema_validate import class_identity
+    from artmind.schema_validate import class_identifier, class_identity
     from artmind.temporal import _entity_temporal_mapping
 
     props_by_id = {p["id"]: p.get("properties", {}) for p in properties}
@@ -4226,6 +4226,8 @@ def _build_observations(
         when_undated = bool(when) and not when_dated
         scoped = bool(scope_token) and (entity.get("_scope") == "document" or when_undated)
 
+        ident_key = class_identifier(schema, cls)
+        key_identity = normalize_identifier(domain_props.get(ident_key)) if ident_key else None
         observation = build_observation(
             entity,
             canonical_name=canonical,
@@ -4252,7 +4254,10 @@ def _build_observations(
             valid_time_of_day=fact.time_of_day or (when.get("time_of_day") if when_dated else None),
             identity_kind=identity_kind,
             scope=scope_token if scoped else None,
+            identity=key_identity,
         )
+        if key_identity:  # a declared identifier keys the class's entities (spec §7.2)
+            observation["_key_identity"] = key_identity
         if when_undated and scoped:
             observation["_scope"] = "document"
         # What the linking call established about the entity (spec 2026-12-10 §6, §7.4).

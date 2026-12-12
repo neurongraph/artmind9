@@ -175,6 +175,8 @@ def _retarget(o: dict, vocab: Vocabulary, scope: str, promoted: dict) -> tuple[d
         new["_scope"] = "document"
         canonical, use_scope = o.get("name") or o.get("canonical_name") or "", scope
     new["canonical_name"] = canonical
+    if o.get("_key_identity"):  # a declared identifier keys it: the name never moves the key
+        return (new, kind) if new != o else (o, "")
     domain = o.get("_domain") or ""
     new["key"] = key_string(aggregate_key(canonical, cls, domain, scope=use_scope))
     new["id"] = observation_id(o.get("chunk_id") or "", canonical, cls, domain, scope=use_scope)

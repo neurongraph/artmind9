@@ -169,8 +169,9 @@ def retime_observations(
                 else:
                     m = _STORED_SCOPE_RE.search(str(obs.get("key") or "").split("|")[0])
                     scope = m.group(1) if m else None
-            new["key"] = key_string(
-                aggregate_key(name_part, cls, obs.get("_domain") or "", occurs_on=occurs_on, scope=scope))
+            if not obs.get("_key_identity"):  # a declared identifier keeps its key (spec §7.2)
+                new["key"] = key_string(
+                    aggregate_key(name_part, cls, obs.get("_domain") or "", occurs_on=occurs_on, scope=scope))
         out.append(new)
     return out, dropped
 
