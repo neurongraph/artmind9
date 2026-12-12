@@ -6,7 +6,8 @@
 **Goal:** three artmind bugs found by the banking pilot (`docs/kg-extraction-study/10-banking-pilot.md`,
 "Refined re-run"): the conflict adjudicator retires documents on its own judgement (3 of 3 wrong), a
 cross-domain supersession cannot be undone from the CLI, and a measure the model returns as an object is
-dropped. Independent of the schema-led extraction work: build on a branch from `master`.
+dropped. **Folded into P6** (user, 2026-12-12): built on the schema-led branch as P6 Tasks 9-11; this
+file keeps the full task text. Task 4's docs go into P6 Task 12.
 
 **Architecture:** the adjudicator's `superseded` verdict stops applying anything and writes a supersession
 proposal (a new curation kind) that a person accepts or rejects; `ingest unsupersede` resolves documents

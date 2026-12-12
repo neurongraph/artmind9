@@ -3,7 +3,7 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or
 > superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax.
 
-**Goal:** everything that reads the graph uses what the schema now declares — relationship roles
+**Goal:** (and, folded in, study bugs F1-F3) everything that reads the graph uses what the schema now declares — relationship roles
 (who / where / about / why), type families, identity kinds, the stated / inferred tag and parts — instead
 of hard-coded class names (`PERSON`, `LOCATION`), predicate names (`WENT_TO`, `TRANSITION_VERBS`) and the
 `type: self` anchor; and the `artmind-query` skill teaches the agent to use them.
@@ -241,9 +241,24 @@ From the roadmap P6 row, in the skill's style (short, imperative, no corpus text
 - [ ] **Steps 1-3:** edit; run `test/test_cli_conventions.py` (it scans skills for option spellings) and any
   skill-text tests; commit `docs(skills): query skill reads roles, derivation, occasions and families`.
 
-### Task 9: Docs and the full suite
+### Tasks 9-11: Study bugs F1-F3 (folded into P6, user 2026-12-12)
 
-CLAUDE.md rows (mart, insights, `query happenings`, views, schema readers; the legacy-fallback rule);
+Full task text, evidence and design notes: `docs/superpowers/plans/2026-12-12-supersession-and-property-fixes.md`
+(its Tasks 1-3), built on this branch as P6 Tasks 9-11:
+
+- **Task 9 (F2):** the adjudicator's `superseded` verdict writes a supersession proposal (new curation kind)
+  instead of retiring a document; `ingest supersession-proposals list [--applied] | accept | reject`.
+- **Task 10 (F1):** `ingest unsupersede` takes several `--domain` values and `--id RECORD_ID`; the restored
+  document's own domain reaches `restore_document`, so its embedding sweep runs.
+- **Task 11 (F3):** a measure-shaped object (`{value, unit}`) flattens to one value instead of being dropped.
+
+They touch `conflicts.py`, `temporal.py`, `lifecycle.py` callers, `observations.py` and the CLI, not the
+reader files of Tasks 1-8, so they can be built alongside them.
+
+### Task 12: Docs and the full suite
+
+CLAUDE.md rows (mart, insights, `query happenings`, views, schema readers; the legacy-fallback rule; supersession
+proposals and cross-domain `unsupersede` from the F plan's Task 4);
 roadmap: P6 built, "Carried forward from P6" (every `# legacy: removed in P8` site, counted; nothing run
 against a real vault). Full suite once; commit `docs(readers): roles, families and derivation in readers`.
 

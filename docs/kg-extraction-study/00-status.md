@@ -234,10 +234,10 @@ the spec (glossary §2, identity §7, occasion contract §7.4); G2 is a verifica
 - [x] E10 (dropped 2026-12-12: study arm superseded by the built pipeline) Re-extract journal B if kept (341 malformed predicates, pre-fix) (note 12).
 
 **artmind bugs found** (outside the study; not fixed, user said not now 2026-12-10)
-- [ ] F1 (→ plan 2026-12-12-supersession-and-property-fixes, Task 2) `ingest unsupersede` cannot undo a cross-domain supersession (note 10).
-- [ ] F2 (→ same plan, Task 1: proposals) Adjudicator `superseded` verdict retires unrelated documents (3 of 3 wrong); make it a proposal
+- [ ] F1 (→ P6 Task 10) `ingest unsupersede` cannot undo a cross-domain supersession (note 10).
+- [ ] F2 (→ P6 Task 9: proposals) Adjudicator `superseded` verdict retires unrelated documents (3 of 3 wrong); make it a proposal
   or require a declaration / title family (note 10).
-- [ ] F3 (→ same plan, Task 3; schema declaration in P8) Banking schema: nested-object property `response_time` dropped (note 10).
+- [ ] F3 (→ P6 Task 11; schema declaration in P8) Banking schema: nested-object property `response_time` dropped (note 10).
 - [ ] F4 (→ P6 Task 7) `create-view` skill: warn against single-predicate and name-substring views (note 12).
 
 **Verification and benchmarks**
