@@ -457,10 +457,10 @@ def _record_unlink(canonical: tuple[str, str, str], member: tuple[str, str, str]
         session.run(
             """
             MERGE (p:SameAsProposal {id: $id})
+            ON CREATE SET p.detected_at = $now
             SET p.status = 'rejected', p.canonical = $canonical, p.members = $members, p.mode = 'link',
                 p.source = 'unlink', p.reason = 'unlinked by the user', p.resolved_at = $now,
                 p.resolution_reason = 'unlinked'
-            ON CREATE SET p.detected_at = $now
             """,
             id=proposal_id(canonical_str, members, "link"), canonical=canonical_str, members=members, now=now,
         )
@@ -505,8 +505,9 @@ def unlink(member: str, *, dry_run: bool = False) -> dict:
         new_link.discard(canonical)
     else:
         new_groups.insert(groups.index(target), kept)
-    same_as.save_groups(new_groups, link=new_link)
+    # The tombstone first: if the graph write fails, same_as.yaml is still as it was.
     _record_unlink(canonical, member_key)
+    same_as.save_groups(new_groups, link=new_link)
     result["projection"] = projection.rebuild_in_batches([member_key, canonical])
     _rebuild_mart({member_key[2], canonical[2]})
     logger.info("sameas: unlinked {} from {}", member, key_string(canonical))

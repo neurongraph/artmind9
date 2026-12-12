@@ -253,3 +253,10 @@ def test_tables_assemble_joins_member_mentions_to_the_canonical_fact():
     fact_keys = {h["entity_key"] for h in out["fact_happening"]}
     assert {m["entity_key"] for m in out["fact_mention"]} <= fact_keys
     assert out["fact_happening"][0]["mention_count"] == 2
+
+
+def test_members_pattern_puts_the_length_before_the_property_map():
+    # Cypher's grammar: `[:TYPE*0..1 {k: v}]`; `[:TYPE {k: v}*0..1]` is a syntax error (pilot, Neo4j 5).
+    pattern = gq.members_pattern("e", "x")
+    assert "[:SAME_AS*0..1 {mode: 'link'}]" in pattern
+    assert "}*" not in pattern

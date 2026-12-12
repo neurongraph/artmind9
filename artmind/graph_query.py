@@ -130,7 +130,8 @@ def member_of(member: str, canonical: str, scope=_in_domains) -> str:
 
 def members_pattern(canonical: str, member: str) -> str:
     """Cypher path from `canonical` to itself or one link member (`member_of` filters it)."""
-    return f"({canonical})<-[:{LINK_EDGE}*0..1]-({member}:Entity)"
+    # The length goes before the property map: `[:SAME_AS {mode: 'link'}*0..1]` is a syntax error.
+    return f"({canonical})<-[:SAME_AS*0..1 {{mode: 'link'}}]-({member}:Entity)"
 
 
 def link_members(canonical: str, member: str, scope=_in_domains) -> str:

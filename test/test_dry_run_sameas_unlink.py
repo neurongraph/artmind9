@@ -88,3 +88,29 @@ def test_a_real_unlink_rebuilds_the_mart_best_effort_and_a_dry_run_does_not(worl
         build.assert_called_once_with(["ops"])
     with patch("artmind.mart.hooks.build_after", side_effect=RuntimeError("down")):
         assert _run("--member", key_string(M)).exit_code == 0     # a mart failure never fails the command
+
+
+def test_the_tombstone_merge_puts_on_create_right_after_merge(world):
+    # Cypher: MERGE ... ON CREATE SET ... SET ...; an ON CREATE after a plain SET is a syntax error (pilot).
+    recorder, _, _ = world
+    _run("--member", key_string(M))
+    text = " ".join(recorder.queries_containing("MERGE (p:SameAsProposal")[0][0].split())
+    assert text.index("ON CREATE SET") < text.index(" SET p.status")
+    assert text.startswith("MERGE (p:SameAsProposal {id: $id}) ON CREATE SET")
+
+
+def test_the_tombstone_is_written_before_same_as_yaml_changes(world):
+    # A graph failure must leave same_as.yaml as it was, so file and graph never disagree.
+    recorder, saved, rebuilt = world
+    order = []
+    recorder_run = recorder.run
+
+    def run(q, *a, **k):
+        if "SameAsProposal" in q:
+            order.append("tombstone")
+            raise RuntimeError("graph down")
+        return recorder_run(q, *a, **k)
+
+    recorder.run = run
+    result = _run("--member", key_string(M))
+    assert result.exit_code != 0 and order == ["tombstone"] and saved == [] and rebuilt == []
