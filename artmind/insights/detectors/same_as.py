@@ -29,6 +29,7 @@ from artmind.insights import graphs
 from artmind.insights.detectors import Detector, RunContext, Skip, subject
 from artmind.insights.model import Finding
 from artmind.insights.stats import days_between, levenshtein
+from artmind.schema_validate import declares_roles, identity_tools_apply, role_classes
 
 ALIASES_FILE = Path(__file__).resolve().parent.parent / "aliases.yaml"
 _PUNCT = re.compile(r"[^\w\s]")
@@ -44,11 +45,26 @@ def norm(name) -> str:
     return " ".join(_PUNCT.sub(" ", str(name).casefold()).split())
 
 
-def load_alias_groups(config=None) -> list[frozenset[str]]:
+def load_alias_groups(config=None, domain: str | None = None) -> list[frozenset[str]]:
+    """Shipped kinship groups, the config's, and one group per accepted vocabulary entry that
+    lists aliases (name + aliases: the reviewer already said they are one)."""
     groups = yaml.safe_load(ALIASES_FILE.read_text(encoding="utf-8")) or []
     if config is not None:
         groups = groups + (config.detector("same_as_candidates").get("aliases") or [])
-    return [frozenset(norm(n) for n in g) for g in groups]
+    out = [frozenset(norm(n) for n in g) for g in groups]
+    if domain:
+        from artmind.vocabulary import model as vocabulary
+
+        try:
+            entries = vocabulary.load_for(domain).entries
+        except vocabulary.VocabularyError:
+            entries = []
+        for e in entries:
+            if e.status == "accepted" and e.aliases:
+                group = frozenset(n for n in (norm(x) for x in [e.name, *e.aliases]) if n)
+                if len(group) >= 2:
+                    out.append(group)
+    return out
 
 
 def _initials(n: str) -> str:
@@ -153,10 +169,10 @@ def _resolve_ambiguity(scored: list[tuple], by_id: dict) -> list[tuple]:
 
 
 def _plan(ctx: RunContext):
-    """Classes whose identity is `name` or `occasion` (spec 2026-11-15 §5.3); never `category`.
-    Parts are excluded by this allow-list; P3 will route it through `identity_tools_apply`."""
+    """Classes whose identity is `name` or `occasion` (spec 2026-11-15 §5.3); never `category`,
+    and never a part (`identity_tools_apply`)."""
     classes = [c for c in sorted(ctx.profile.classes) if ctx.identity(c) in ("name", "occasion")
-               and len(ctx.members(c, floor=1)) >= 2]
+               and identity_tools_apply(ctx.schema or {}, c) and len(ctx.members(c, floor=1)) >= 2]
     return classes or Skip("no name or occasion class with two dated entities")
 
 
@@ -181,9 +197,12 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
     rows = ctx.members(cls, floor=cfg.get("min_days", 1))
     by_id = {e._id: e for e in rows}
     props = [p for p in sorted(ctx.profile.classes[cls].properties) if p.startswith("relationship_to")]
-    kinship_ok = cls == "PERSON" or bool(props)
+    if declares_roles(ctx.schema or {}):
+        kinship_ok = cls in role_classes(ctx.schema, "who") or bool(props)
+    else:
+        kinship_ok = cls == "PERSON" or bool(props)  # legacy: removed in P8
     occasion = ctx.identity(cls) == "occasion"
-    pairs = (_same_date_pairs if occasion else candidate_pairs)(rows, load_alias_groups(ctx.config), max_dist, kinship_ok)
+    pairs = (_same_date_pairs if occasion else candidate_pairs)(rows, load_alias_groups(ctx.config, ctx.domain), max_dist, kinship_ok)
     if not pairs:
         return []
     try:

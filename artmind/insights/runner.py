@@ -24,6 +24,7 @@ from artmind.insights.diff import apply_diff
 from artmind.insights.model import Finding, InsightsError, PlanEntry, Run
 from artmind.insights.profile import build_profile, infer_anchors, iso_days
 from artmind.insights.projections import Projector
+from artmind.schema_validate import classes_without_identity_tools
 from artmind.temporal import load_schema
 
 
@@ -32,7 +33,20 @@ def _hashes(domain: str) -> dict:
     from artmind.insights.detectors.same_as import ALIASES_FILE
 
     return {"schema": projection.schema_set_hash(), "same_as": same_as.content_hash(), "config": config_hash(domain),
-            "aliases": hashlib.sha256(ALIASES_FILE.read_bytes()).hexdigest()}
+            "aliases": hashlib.sha256(ALIASES_FILE.read_bytes()).hexdigest(),
+            "vocabulary": _vocabulary_hash(domain)}
+
+
+def _vocabulary_hash(domain: str) -> str:
+    """The domain's vocabulary file (narrator anchor, alias groups); empty when it has none."""
+    from artmind.domain_config import is_domain_name
+    from artmind.vocabulary import model as vocabulary
+
+    if not is_domain_name(domain):
+        return ""
+    path = vocabulary.vocabulary_file(domain)
+    root = path if path.is_file() else vocabulary.vocabulary_file(domain.split(".")[0])
+    return hashlib.sha256(root.read_bytes()).hexdigest() if root.is_file() else ""
 
 
 def _evidence_hash(entities) -> str:
@@ -86,7 +100,7 @@ def _trim(findings: list[Finding], max_per_detector: int) -> list[Finding]:
 
 
 # Bump when detector logic changes; config and aliases.yaml edits are already in the fingerprint.
-DETECTORS_VERSION = 3
+DETECTORS_VERSION = 4
 # A selected detector that reads another's output (brokers read communities' circles).
 DEPENDS = {
     "brokers": {"communities"},
@@ -119,6 +133,32 @@ def load_entity_props(projector, config, profile) -> dict:
     return out
 
 
+def load_anchor_occasions(projector, anchors: list[dict], schema: dict) -> list[dict]:
+    """The anchor's occasions of the schema's `transition` family classes, dated by the occasion's
+    own `_valid_from` (day-level only). Empty when the schema declares no such family."""
+    from artmind.insights.detectors.transitions import family_types
+    from artmind.insights.profile import _day
+
+    classes = sorted(family_types(RunContext_like(schema)))
+    if not anchors or not classes:
+        return []
+    out = []
+    for r in projector.rows("anchor_occasions", anchors=sorted(a["_id"] for a in anchors), classes=classes):
+        date = _day(r.get("valid_from"))
+        if not r.get("_id") or not date:
+            continue
+        out.append({"_id": r["_id"], "name": r.get("name") or r["_id"], "cls": r.get("cls") or "UNKNOWN",
+                    "type": r.get("type") if isinstance(r.get("type"), str) else None, "date": date})
+    return out
+
+
+class RunContext_like:
+    """Just the schema, for the readers that take a RunContext but use only its schema."""
+
+    def __init__(self, schema: dict):
+        self.schema = schema
+
+
 def load_anchor_relations(projector, anchors: list[dict]) -> list[dict]:
     if not anchors:
         return []
@@ -130,6 +170,16 @@ def load_anchor_relations(projector, anchors: list[dict]) -> list[dict]:
                     "cls": r.get("cls") or "UNKNOWN", "type": r.get("type") if isinstance(r.get("type"), str) else None,
                     "days": iso_days(r.get("days"))})
     return out
+
+
+def _narrator(domain: str) -> dict | None:
+    from artmind import domain_config
+
+    try:
+        return domain_config.narrator(domain)
+    except domain_config.DomainConfigError as exc:
+        logger.warning("insights: narrator unreadable, anchoring without it: {}", exc)
+        return None
 
 
 def _keeps_previous(plan: list[PlanEntry]) -> set[str]:
@@ -175,11 +225,13 @@ def _refresh(domain: str, *, force: bool, only: list[str] | None, projector, now
             run_set |= DEPENDS.get(name, set())
     schema = load_schema(domain)
     try:
-        projector = projector or Projector(expand_domain_family(domain))
+        projector = projector or Projector(expand_domain_family(domain),
+                                           skip_classes=classes_without_identity_tools(schema))
         profile, entities = build_profile(projector, schema, config)
-        anchors = infer_anchors(entities, config, profile.dated_days) if entities else []
+        anchors = infer_anchors(entities, config, profile.dated_days, _narrator(domain)) if entities else []
         entity_props = load_entity_props(projector, config, profile)
         anchor_relations = load_anchor_relations(projector, anchors)
+        anchor_occasions = load_anchor_occasions(projector, anchors, schema)
     except (Neo4jError, DriverError) as exc:
         raise InsightsError(f"graph unavailable: {getattr(exc, 'message', None) or exc}") from exc
     if not entities:
@@ -206,7 +258,8 @@ def _refresh(domain: str, *, force: bool, only: list[str] | None, projector, now
 
     ctx = RunContext(domain=domain, schema=schema, config=config, profile=profile, entities=entities,
                      anchors={a["_id"] for a in anchors}, as_of=profile.latest_doc,
-                     entity_props=entity_props, anchor_relations=anchor_relations)
+                     entity_props=entity_props, anchor_relations=anchor_relations,
+                     anchor_occasions=anchor_occasions)
     found, plan = run_detectors(ctx, run_set)
     if selected is not None:  # dependencies ran only to feed the selected detectors
         found = [f for f in found if f.detector in selected]

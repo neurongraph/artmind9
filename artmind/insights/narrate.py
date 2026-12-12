@@ -101,6 +101,20 @@ def narrate_findings(findings, *, previous, ctx, llm: LLM, top: int) -> dict:
     return dict(stats)
 
 
+def shared_context_classes(ctx) -> set[str]:
+    """Classes whose entities a circle shares: the `where` role classes plus name classes that are
+    neither `who` nor part classes; the fixed pair for a schema that declares no roles."""
+    from artmind.schema_validate import class_identity, declares_roles, identity_tools_apply, role_classes
+
+    schema = ctx.schema or {}
+    if not declares_roles(schema):
+        return {"ORGANIZATION", "LOCATION"}  # legacy: removed in P8
+    who = set(role_classes(schema, "who"))
+    named = {c for c in ctx.profile.classes
+             if class_identity(schema, c) == "name" and c not in who and identity_tools_apply(schema, c)}
+    return set(role_classes(schema, "where")) | named
+
+
 def _circle_input(c: dict, ctx) -> dict:
     by_id = {e._id: e for e in ctx.entities}
     rel_props = [p for (cls, p) in ctx.entity_props if cls == c["class"] and p.startswith("relationship_to")]
@@ -119,8 +133,9 @@ def _circle_input(c: dict, ctx) -> dict:
         members.append(info)
     days = {d for m in c["members"] if m in by_id for d in by_id[m].days}
     shared = Counter()
+    context_classes = shared_context_classes(ctx)
     for e in ctx.entities:
-        if e.cls in ("ORGANIZATION", "LOCATION") and e._id not in ctx.anchors:
+        if e.cls in context_classes and e._id not in ctx.anchors:
             n = len(days.intersection(e.days))
             if n:
                 shared[e.name] = n

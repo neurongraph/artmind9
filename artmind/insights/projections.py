@@ -12,7 +12,7 @@ import json
 from neo4j import Query
 from neo4j.exceptions import DriverError, Neo4jError
 
-from artmind.graph_query import read_session
+from artmind.graph_query import read_session, stated_predicate
 from artmind.insights.model import InsightsError
 
 QUERY_TIMEOUT_S = 60
@@ -23,7 +23,7 @@ PROJECTIONS: dict[str, str] = {
     # One row per entity: the distinct document valid dates it was observed on.
     "entity_evidence": """
 MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)
-WHERE e._domain IN $domains
+WHERE e._domain IN $domains AND NOT e.entity_class IN $skip_classes
 WITH e, collect(DISTINCT o._doc_valid_from) AS days, count(DISTINCT o.doc_id) AS docs
 RETURN e._id AS _id, e.name AS name, e.entity_class AS cls, e.type AS type, days AS days, docs AS docs,
        e.key AS key
@@ -49,6 +49,8 @@ ORDER BY cls, property
     "relation_triples": """
 MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE a._domain IN $domains AND b._domain IN $domains
+  AND NOT a.entity_class IN $skip_classes AND NOT b.entity_class IN $skip_classes
+  AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
 WITH a, r, b ORDER BY b._id
 WITH r.rel_type AS rel, a.entity_class AS src, b.entity_class AS dst, count(*) AS n, collect(DISTINCT b._id) AS targets
 RETURN rel AS rel, src AS src, dst AS dst, n AS n, targets[..$max_targets] AS targets
@@ -58,9 +60,19 @@ ORDER BY n DESC, rel, src, dst
     "anchor_relations": """
 MATCH (e:Entity)-[:AGGREGATES]->(o:Observation)-[r:ASSERTS_RELATION]->(:Observation)<-[:AGGREGATES]-(t:Entity)
 WHERE e._id IN $anchors AND e._domain IN $domains AND t._domain IN $domains
+  AND NOT t.entity_class IN $skip_classes AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
 WITH r.rel_type AS rel, t, collect(DISTINCT o._doc_valid_from) AS days
 RETURN rel AS rel, t._id AS _id, t.name AS name, t.entity_class AS cls, t.type AS type, days AS days
 ORDER BY rel, _id
+""",
+    # The anchor's occasions of the transition family's classes, joined by a stated `who` edge
+    # (either direction); the occasion's own `_valid_from` dates the event. Types are matched in Python.
+    "anchor_occasions": """
+MATCH (e:Entity)-[r:RELATES_TO]-(o:Entity)
+WHERE e._id IN $anchors AND e._domain IN $domains AND o._domain IN $domains
+  AND o.entity_class IN $classes AND r.role = 'who' AND %(stated_r)s
+RETURN DISTINCT o._id AS _id, o.name AS name, o.entity_class AS cls, o.type AS type, o._valid_from AS valid_from
+ORDER BY _id
 """,
     "entity_property": """
 MATCH (e:Entity)
@@ -69,8 +81,10 @@ RETURN e._id AS _id, CASE WHEN valueType(e[$prop]) STARTS WITH 'LIST' THEN null 
 ORDER BY _id
 """,
     "entity_edges": """
-MATCH (a:Entity)-[:RELATES_TO]->(b:Entity)
+MATCH (a:Entity)-[r:RELATES_TO]->(b:Entity)
 WHERE a._domain IN $domains AND b._domain IN $domains AND a._id <> b._id
+  AND NOT a.entity_class IN $skip_classes AND NOT b.entity_class IN $skip_classes
+  AND coalesce(r.rel_type, '') <> 'HAS_MEMBER' AND %(stated_r)s
 RETURN DISTINCT a._id AS a, b._id AS b
 ORDER BY a, b
 """,
@@ -82,12 +96,16 @@ ORDER BY n DESC, cls, property
 """,
 }
 
+PROJECTIONS = {name: text % {"stated_r": stated_predicate("r")} if "%(stated_r)s" in text else text
+               for name, text in PROJECTIONS.items()}
+
 
 class Projector:
-    def __init__(self, domains: list[str], session_factory=None):
+    def __init__(self, domains: list[str], session_factory=None, skip_classes=()):
         if not domains:
             raise InsightsError("no domains to project")
         self.domains = list(domains)
+        self.skip_classes = sorted(skip_classes)  # part classes: never an entity of the insights
         self._session_factory = session_factory or read_session
         self._memo: dict[tuple[str, str], list[dict]] = {}
 
@@ -98,6 +116,8 @@ class Projector:
         if memo_key in self._memo:
             return self._memo[memo_key]
         bindings = {**params, "domains": self.domains}
+        if "$skip_classes" in PROJECTIONS[name]:
+            bindings["skip_classes"] = self.skip_classes
         try:
             with self._session_factory() as session:
                 rows = [dict(rec) for rec in session.run(Query(PROJECTIONS[name], timeout=QUERY_TIMEOUT_S), bindings)]

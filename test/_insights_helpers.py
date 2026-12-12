@@ -29,7 +29,7 @@ def ent(_id, cls, days, name=None, type=None, key="") -> EntityRow:
 
 def make_ctx(entities, *, schema=None, effective=None, docs_per_period=None, config=None, anchors=(),
              as_of=None, relations=(), open_conflicts=(), properties=None, default_time_share=0.0,
-             entity_props=None, anchor_relations=(), entity_edges=()):
+             entity_props=None, anchor_relations=(), entity_edges=(), anchor_occasions=()):
     from artmind.insights.detectors import RunContext
 
     # Without a schema every class reads as recurrent, so it declares them so: identity
@@ -56,4 +56,5 @@ def make_ctx(entities, *, schema=None, effective=None, docs_per_period=None, con
         domain="demo", schema=schema, config=parse_config(config or {}, "demo"), profile=profile,
         entities=list(entities), anchors=set(anchors), as_of=profile.latest_doc,
         entity_props=dict(entity_props or {}), anchor_relations=list(anchor_relations),
+        anchor_occasions=list(anchor_occasions),
     )

@@ -35,6 +35,7 @@ class RunContext:
     memo: dict = field(default_factory=dict)
     entity_props: dict = field(default_factory=dict)       # (cls, prop) -> {_id: value}
     anchor_relations: list = field(default_factory=list)   # {"rel","_id","name","cls","type","days"}
+    anchor_occasions: list = field(default_factory=list)   # {"_id","name","cls","type","date"}: transition-family occasions
 
     def scored_periods(self) -> list[str]:
         return [p for p, n in sorted(self.profile.docs_per_period.items()) if n >= self.config.min_period_docs]

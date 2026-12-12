@@ -130,6 +130,9 @@ def declared_triples(schema: dict) -> set[tuple[str, str, str]]:
 
 
 def build_profile(projector, schema: dict, config: InsightsConfig) -> tuple[Profile, list[EntityRow]]:
+    from artmind.schema_validate import classes_without_identity_tools
+
+    parts = classes_without_identity_tools(schema)  # a part is never an entity of the insights (spec §9.4)
     entities = sorted(
         (
             EntityRow(
@@ -139,6 +142,7 @@ def build_profile(projector, schema: dict, config: InsightsConfig) -> tuple[Prof
                 key=r.get("key") if isinstance(r.get("key"), str) else "",
             )
             for r in projector.rows("entity_evidence")
+            if (r.get("cls") or "UNKNOWN") not in parts
         ),
         key=lambda e: e._id,
     )
@@ -199,8 +203,21 @@ def build_profile(projector, schema: dict, config: InsightsConfig) -> tuple[Prof
     return profile, entities
 
 
-def infer_anchors(entities: list[EntityRow], config: InsightsConfig, dated_days: int) -> list[dict]:
-    """Config first, then a single PERSON of type `self`, then >= 80% day coverage (spec §4.4)."""
+def narrator_anchor(entities: list[EntityRow], narrator: dict | None) -> list[dict]:
+    """The one entity of the narrator's class named like the narrator or one of its aliases."""
+    if not narrator:
+        return []
+    forms = {str(n).casefold() for n in [narrator.get("name"), *(narrator.get("aliases") or [])] if n}
+    match = [e for e in entities if e.cls == narrator.get("entity_class") and str(e.name).casefold() in forms]
+    if len(match) != 1:
+        return []
+    return [{"_id": match[0]._id, "name": match[0].name, "rule": "narrator"}]
+
+
+def infer_anchors(entities: list[EntityRow], config: InsightsConfig, dated_days: int,
+                  narrator: dict | None = None) -> list[dict]:
+    """Config first, then the domain's narrator, then (legacy) a single PERSON of type `self`, then
+    >= 80% day coverage (spec §4.4, 2026-12-10 §9.4)."""
     if config.anchors:
         out = []
         for ref in config.anchors:
@@ -212,6 +229,10 @@ def infer_anchors(entities: list[EntityRow], config: InsightsConfig, dated_days:
                 raise InsightsError(f"anchor {ref!r} matched {len(match)} entities in {config.domain}; use @<_id>")
             out.append({"_id": match[0]._id, "name": match[0].name, "rule": "config"})
         return out
+    by_narrator = narrator_anchor(entities, narrator)
+    if by_narrator:
+        return by_narrator
+    # legacy: removed in P8
     selves = [e for e in entities if e.cls == "PERSON" and (e.type or "").strip().lower() == "self"]
     if len(selves) == 1:
         return [{"_id": selves[0]._id, "name": selves[0].name, "rule": "type=self"}]

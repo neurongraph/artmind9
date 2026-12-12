@@ -21,8 +21,14 @@ def _classes(ctx: RunContext) -> list[str]:
     wanted = ctx.config.detector("communities").get("classes")
     if wanted:
         return [c for c in wanted if c in ctx.profile.classes]
+    from artmind.schema_validate import declares_roles, role_classes
+
+    if declares_roles(ctx.schema or {}):
+        who = [c for c in role_classes(ctx.schema, "who") if c in ctx.profile.classes]
+        if who:
+            return who[:1]
     recurrent = ctx.classes_of_kind("recurrent")
-    if "PERSON" in recurrent:
+    if "PERSON" in recurrent:  # legacy: removed in P8
         return ["PERSON"]
     return sorted(recurrent, key=lambda c: (-len(ctx.members(c)), c))[:1]
 

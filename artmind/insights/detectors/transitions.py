@@ -18,6 +18,10 @@ from collections import Counter, defaultdict
 from artmind.insights.detectors import Detector, RunContext, Skip
 from artmind.insights.model import Finding
 from artmind.insights.stats import days_between, period_of, period_start
+from artmind.schema_validate import family_classes_types, type_key
+
+#: The schema family whose types are life changes (spec 2026-12-10 §7.5, §9.4).
+TRANSITION_FAMILY = "transition"
 
 TRANSITION_VERBS = frozenset({
     "JOINED", "LEFT", "QUIT", "STARTED", "RESUMED", "STOPPED", "MOVED_TO", "MOVED_FROM",
@@ -30,7 +34,7 @@ def _plan(ctx: RunContext):
         return Skip("no anchor entity", carry=False)
     if not ctx.temporal():
         return Skip("no document dates (valid time mostly defaulted)")
-    if not ctx.anchor_relations:
+    if not ctx.anchor_relations and not ctx.anchor_occasions:
         return Skip("the anchor has no dated relations", carry=False)
     return ["anchor"]
 
@@ -42,6 +46,21 @@ def _classes(ctx: RunContext) -> set[str]:
 
 def _verbs(ctx: RunContext) -> frozenset[str]:
     return TRANSITION_VERBS | set((ctx.config.block("transitions") or {}).get("extra_verbs", []))
+
+
+def family_types(ctx: RunContext) -> dict[str, set[str]]:
+    """{class: normalised types} of the schema's `transition` family; empty when it declares none."""
+    return {c: {type_key(t) for t in ts}
+            for c, ts in family_classes_types(ctx.schema or {}, TRANSITION_FAMILY).items()}
+
+
+def _family_explicit(ctx: RunContext, family: dict[str, set[str]]) -> list[dict]:
+    out = []
+    for o in ctx.anchor_occasions:
+        if o.get("type") and type_key(o["type"]) in family.get(o.get("cls"), ()) and o.get("date"):
+            out.append({"date": o["date"], "kind": "explicit", "label": f"{str(o['type']).strip()} {o['name']}",
+                        "_id": o["_id"]})
+    return out
 
 
 def _slug(label: str) -> str:
@@ -112,7 +131,10 @@ def _run(ctx: RunContext, _target: str) -> list[Finding]:
     cfg = ctx.config.detector("transitions")
     classes = _classes(ctx)
     verbs = _verbs(ctx)
-    events = _explicit(ctx, classes, verbs) + _dominance(ctx, classes, cfg, verbs) + _circle_shifts(ctx, cfg)
+    family = family_types(ctx)
+    # legacy: removed in P8 -- the verb list reads explicit events only when no `transition` family is declared
+    explicit = _family_explicit(ctx, family) if family else _explicit(ctx, classes, verbs)
+    events = explicit + _dominance(ctx, classes, cfg, verbs) + _circle_shifts(ctx, cfg)
     events.sort(key=lambda e: (e["date"], e["kind"], e["label"]))
     groups: list[list[dict]] = []
     for e in events:
@@ -121,6 +143,7 @@ def _run(ctx: RunContext, _target: str) -> list[Finding]:
         else:
             groups.append([e])
     targets = {r["_id"]: r for r in ctx.anchor_relations}
+    targets.update({o["_id"]: o for o in ctx.anchor_occasions if o["_id"] not in targets})
     out = []
     for g in groups:
         kinds = sorted({e["kind"] for e in g})

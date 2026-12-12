@@ -45,7 +45,7 @@ def test_projector_sends_domains_params_and_timeout():
     assert p.rows("relation_triples", max_targets=10) == [{"_id": "e1"}]
     cypher, params, timeout = rec.calls[0]
     assert cypher == PROJECTIONS["relation_triples"]
-    assert params == {"max_targets": 10, "domains": ["demo", "demo.sub"]}
+    assert params == {"max_targets": 10, "domains": ["demo", "demo.sub"], "skip_classes": []}
     assert timeout == 60
 
 
@@ -94,8 +94,8 @@ def test_phase_two_projections_take_their_params():
     p.rows("entity_edges")
     params = [call[1] for call in rec.calls]
     assert params == [
-        {"anchors": ["me"], "domains": ["demo"]},
+        {"anchors": ["me"], "domains": ["demo"], "skip_classes": []},
         {"cls": "PLAN", "prop": "status", "domains": ["demo"]},
-        {"domains": ["demo"]},
+        {"domains": ["demo"], "skip_classes": []},
     ]
     assert "ASSERTS_RELATION" in PROJECTIONS["anchor_relations"] and "_doc_valid_from" in PROJECTIONS["anchor_relations"]
