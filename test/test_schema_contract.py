@@ -242,10 +242,11 @@ def test_a_fully_declared_schema_has_no_contract_warnings():
                "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}},
         PERSON={"kind": "recurrent", "identity": "name"},
     )
-    # The one thing still flagged is that part keys are not built yet (plan P5).
+    # The one thing still flagged is that the schema is open, so parts are not extracted.
     warnings = sv.contract_warnings(schema, "s")
     assert len(warnings) == 1
-    assert "PROVISION: identity part is declared, but part keys arrive with plan P5" in warnings[0]
+    assert "PROVISION: parts are extracted only with `extraction: linking`" in warnings[0]
+    assert sv.contract_warnings(dict(schema, extraction="linking"), "s") == []
 
 
 def test_role_rule_skips_undeclared_targets():
@@ -258,9 +259,9 @@ def test_role_rule_skips_undeclared_targets():
     assert "EVENT.relates_to.PERSON: WITH declares no role" in warnings
 
 
-def test_a_part_class_warns_that_its_keys_arrive_with_p5():
+def test_a_part_class_in_an_open_schema_warns_parts_need_linking():
     schema = _schema(PROVISION={"kind": "recurrent", "identity": "part", "types": ["rule"]})
-    assert any("part keys arrive with plan P5" in w and "s.entity_types.PROVISION" in w
+    assert any("extraction: linking" in w and "s.entity_types.PROVISION" in w
                for w in sv.contract_warnings(schema, "s"))
     other = _schema(PERSON={"kind": "recurrent", "identity": "name"})
     assert not any("P5" in w for w in sv.contract_warnings(other, "s"))

@@ -409,6 +409,13 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
 
         for target in (decl.get("relates_to") or {}):
             _check_reserved(target, prefix, f"{where}.relates_to", errors)
+        if isinstance(decl.get("relates_to"), dict) and class_identity(schema, cls) == "part":
+            for target, entries in decl["relates_to"].items():
+                for entry in entries if isinstance(entries, list) else []:
+                    if _rel_type_name(entry) == "HAS_MEMBER":
+                        errors.append(f"{where}.relates_to.{target}: HAS_MEMBER is reserved on a part class "
+                                      "(artmind writes it from a titled list to its members); "
+                                      "pick another relationship name")
 
     errors.extend(_property_alias_errors(schema, entity_types, prefix, label))
     errors.extend(_temporal_document_errors(schema, label))
@@ -816,8 +823,9 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
         if "identity" not in decl:
             out.append(f"{where}: no explicit `identity:` (one of {list(IDENTITIES)}); defaulting to {ident}")
         if ident == "part":
-            out.append(f"{where}: identity part is declared, but part keys arrive with plan P5; until then "
-                       "its entities are keyed by name and skipped by twins, same-as and conflicts")
+            if extraction_mode(schema) != "linking":
+                out.append(f"{where}: parts are extracted only with `extraction: linking`; this schema is "
+                           "open, so the class gets no part entities")
         if ident in ("occasion", "part") and "type_examples" in decl and "types" not in decl:
             out.append(f"{where}: uses `type_examples`; an {ident} class needs a closed `types:` list")
         if ident == "part":
@@ -829,8 +837,9 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
                 pd = pd if isinstance(pd, dict) else {}
                 if prop == identifier or "unit" in pd or "values" in pd or pd.get("temporal"):
                     continue
-                out.append(f"{where}.properties.{prop}: a part class keeps measures (`unit:`) and closed "
-                           "values (`values:`) only; its text is read from the document")
+                out.append(f"{where}.properties.{prop}: part text is read from the document; free-text "
+                           "properties are not filled (a part class keeps measures (`unit:`) and closed "
+                           "values (`values:`) only)")
         targets = decl.get("relates_to") if isinstance(decl.get("relates_to"), dict) else {}
         for target, entries in targets.items():
             if target not in types:
