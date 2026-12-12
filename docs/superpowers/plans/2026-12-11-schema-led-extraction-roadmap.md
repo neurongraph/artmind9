@@ -174,6 +174,11 @@ numbered section; passages re-cut once on upgrade). The `artmind-query` skill ha
 - **`structure.json` fingerprinting.** It is still not in `sync_state.OPTIONAL_FINGERPRINTED_FILES`, so a changed
   structure file does not by itself mark a folder for sync.
 - **Re-cut on upgrade.** `STRUCTURE_VERSION` 2 re-cuts passages once, on the next passage sweep (`ingest embed-passages`).
+  Every `structure.json` (open mode too) gains `structure_version: 2` on its next extraction; a document whose
+  `1. TITLE` lines now nest their `1.x` clauses gets a different tree, so path-keyed parts there get new keys once.
+- **One-time re-asks.** `PARTS_PROMPT_VERSION` 2 makes the next `--reextract` ask every parts classification again;
+  a linking chunk whose `entities` step was cached before P5b gains label edges only after a `--reextract`
+  (linking prompts were not version-bumped).
 - **Nothing run yet.** P5b was not run against a real vault or model: links, citations, the projection edges and the
   `part` block are covered by hermetic tests only. Run one contracts document in linking mode on a private vault
   before P6 relies on citation edges.
