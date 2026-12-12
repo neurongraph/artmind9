@@ -73,7 +73,7 @@ GATED_EXTRA: frozenset[str] = frozenset({
 #: its `--dryRun` refuses to run (`unbuilt_dry_run_option`) until then.
 WRITE_COMMANDS: dict[str, int] = {
     **{p: 1 for p in (
-        "sameas approve", "sameas reject", "sameas unlink",
+        "sameas approve", "sameas reject", "sameas unlink", "sameas twins",
         "ingest resolve-conflict", "ingest supersede", "ingest unsupersede",
         "ingest supersession-proposals accept", "ingest supersession-proposals reject", "ingest sync", "ingest table2graph",
         "ingest retime", "ingest summarise", "ingest backfill-properties", "ingest preprocess",

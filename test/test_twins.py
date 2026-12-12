@@ -79,3 +79,73 @@ def test_name_similarity_is_token_jaccard():
     assert twins.name_similarity("Service  disabled", "service disabled") == 1.0
     assert twins.name_similarity("a b", "c d") == 0.0
     assert twins.name_similarity("", "x") == 0.0
+
+
+# ── load_candidates / plan_sweep ─────────────────────────────────────────────────
+
+from _neo4j_recorder import Recorder  # noqa: E402
+
+ROLES_SCHEMA = {"entity_types": {
+    "ASSESSMENT": {"kind": "occurrent", "identity": "occasion",
+                   "properties": {"count": {"type": "integer"}, "source_team": {"type": "string"},
+                                  "on": {"type": "string", "temporal": "valid_from"}},
+                   "relates_to": {"TEAM": [{"name": "BY", "role": "who"}]}},
+    "TEAM": {"kind": "recurrent"}}}
+NO_ROLES_SCHEMA = {"entity_types": {"ASSESSMENT": {"kind": "occurrent", "identity": "occasion"}}}
+
+
+def _graph_row(r):
+    return {"_id": r["_id"], "key": r["key"], "name": r["name"], "cls": r["cls"], "domain": r["domain"],
+            "valid_from": r["valid_from"], "doc_dates": r["doc_dates"], "who_where": r["who_where"],
+            "about": r["about"], "props": [[k, v] for k, v in r["props"].items()], "linked": r["linked"]}
+
+
+def test_load_candidates_sends_one_scoped_read_and_reads_the_token_from_the_key():
+    dated = row("c40", "security count of 40", "2026-03-02", who=["sec"], props={"count": 40})
+    rec = Recorder(lambda c, p: [_graph_row(dated)])
+    rows = twins.load_candidates(rec, ["ops"], ["ASSESSMENT"], ["count", "source_team"])
+    assert len(rec.calls) == 1
+    cypher, params = rec.calls[0]
+    assert params == {"domains": ["ops"], "classes": ["ASSESSMENT"], "props": ["count", "source_team"]}
+    for fragment in ("e.entity_class IN $classes", "_domain IN $domains", "r.role IN ['who', 'where']",
+                     "r.role = 'about'", "[k IN $props | [k, e[k]]]", "(e)-[:SAME_AS]->(:Entity)",
+                     "o._doc_valid_from IS NOT NULL"):
+        assert fragment in cypher
+    assert rows[0]["token"] == "2026-03-02" and rows[0]["props"] == {"count": 40} and rows[0]["linked"] is False
+
+
+def _patch_schema(monkeypatch, schema):
+    monkeypatch.setattr("artmind.schema_validate.family_schema", lambda d, **kw: schema)
+    monkeypatch.setattr("artmind.same_as.load_groups", lambda *a, **k: [])
+
+
+def test_plan_sweep_scans_only_occasion_classes_and_declared_keys(monkeypatch):
+    _patch_schema(monkeypatch, ROLES_SCHEMA)
+    dated = row("c40", "security count of 40", "2026-03-02", who=["sec"], props={"count": 40})
+    undated = row("u40", "security count of 40", None, who=["sec"], props={"count": 40})
+    rec = Recorder(lambda c, p: [_graph_row(dated), _graph_row(undated)])
+    plan = twins.plan_sweep(["ops"], session=rec)
+    _, params = rec.calls[0]
+    assert params["classes"] == ["ASSESSMENT"] and params["props"] == ["count", "source_team"]  # `on` is temporal
+    assert plan["scanned"] == 2 and plan["classes"] == ["ASSESSMENT"]
+    assert [(x["member"], x["canonical"]) for x in plan["links"]] == [(undated["key"], dated["key"])]
+    assert plan["proposals"] == []
+
+
+def test_plan_sweep_without_roles_scans_nothing_and_says_so(monkeypatch):
+    _patch_schema(monkeypatch, NO_ROLES_SCHEMA)
+    rec = Recorder()
+    plan = twins.plan_sweep(["ops"], session=rec)
+    assert plan["classes"] == [] and rec.calls == [] and plan["warnings"]
+
+
+def test_a_member_already_in_a_same_as_group_is_left_alone(monkeypatch):
+    _patch_schema(monkeypatch, ROLES_SCHEMA)
+    dated = row("c", "service disabled", "2026-03-02")
+    undated = row("u", "service disabled", None)
+    ukey = tuple(undated["key"].split("|"))
+    ckey = tuple(dated["key"].split("|"))
+    monkeypatch.setattr("artmind.same_as.load_groups", lambda *a, **k: [[ckey, ukey]])
+    rec = Recorder(lambda c, p: [_graph_row(dated), _graph_row(undated)])
+    plan = twins.plan_sweep(["ops"], session=rec)
+    assert plan["links"] == [] and plan["proposals"] == []

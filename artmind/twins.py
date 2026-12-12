@@ -138,14 +138,245 @@ def decide(member: dict, dated: list[dict]) -> Decision:
         ev = score(member, candidate)
         if ev is not None and ev["values_differ"] == 0:
             scored.append((candidate, ev))
-    if not scored:
-        return Decision("none")
-    if len(scored) == 1:
-        candidate, ev = scored[0]
-        if _strong(ev) and not ev["after_document"]:
-            return Decision("link", candidate, ev)
+    # A candidate with no evidence at all (different name, no shared who/where) is not a rival: only
+    # the ones worth a proposal count toward "the only candidate".
     worth = [(c, e) for c, e in scored if _worth_proposing(e)]
     if not worth:
         return Decision("none")
+    if len(worth) == 1:
+        candidate, ev = worth[0]
+        if _strong(ev) and not ev["after_document"]:
+            return Decision("link", candidate, ev)
     best, ev = max(worth, key=lambda x: (x[1]["values"], x[1]["who_where"], x[1]["name"], x[0]["key"]))
-    return Decision("propose", best, ev, ambiguous=len(scored) - 1)
+    return Decision("propose", best, ev, ambiguous=len(worth) - 1)
+
+
+# ── the sweep (design note 4) ─────────────────────────────────────────────────────
+
+_CANDIDATES_CYPHER = """
+MATCH (e:Entity)
+WHERE {scope} AND e.entity_class IN $classes
+RETURN e._id AS _id, e.key AS key, e.name AS name, e.entity_class AS cls, e._domain AS domain,
+       e._valid_from AS valid_from,
+       COLLECT {{ MATCH (e)-[:AGGREGATES]->(o:Observation) WHERE o._doc_valid_from IS NOT NULL
+                 RETURN DISTINCT o._doc_valid_from AS v }} AS doc_dates,
+       COLLECT {{ MATCH (e)-[r:RELATES_TO]-(n:Entity) WHERE r.role IN ['who', 'where']
+                 RETURN DISTINCT n._id AS v }} AS who_where,
+       COLLECT {{ MATCH (e)-[r:RELATES_TO]-(n:Entity) WHERE r.role = 'about'
+                 RETURN DISTINCT n._id AS v }} AS about,
+       [k IN $props | [k, e[k]]] AS props,
+       EXISTS {{ MATCH (e)-[:SAME_AS]->(:Entity) }} AS linked
+"""
+
+
+def load_candidates(session, domains, classes, props=()) -> list[dict]:
+    """Every occasion Entity of `classes` in `domains` (family roll-up included), in the row shape
+    `decide` reads. `linked` is true for an entity that is already a member of a `SAME_AS` link (an
+    outgoing edge): a canonical that other twins link to stays a candidate, so a third document's
+    mention can join the same one."""
+    from artmind.graph_query import domain_predicate
+    from artmind.observations import split_occasion
+
+    rows = session.run(
+        _CANDIDATES_CYPHER.format(scope=domain_predicate("e")),
+        domains=list(domains), classes=list(classes), props=list(props),
+    ).data()
+    out = []
+    for r in rows:
+        key = r.get("key") or ""
+        token = split_occasion(key.split("|")[0])[1]
+        out.append({
+            "_id": r["_id"], "key": key, "name": r.get("name") or "", "cls": r.get("cls"),
+            "domain": r.get("domain"), "token": token, "valid_from": r.get("valid_from"),
+            "doc_dates": [d for d in r.get("doc_dates") or [] if d],
+            "who_where": [x for x in r.get("who_where") or [] if x],
+            "about": [x for x in r.get("about") or [] if x],
+            "props": {k: v for k, v in (r.get("props") or []) if v is not None},
+            "linked": bool(r.get("linked")),
+        })
+    return out
+
+
+def _scan_scope(domains) -> tuple[list[str], list[str], list[str]]:
+    """(occasion classes with roles declared, the union of their declared non-temporal keys, warnings)."""
+    from artmind.observations import declared_property_order
+    from artmind.schema_validate import classes_with_identity, declares_roles, family_schema
+
+    classes: set[str] = set()
+    props: set[str] = set()
+    warnings: list[str] = []
+    for domain in domains:
+        schema = family_schema(domain)
+        if not declares_roles(schema):
+            warnings.append(f"{domain}: the schema declares no relationship roles; twins are not searched")
+            continue
+        order = declared_property_order(schema, include_temporal=False, include_own=False)
+        for cls in classes_with_identity(schema, "occasion"):
+            from artmind.graph_query import normalize_entity_class
+
+            try:
+                label = normalize_entity_class(cls)
+            except ValueError:
+                continue
+            classes.add(label)
+            props.update(order.get(cls, []))
+    return sorted(classes), sorted(props), warnings
+
+
+def _group_claims() -> tuple[set, set]:
+    """(every key in any same_as.yaml group, keys that are a non-canonical member)."""
+    from artmind import same_as
+
+    groups = same_as.load_groups()
+    return {k for g in groups for k in g}, {k for g in groups for k in g[1:]}
+
+
+def _key(value: str):
+    parts = str(value).split("|")
+    return tuple(parts) if len(parts) == 3 else None
+
+
+def plan_sweep(domains, session=None) -> dict:
+    """Find twins in `domains`: `{"links": [...], "proposals": [...], "ambiguous": n, "scanned": n,
+    "classes": [...], "warnings": [...]}`. Reads only. A link or proposal row is
+    `{member, canonical, member_name, canonical_name, evidence}` (keys are `name|CLASS|domain`)."""
+    from artmind.graph_query import read_session
+
+    domains = [domains] if isinstance(domains, str) else list(domains)
+    classes, props, warnings = _scan_scope(domains)
+    plan = {"links": [], "proposals": [], "ambiguous": 0, "scanned": 0, "classes": classes,
+            "warnings": warnings}
+    if not classes:
+        return plan
+    if session is None:
+        with read_session() as s:
+            rows = load_candidates(s, domains, classes, props)
+    else:
+        rows = load_candidates(session, domains, classes, props)
+    _, members_in_files = _group_claims()
+    for r in rows:
+        if _key(r["key"]) in members_in_files:
+            r["linked"] = True
+    plan["scanned"] = len(rows)
+    by_scope: dict[tuple, list[dict]] = {}
+    for r in rows:
+        by_scope.setdefault((r["cls"], str(r["domain"]).split(".")[0]), []).append(r)
+    for group in by_scope.values():
+        dated = [r for r in group if r["token"]]
+        for member in group:
+            if member["linked"]:
+                continue
+            d = decide(member, dated)
+            if d.action == "none":
+                continue
+            plan["ambiguous"] += d.ambiguous
+            item = {"member": member["key"], "canonical": d.canonical["key"],
+                    "member_name": member["name"], "canonical_name": d.canonical["name"],
+                    "evidence": d.evidence}
+            plan["links" if d.action == "link" else "proposals"].append(item)
+    for bucket in ("links", "proposals"):
+        plan[bucket].sort(key=lambda x: (x["canonical"], x["member"]))
+    return plan
+
+
+def _reason(evidence: dict) -> str:
+    parts = []
+    if evidence.get("who_where"):
+        parts.append("shared who/where")
+    if evidence.get("values"):
+        parts.append(f"{evidence['values']} equal value(s)")
+    if evidence.get("name_exact"):
+        parts.append("same name")
+    elif evidence.get("name"):
+        parts.append(f"name similarity {evidence['name']}")
+    if evidence.get("after_document"):
+        parts.append("twin dated after the mentioning document")
+    return "undated twin: " + ", ".join(parts)
+
+
+def sweep(domains, *, dry_run: bool = False) -> dict:
+    """Run the sweep: strong unique twins are linked (one `same_as.yaml` write, one rebuild), the rest are
+    proposed (`source="twins"`). `dry_run` reads and plans only. Raises `ValueError` while the ingest
+    worker runs (a real run only)."""
+    from artmind import projection, same_as
+    from artmind.cli_conventions import Change, Effect
+    from artmind.effects import topics_touching
+    from artmind.graph_query import neo4j_session
+    from artmind.sameas import identity_refusal, propose
+    from artmind.vault import RELATIVE, vault_ref
+
+    domains = [domains] if isinstance(domains, str) else list(domains)
+    if not dry_run:
+        from artmind.backfill import refuse_while_worker_runs
+
+        refuse_while_worker_runs()
+    plan = plan_sweep(domains)
+    skipped: list[dict] = []
+
+    groups = same_as.load_groups()
+    link = set(same_as.link_canonicals())
+    claimed = {k for g in groups for k in g}
+    acceptable_links, acceptable_proposals = [], []
+    for item in plan["links"]:
+        c, m = _key(item["canonical"]), _key(item["member"])
+        refusal = identity_refusal(c, [m], mode="link")
+        if refusal is None and m in claimed:
+            refusal = "member already in a same-as group"
+        if refusal is None and c in claimed and c not in link:
+            refusal = "canonical already in a merge group"
+        if refusal:
+            skipped.append({**{k: item[k] for k in ("member", "canonical")}, "reason": refusal})
+            continue
+        claimed.add(m)
+        acceptable_links.append(item)
+    for item in plan["proposals"]:
+        c, m = _key(item["canonical"]), _key(item["member"])
+        refusal = identity_refusal(c, [m], mode="link")
+        if refusal:
+            skipped.append({**{k: item[k] for k in ("member", "canonical")}, "reason": refusal})
+        else:
+            acceptable_proposals.append(item)
+
+    effect = Effect(
+        summary=(f"Link {len(acceptable_links)} undated twin(s) to their dated canonicals and propose "
+                 f"{len(acceptable_proposals)} more; both entities of each pair stay."),
+        changes=[
+            Change("same_as_link", len(acceptable_links),
+                   [{"member": x["member"], "canonical": x["canonical"]} for x in acceptable_links]),
+            Change("same_as_proposal", len(acceptable_proposals),
+                   [{"member": x["member"], "canonical": x["canonical"]} for x in acceptable_proposals]),
+        ],
+        stale_topics=topics_touching(entity_keys=[k for x in acceptable_links for k in (x["member"], x["canonical"])]),
+        reversible=True, undo="artmind sameas unlink --member <key>, for each linked member",
+        travels=True, records=[vault_ref(RELATIVE.same_as)],
+    )
+    result = {"domains": domains, "classes": plan["classes"], "scanned": plan["scanned"],
+              "ambiguous": plan["ambiguous"], "links": acceptable_links, "proposals": acceptable_proposals,
+              "skipped": skipped, "warnings": plan["warnings"], "effect": effect.to_json()}
+    if dry_run:
+        return result
+
+    if acceptable_links:
+        new_groups = [list(g) for g in groups]
+        for item in acceptable_links:
+            c, m = _key(item["canonical"]), _key(item["member"])
+            existing = next((g for g in new_groups if g[0] == c), None)
+            if existing is not None:
+                existing.append(m)
+            else:
+                new_groups.append([c, m])
+            link.add(c)
+        same_as.save_groups(new_groups, link=link)
+    proposed = 0
+    if acceptable_proposals:
+        with neo4j_session() as session:
+            for item in acceptable_proposals:
+                pid = propose(session, _key(item["canonical"]), [_key(item["member"])], source="twins",
+                              reason=_reason(item["evidence"]), mode="link")
+                if pid:
+                    proposed += 1
+    result["proposed"] = proposed
+    if acceptable_links:
+        keys = [k for x in acceptable_links for k in (_key(x["member"]), _key(x["canonical"]))]
+        result["projection"] = projection.rebuild_in_batches(list(dict.fromkeys(keys)))
+    return result

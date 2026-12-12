@@ -7454,7 +7454,7 @@ def sameas():
     triggers a rebuild (once for any number of ids). A group's `mode` is `merge`
     (folded into one entity) or `link` (an undated or coarser twin of a dated
     occasion, kept as its own entity and joined by SAME_AS); `unlink` undoes a
-    link. Subcommands: propose, list, approve, reject, unlink.
+    link; `twins` finds those links. Subcommands: propose, list, approve, reject, unlink, twins.
     """
 
 
@@ -7557,6 +7557,30 @@ def sameas_unlink(member: str, dry_run: bool, compact: bool) -> None:
 
     try:
         result = unlink(member, dry_run=dry_run)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    _echo_json({**result, "dry_run": True} if dry_run else result, compact)
+
+
+@sameas.command("twins")
+@click.option("--domain", "domain", required=True, multiple=True, help="Domain(s) to sweep (repeatable, comma-splittable)")
+@dry_run_option("Report the links and proposals the sweep would make; write nothing, rebuild nothing")
+@compact_option
+def sameas_twins(domain: tuple[str, ...], dry_run: bool, compact: bool) -> None:
+    """Link undated or coarser-dated occasions to their dated twins.
+
+    Finds, in occasion classes whose schema declares roles, an undated (or coarser-dated)
+    mention of a happening that another document dates. A unique strong match (shared who/where
+    and equal values, or the same name) is linked with SAME_AS, written to same_as.yaml as a
+    link group, and the entities rebuilt; any other plausible match, and any twin dated after the
+    mentioning document, becomes a proposal in the review queue (`sameas list`). Nothing is merged;
+    `sameas unlink` undoes a link. Refuses while the ingest worker runs.
+    """
+    _setup_logger()
+    from artmind.twins import sweep
+
+    try:
+        result = sweep(_parse_domains(domain), dry_run=dry_run)
     except ValueError as e:
         raise click.ClickException(str(e))
     _echo_json({**result, "dry_run": True} if dry_run else result, compact)
