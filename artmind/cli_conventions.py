@@ -73,7 +73,7 @@ GATED_EXTRA: frozenset[str] = frozenset({
 #: its `--dryRun` refuses to run (`unbuilt_dry_run_option`) until then.
 WRITE_COMMANDS: dict[str, int] = {
     **{p: 1 for p in (
-        "sameas approve", "sameas reject",
+        "sameas approve", "sameas reject", "sameas unlink",
         "ingest resolve-conflict", "ingest supersede", "ingest unsupersede",
         "ingest supersession-proposals accept", "ingest supersession-proposals reject", "ingest sync", "ingest table2graph",
         "ingest retime", "ingest summarise", "ingest backfill-properties", "ingest preprocess",
@@ -354,6 +354,7 @@ EFFECT_KINDS = frozenset({
     "objects_reclassified", "entity_rekey", "same_as_groups", "sameas_proposals_closed", "curation_records",
     "preprocess_save", "preprocess_delete", "name_correction", "name_rejection", "document_reprepare",
     "vocabulary_entry", "vocabulary_proposal", "staged_observation", "staged_document",
+    "same_as_link", "same_as_unlink", "same_as_proposal",
 })
 
 SAMPLE_CAP = 10

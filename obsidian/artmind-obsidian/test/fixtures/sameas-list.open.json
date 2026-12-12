@@ -22,7 +22,8 @@
         "source": "detect_conflicts",
         "reason": "Same person: the notes use both names",
         "detected_at": "2026-09-30T12:00:00",
-        "detected_by_model": "ministral-3:14b"
+        "detected_by_model": "ministral-3:14b",
+        "mode": "merge"
       }
     ]
   },

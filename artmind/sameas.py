@@ -125,10 +125,13 @@ def identity_refusal(
     return None
 
 
-def proposal_id(canonical: str, members: list[str]) -> str:
+def proposal_id(canonical: str, members: list[str], mode: str = "merge") -> str:
     """Deterministic id from (canonical, sorted members) — re-proposing the
-    identical group updates it in place (`MERGE`) rather than duplicating."""
-    payload = canonical + "::" + "|".join(sorted(members))
+    identical group updates it in place (`MERGE`) rather than duplicating.
+
+    A link proposal (P7b) hashes `"::link"` too, so it never shares an id with the merge
+    proposal of the same keys; a merge proposal's id is unchanged."""
+    payload = canonical + "::" + "|".join(sorted(members)) + ("::link" if mode == "link" else "")
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -140,29 +143,31 @@ def propose(
     source: str,
     reason: str = "",
     model: str = "",
+    mode: str = "merge",
 ) -> str | None:
     """Write (`MERGE`) one same-as proposal. `members` need not already
     include `canonical` — it is added if missing.
 
     Returns None, writing nothing, when the group breaks its members' declared identity
-    (`identity_refusal`): every proposer, `--fromFile` included, goes through here."""
-    refusal = identity_refusal(canonical, list(members))
+    (`identity_refusal`): every proposer, `--fromFile` included, goes through here.
+    `mode="link"` proposes an undated or coarser twin joined to its dated canonical by `SAME_AS`."""
+    refusal = identity_refusal(canonical, list(members), mode=mode)
     if refusal:
         logger.info("sameas: not proposing {} <- {} ({}; source={})",
                     key_string(canonical), [key_string(m) for m in members], refusal, source)
         return None
     all_members = sorted({key_string(canonical)} | {key_string(m) for m in members})
     canonical_str = key_string(canonical)
-    pid = proposal_id(canonical_str, all_members)
+    pid = proposal_id(canonical_str, all_members, mode)
     session.run(
         """
         MERGE (p:SameAsProposal {id: $id})
         ON CREATE SET p.status = 'open', p.detected_at = $now
         SET p.canonical = $canonical, p.members = $members, p.source = $source,
-            p.reason = $reason, p.detected_by_model = $model
+            p.reason = $reason, p.detected_by_model = $model, p.mode = $mode
         """,
         id=pid, canonical=canonical_str, members=all_members,
-        source=source, reason=reason, model=model,
+        source=source, reason=reason, model=model, mode=mode,
         now=datetime.now(timezone.utc).isoformat(),
     )
     logger.info("sameas: proposed {} <- {} (source={})", canonical_str, all_members, source)
@@ -180,7 +185,8 @@ def list_proposals(status: str | None = "open") -> list[dict]:
             "RETURN properties(p) AS p ORDER BY p.detected_at DESC",
             status=status,
         ).data()
-    return [r.get("p") for r in rows]
+    # A proposal written before link mode carries no `mode`: it is a merge.
+    return [{**p, "mode": p.get("mode") or "merge"} if p else p for p in (r.get("p") for r in rows)]
 
 
 def get_proposal(proposal_id_: str) -> dict | None:
@@ -193,9 +199,9 @@ def get_proposal(proposal_id_: str) -> dict | None:
 
 def _plan_group(
     proposal: dict | None, proposal_id_: str, canonical: str | None, claimed: set[tuple[str, str, str]]
-) -> tuple[str, list[tuple[str, str, str]], list[str]]:
+) -> tuple[str, list[tuple[str, str, str]], list[str], str]:
     """The group `proposal` would add, given the keys `claimed` by earlier
-    groups: `(canonical string, group with canonical first, dropped members)`.
+    groups: `(canonical string, group with canonical first, dropped members, mode)`.
 
     Mirrors `same_as.validate_groups` (the check that runs when the file is
     next read) so a group is refused HERE rather than approved and then
@@ -225,7 +231,7 @@ def _plan_group(
         )
     others = [m for m in member_keys if m != canonical_key]
     # Re-checked here: an open proposal may predate the identity rule (spec 2026-11-15 §5.3).
-    refusal = identity_refusal(canonical_key, others)
+    refusal = identity_refusal(canonical_key, others, mode=proposal.get("mode") or "merge")
     if refusal:
         raise ValueError(f"Proposal {proposal_id_!r} breaks its members' identity: {refusal}")
     dropped = [key_string(m) for m in others if m in claimed]
@@ -235,7 +241,7 @@ def _plan_group(
             f"every other member of proposal {proposal_id_!r} is already claimed by an earlier "
             "same-as group; the proposal stays open"
         )
-    return canonical_str, [canonical_key] + kept, dropped
+    return canonical_str, [canonical_key] + kept, dropped, proposal.get("mode") or "merge"
 
 
 def _plan_batch(proposal_ids: list[str], canonical: str | None):
@@ -248,14 +254,15 @@ def _plan_batch(proposal_ids: list[str], canonical: str | None):
     skipped: list[dict] = []
     for pid in dict.fromkeys(proposal_ids):
         try:
-            canonical_str, group, dropped = _plan_group(get_proposal(pid), pid, canonical, claimed)
+            canonical_str, group, dropped, mode = _plan_group(get_proposal(pid), pid, canonical, claimed)
         except ValueError as e:
             skipped.append({"id": pid, "reason": str(e)})
             continue
         claimed.update(group)
         groups.append(group)
         planned.append({
-            "id": pid, "status": "partial" if dropped else "approved",
+            "id": pid, "mode": mode,
+            "status": "partial" if dropped else "approved",
             "canonical": canonical_str, "group": [key_string(k) for k in group],
             "dropped_members": dropped, "_group": group,
         })
@@ -266,15 +273,34 @@ def approval_effect(planned: list[dict]) -> Effect:
     """What approving `planned` does: groups appended to `same_as.yaml`, then a scoped rebuild."""
     domains = sorted({k[2] for x in planned for k in x["_group"] if k[2]})
     keys = [m for x in planned for m in x["group"]]
-    merged = sum(len(x["group"]) - 1 for x in planned)
     if not planned:
         return Effect(summary="No proposal can be approved; nothing changes.")
+    merges = [x for x in planned if x.get("mode") != "link"]
+    links = [x for x in planned if x.get("mode") == "link"]
+    merged = sum(len(x["group"]) - 1 for x in merges)
+    linked = sum(len(x["group"]) - 1 for x in links)
+
+    def _count(n: int) -> str:
+        return f"{n} entit{'y' if n == 1 else 'ies'}"
+
+    parts = []
+    if merges:
+        parts.append(f"Merge {_count(merged)} into {len(merges)} canonical "
+                     f"entit{'y' if len(merges) == 1 else 'ies'}")
+    if links:
+        parts.append(f"{'Link' if not merges else 'link'} {_count(linked)} to {len(links)} canonical "
+                     f"entit{'y' if len(links) == 1 else 'ies'}")
+    changes = []
+    if merges:
+        changes.append(Change("entity_merge", len(merges),
+                              [{"canonical": x["canonical"], "group": x["group"]} for x in merges]))
+    if links:
+        changes.append(Change("same_as_link", len(links),
+                              [{"member": m, "canonical": x["canonical"]} for x in links
+                               for m in x["group"] if m != x["canonical"]]))
     return Effect(
-        summary=(f"Merge {merged} entit{'y' if merged == 1 else 'ies'} into {len(planned)} canonical "
-                 f"entit{'y' if len(planned) == 1 else 'ies'}; the projection is rebuilt over "
-                 f"{len(domains)} domain(s)."),
-        changes=[Change("entity_merge", len(planned),
-                        [{"canonical": x["canonical"], "group": x["group"]} for x in planned])],
+        summary=f"{' and '.join(parts)}; the projection is rebuilt over {len(domains)} domain(s).",
+        changes=changes,
         stale_topics=topics_touching(entity_keys=keys),
         reversible=True,
         undo="remove the group from same_as.yaml, then artmind projection rebuild"
@@ -309,7 +335,8 @@ def approve_many(proposal_ids: list[str], *, canonical: str | None = None, dry_r
 
     summary = None
     if planned and not dry_run:
-        same_as.save_groups(groups)
+        link = same_as.link_canonicals() | {x["_group"][0] for x in planned if x.get("mode") == "link"}
+        same_as.save_groups(groups, link=link)
         with neo4j_session() as session:
             session.run(
                 """
@@ -403,3 +430,48 @@ def reject(proposal_id_: str, reason: str | None = None, *, dry_run: bool = Fals
     logger.info("sameas: rejected {} ({})", proposal_id_, reason or "no reason given")
     return {"id": rec["id"], "status": rec["status"], "reason": reason,
             "effect": _reject_effect(proposal_id_, rec.get("canonical"))}
+
+
+def _unlink_effect(member: str, canonical: str, removed_group: bool) -> Effect:
+    return Effect(
+        summary=(f"Unlink {member} from {canonical}; both entities stay, the SAME_AS edge goes"
+                 + ("; the group is removed" if removed_group else "") + "."),
+        changes=[Change("same_as_unlink", 1, [{"member": member, "canonical": canonical}])],
+        stale_topics=topics_touching(entity_keys=[member, canonical]),
+        reversible=True,
+        undo="run `artmind sameas twins` again (it links a strong match anew, or proposes it), "
+             "or add the member back to its group in same_as.yaml",
+        travels=True, records=[vault_ref(RELATIVE.same_as)],
+    )
+
+
+def unlink(member: str, *, dry_run: bool = False) -> dict:
+    """Remove `member` (a `name|CLASS|domain` key) from its link-mode group in `same_as.yaml` and rebuild
+    the member's and the canonical's keys. A group left with only its canonical is removed. The member
+    keeps its own Entity, so nothing else changes. Raises `ValueError` for a key in no link group."""
+    from artmind import projection, same_as
+
+    member_key = _parse_key(member)
+    groups = same_as.load_groups()
+    link = same_as.link_canonicals()
+    target = next((g for g in groups if g[0] in link and member_key in g[1:]), None) if member_key else None
+    if target is None:
+        raise ValueError(f"{member!r} is not a member of a link group in same_as.yaml")
+    canonical = target[0]
+    kept = [k for k in target if k != member_key]
+    removed_group = len(kept) < 2
+    effect = _unlink_effect(member, key_string(canonical), removed_group)
+    result = {"member": member, "canonical": key_string(canonical), "group_removed": removed_group,
+              "effect": effect.to_json()}
+    if dry_run:
+        return result
+    new_groups = [g for g in groups if g is not target]
+    new_link = set(link)
+    if removed_group:
+        new_link.discard(canonical)
+    else:
+        new_groups.insert(groups.index(target), kept)
+    same_as.save_groups(new_groups, link=new_link)
+    result["projection"] = projection.rebuild_in_batches([member_key, canonical])
+    logger.info("sameas: unlinked {} from {}", member, key_string(canonical))
+    return result

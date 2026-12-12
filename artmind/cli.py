@@ -7451,8 +7451,10 @@ def sameas():
     review queue (the SAME queue conflicts.py's cross-domain adjudicator
     feeds — see `ingest detect-conflicts`, and `ingest refine-graph`, the
     other proposer); `approve` is what actually appends to `same_as.yaml` and
-    triggers a rebuild (once for any number of ids). Subcommands: propose, list,
-    approve, reject.
+    triggers a rebuild (once for any number of ids). A group's `mode` is `merge`
+    (folded into one entity) or `link` (an undated or coarser twin of a dated
+    occasion, kept as its own entity and joined by SAME_AS); `unlink` undoes a
+    link. Subcommands: propose, list, approve, reject, unlink.
     """
 
 
@@ -7535,6 +7537,26 @@ def sameas_approve(proposal_ids: tuple[str, ...], canonical: str | None, dry_run
             raise click.UsageError("--canonical applies to one proposal; approve it on its own")
         else:
             result = approve_many(list(proposal_ids), dry_run=dry_run)
+    except ValueError as e:
+        raise click.ClickException(str(e))
+    _echo_json({**result, "dry_run": True} if dry_run else result, compact)
+
+
+@sameas.command("unlink")
+@click.option("--member", required=True, help="Key of the linked member, `name|CLASS|domain`")
+@dry_run_option("Report the `effect` of the unlink; write nothing, rebuild nothing")
+@compact_option
+def sameas_unlink(member: str, dry_run: bool, compact: bool) -> None:
+    """Remove a member from its link-mode same-as group and rebuild its entities.
+
+    Both entities stay; only the SAME_AS edge (and the group, once only its canonical
+    is left) goes. This undoes an automatic or approved twin link.
+    """
+    _setup_logger()
+    from artmind.sameas import unlink
+
+    try:
+        result = unlink(member, dry_run=dry_run)
     except ValueError as e:
         raise click.ClickException(str(e))
     _echo_json({**result, "dry_run": True} if dry_run else result, compact)

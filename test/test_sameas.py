@@ -63,7 +63,7 @@ def test_approve_appends_group_and_marks_approved():
 
     with patch("artmind.sameas.get_proposal", return_value=_fake_proposal()), \
          patch("artmind.same_as.load_groups", return_value=[]), \
-         patch("artmind.same_as.save_groups", side_effect=lambda groups, path=None: saved_groups.extend(groups)), \
+         patch("artmind.same_as.save_groups", side_effect=lambda groups, path=None, link=None: saved_groups.extend(groups)), \
          patch("artmind.projection.full_rebuild", return_value={"rebuilt": 2}), \
          patch("artmind.sameas.neo4j_session") as mock_ctx:
         session = MagicMock()
@@ -155,7 +155,7 @@ class _Batch:
 
         with patch("artmind.sameas.get_proposal", side_effect=self.by_id.get), \
              patch("artmind.same_as.load_groups", return_value=self.existing), \
-             patch("artmind.same_as.save_groups", side_effect=lambda g, path=None: self.saved.append(list(g))), \
+             patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: self.saved.append(list(g))), \
              patch("artmind.projection.full_rebuild", side_effect=fake_rebuild), \
              patch("artmind.sameas.neo4j_session") as ctx:
             self.session.execute_write.side_effect = lambda fn: fn(self.session)
@@ -354,3 +354,116 @@ def test_cli_approve_turns_a_single_refusal_into_an_error():
 
 def test_cli_approve_requires_an_id():
     assert _cli([]).exit_code != 0
+
+
+# ── link-mode proposals (P7b) ─────────────────────────────────────────────────
+
+LC = ("security count of 40~2026-03-02", "ASSESSMENT", "ops")
+LM = ("security count of 40#d-aaaaaaaaaa", "ASSESSMENT", "ops")
+LSCHEMA = {"entity_types": {"ASSESSMENT": {"kind": "occurrent", "identity": "occasion"}}}
+
+
+@pytest.fixture
+def occasion_schema(monkeypatch):
+    from artmind import sameas
+    monkeypatch.setattr(sameas, "_schema_for", lambda domain: LSCHEMA)
+
+
+def test_a_link_proposal_id_differs_from_the_merge_proposal_of_the_same_keys():
+    members = ["a|C|d", "b|C|d"]
+    assert proposal_id("a|C|d", members, "link") != proposal_id("a|C|d", members)
+    assert proposal_id("a|C|d", members, "merge") == proposal_id("a|C|d", members)
+
+
+def test_propose_in_link_mode_sends_the_mode(occasion_schema):
+    session = MagicMock()
+    pid = propose(session, LC, [LM], source="twins", mode="link")
+    _, kwargs = session.run.call_args
+    assert kwargs["mode"] == "link"
+    assert "p.mode = $mode" in session.run.call_args.args[0]
+    assert pid == proposal_id("security count of 40~2026-03-02|ASSESSMENT|ops",
+                              sorted(["security count of 40~2026-03-02|ASSESSMENT|ops",
+                                      "security count of 40#d-aaaaaaaaaa|ASSESSMENT|ops"]), "link")
+
+
+def test_propose_in_merge_mode_still_refuses_two_dates(occasion_schema):
+    session = MagicMock()
+    assert propose(session, LC, [LM], source="test") is None
+    session.run.assert_not_called()
+
+
+def test_approving_a_link_proposal_saves_it_as_a_link_group_and_reports_a_link(occasion_schema):
+    from artmind import sameas
+    prop = {"id": "pl", "status": "open", "mode": "link", "canonical": sameas.key_string(LC),
+            "members": [sameas.key_string(LC), sameas.key_string(LM)]}
+    saved = []
+    session = MagicMock()
+    session.execute_write.side_effect = lambda fn: fn(session)
+    with patch("artmind.sameas.get_proposal", return_value=prop), \
+         patch("artmind.same_as.load_groups", return_value=[]), \
+         patch("artmind.same_as.link_canonicals", return_value=set()), \
+         patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: saved.append((list(g), link))), \
+         patch("artmind.projection.full_rebuild", return_value={"rebuilt": 2}), \
+         patch("artmind.sameas.neo4j_session") as ctx:
+        ctx.return_value.__enter__.return_value = session
+        result = approve_many(["pl"])
+    assert saved == [([[LC, LM]], {LC})]
+    effect = result["effect"]
+    assert effect["changes"][0]["kind"] == "same_as_link" and effect["changes"][0]["count"] == 1
+    assert effect["summary"].startswith("Link 1 entity to 1 canonical entity; ")
+    assert effect["changes"][0]["sample"] == [{"member": sameas.key_string(LM), "canonical": sameas.key_string(LC)}]
+
+
+def test_a_link_proposal_dropped_by_the_identity_rule_is_skipped(occasion_schema):
+    from artmind import sameas
+    other = ("security count of 40~2026-04-02", "ASSESSMENT", "ops")  # a dated member: a merge, never a link
+    prop = {"id": "pl", "status": "open", "mode": "link", "canonical": sameas.key_string(LC),
+            "members": [sameas.key_string(LC), sameas.key_string(other)]}
+    with patch("artmind.sameas.get_proposal", return_value=prop), \
+         patch("artmind.same_as.load_groups", return_value=[]), \
+         patch("artmind.same_as.link_canonicals", return_value=set()):
+        result = approve_many(["pl"], dry_run=True)
+    assert result["approved"] == [] and "dated outside" in result["skipped"][0]["reason"]
+
+
+def test_list_proposals_shows_a_mode_on_every_row():
+    from artmind import sameas
+    session = MagicMock()
+    session.run.return_value.data.return_value = [{"p": {"id": "a"}}, {"p": {"id": "b", "mode": "link"}}]
+    with patch("artmind.sameas.neo4j_session") as ctx:
+        ctx.return_value.__enter__.return_value = session
+        rows = sameas.list_proposals("all")
+    assert [r["mode"] for r in rows] == ["merge", "link"]
+
+
+def test_unlink_removes_the_member_and_rebuilds_both_keys():
+    from artmind import sameas
+    third = ("security count of 40#d-cccccccccc", "ASSESSMENT", "ops")
+    saved, rebuilt = [], []
+    with patch("artmind.same_as.load_groups", return_value=[[LC, LM, third]]), \
+         patch("artmind.same_as.link_canonicals", return_value={LC}), \
+         patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: saved.append((list(g), link))), \
+         patch("artmind.projection.rebuild_in_batches", side_effect=lambda keys, **k: rebuilt.append(list(keys)) or {"keys": 2}):
+        result = sameas.unlink(sameas.key_string(LM))
+    assert saved == [([[LC, third]], {LC})]
+    assert rebuilt == [[LM, LC]]
+    assert result["canonical"] == sameas.key_string(LC) and result["group_removed"] is False
+
+
+def test_unlink_removes_a_group_left_with_only_its_canonical():
+    from artmind import sameas
+    saved = []
+    with patch("artmind.same_as.load_groups", return_value=[[LC, LM]]), \
+         patch("artmind.same_as.link_canonicals", return_value={LC}), \
+         patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: saved.append((list(g), link))), \
+         patch("artmind.projection.rebuild_in_batches", return_value={"keys": 2}):
+        result = sameas.unlink(sameas.key_string(LM))
+    assert saved == [([], set())] and result["group_removed"] is True
+
+
+def test_unlink_of_a_member_in_no_link_group_is_an_error():
+    from artmind import sameas
+    with patch("artmind.same_as.load_groups", return_value=[[LC, LM]]), \
+         patch("artmind.same_as.link_canonicals", return_value=set()):
+        with pytest.raises(ValueError, match="not a member of a link group"):
+            sameas.unlink(sameas.key_string(LM))

@@ -32,7 +32,7 @@ def world(tmp_path, monkeypatch):
     saved, rebuilt = [], []
     with patch("artmind.sameas.neo4j_session", return_value=recorder), \
          patch("artmind.same_as.load_groups", side_effect=lambda: []), \
-         patch("artmind.same_as.save_groups", side_effect=lambda g, path=None: saved.append(list(g))), \
+         patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: saved.append(list(g))), \
          patch("artmind.projection.full_rebuild", side_effect=lambda tx, d, **k: rebuilt.append(d) or {"rebuilt": 2}):
         yield recorder, saved, rebuilt
 
