@@ -438,24 +438,30 @@ def test_list_proposals_shows_a_mode_on_every_row():
 
 def test_unlink_removes_the_member_and_rebuilds_both_keys():
     from artmind import sameas
+    from _neo4j_recorder import Recorder
     third = ("security count of 40#d-cccccccccc", "ASSESSMENT", "ops")
+    tombstones = Recorder()
     saved, rebuilt = [], []
     with patch("artmind.same_as.load_groups", return_value=[[LC, LM, third]]), \
          patch("artmind.same_as.link_canonicals", return_value={LC}), \
          patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: saved.append((list(g), link))), \
+         patch("artmind.sameas.neo4j_session", return_value=tombstones), \
          patch("artmind.projection.rebuild_in_batches", side_effect=lambda keys, **k: rebuilt.append(list(keys)) or {"keys": 2}):
         result = sameas.unlink(sameas.key_string(LM))
     assert saved == [([[LC, third]], {LC})]
+    assert tombstones.calls[0][1]["canonical"] == sameas.key_string(LC)
     assert rebuilt == [[LM, LC]]
     assert result["canonical"] == sameas.key_string(LC) and result["group_removed"] is False
 
 
 def test_unlink_removes_a_group_left_with_only_its_canonical():
     from artmind import sameas
+    from _neo4j_recorder import Recorder
     saved = []
     with patch("artmind.same_as.load_groups", return_value=[[LC, LM]]), \
          patch("artmind.same_as.link_canonicals", return_value={LC}), \
          patch("artmind.same_as.save_groups", side_effect=lambda g, path=None, link=None: saved.append((list(g), link))), \
+         patch("artmind.sameas.neo4j_session", return_value=Recorder()), \
          patch("artmind.projection.rebuild_in_batches", return_value={"keys": 2}):
         result = sameas.unlink(sameas.key_string(LM))
     assert saved == [([], set())] and result["group_removed"] is True
