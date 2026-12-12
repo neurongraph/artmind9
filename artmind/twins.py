@@ -430,4 +430,7 @@ def sweep(domains, *, dry_run: bool = False) -> dict:
     if acceptable_links:
         keys = [k for x in acceptable_links for k in (_key(x["member"]), _key(x["canonical"]))]
         result["projection"] = projection.rebuild_in_batches(list(dict.fromkeys(keys)))
+        from artmind.sameas import _rebuild_mart
+
+        _rebuild_mart({k[2] for k in (_key(x[s]) for x in acceptable_links for s in ("member", "canonical"))})
     return result

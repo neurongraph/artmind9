@@ -104,6 +104,27 @@ Tasks 9's docs state these:
   pass with a retry after 1 h.
 - A key that does not parse as `name|CLASS|domain` is skipped and counted in `skipped`.
 
+Task 8 review (2026-12-12), as built:
+
+- **Link edges are marked.** Projection writes link-group edges as `SAME_AS {mode: 'link'}`
+  (`_sync_same_as_links_batch`); `canonical_of`, `member_hidden`, `member_of` and `link_members` follow only that
+  edge, so the older cross-domain `SAME_AS` of a merge group behaves exactly as before P7b (each entity its own row).
+  Existing graphs hold no link edges yet, so no migration is needed; the first rebuild after a link is approved writes them.
+- **Catalogue consistency.** `_TYPES_CYPHER`, `_CLASSES_CYPHER` and the `_LEVELS_CYPHER` entity and anchor counts hide
+  members. `_NAMES_CYPHER` keeps them: a member is a resolvable name.
+- **Chains and double canonicals.** A fold target is a link-edge target in scope and of the same class that has no
+  outgoing in-scope link edge of its own (a chain's far end is not followed; the sweep already skips chains). A member
+  with two canonicals folds into the lowest `_id` one only, everywhere: `happenings` rows and documents, mart
+  happenings and mentions, insights `entity_evidence` (`member_of` pins the evidence to that one canonical).
+- **Variable names.** The helpers bind `_sa_t` / `_sa_u` so they cannot shadow a variable of the host query (the mart
+  mentions query binds a `DocChunk` `c`); `test_twins_readers.py` checks that no host query mentions `_sa_` outside a helper.
+- **Mart rebuild.** A real `sameas unlink` and a real `sameas twins` run that links call `mart_hooks.build_after`
+  for the touched domains, best-effort like `vault sync`; a dry run does not.
+- **Deliberately unfolded readers.** `pattern1/2/8`, `entity-resolve`, `entity-context` and vector entity hits keep
+  showing members: they serve identity and resolution, and `same_as_role` says which side a row is. Nothing in
+  `vector_query.py` changes (its links come from `same_as_links`), and `mart/tables.py` is unchanged: `graph.mentions`
+  already reports a member's observations under the canonical's key, so `assemble` joins them with no change.
+
 ## File structure
 
 | File | Responsibility |

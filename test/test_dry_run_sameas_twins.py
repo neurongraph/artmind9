@@ -100,3 +100,12 @@ def test_a_running_worker_refuses_a_real_run_only(world):
         assert CliRunner().invoke(cli, ["sameas", "twins", "--domain", "ops", "--dryRun", "--compact"]).exit_code == 0
         result = CliRunner().invoke(cli, ["sameas", "twins", "--domain", "ops", "--compact"])
     assert result.exit_code == 1 and "worker is running" in result.output
+
+
+def test_a_real_sweep_rebuilds_the_mart_after_linking_and_a_dry_run_does_not(world):
+    with patch("artmind.mart.hooks.build_after") as build:
+        _run("--dryRun")
+        build.assert_not_called()
+        payload = _run()
+        assert payload["links"]
+        build.assert_called_once_with(["ops"])

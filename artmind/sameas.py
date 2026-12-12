@@ -466,6 +466,17 @@ def _record_unlink(canonical: tuple[str, str, str], member: tuple[str, str, str]
         )
 
 
+def _rebuild_mart(domains) -> None:
+    """Best-effort: a link change moves facts and mentions, so a declared mart is rebuilt (as `vault sync`
+    does); a failure never fails the command."""
+    try:
+        from artmind.mart import hooks as mart_hooks
+
+        mart_hooks.build_after(sorted(d for d in domains if d))
+    except Exception as exc:  # never break the caller
+        logger.warning("sameas: mart rebuild failed: {}", exc)
+
+
 def unlink(member: str, *, dry_run: bool = False) -> dict:
     """Remove `member` (a `name|CLASS|domain` key) from its link-mode group in `same_as.yaml` and rebuild
     the member's and the canonical's keys. A group left with only its canonical is removed. The member
@@ -497,5 +508,6 @@ def unlink(member: str, *, dry_run: bool = False) -> dict:
     same_as.save_groups(new_groups, link=new_link)
     _record_unlink(canonical, member_key)
     result["projection"] = projection.rebuild_in_batches([member_key, canonical])
+    _rebuild_mart({member_key[2], canonical[2]})
     logger.info("sameas: unlinked {} from {}", member, key_string(canonical))
     return result

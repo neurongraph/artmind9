@@ -78,3 +78,13 @@ def test_a_dry_run_unlink_records_nothing(world):
     recorder, _, _ = world
     _run("--member", key_string(M), "--dryRun")
     assert recorder.queries_containing("SameAsProposal") == []
+
+
+def test_a_real_unlink_rebuilds_the_mart_best_effort_and_a_dry_run_does_not(world):
+    with patch("artmind.mart.hooks.build_after") as build:
+        assert _run("--member", key_string(M), "--dryRun").exit_code == 0
+        build.assert_not_called()
+        assert _run("--member", key_string(M)).exit_code == 0
+        build.assert_called_once_with(["ops"])
+    with patch("artmind.mart.hooks.build_after", side_effect=RuntimeError("down")):
+        assert _run("--member", key_string(M)).exit_code == 0     # a mart failure never fails the command
