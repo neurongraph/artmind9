@@ -2,14 +2,15 @@
 
 One deterministic pass over a document's markdown body: sections (headings), numbered sections
 (a heading with a leading number, or a plain line opening with a multi-part clause number such as
-`12.3`), titled lists (a heading or a line ending in `:` directly followed by list items), titled
+`12.3`, or a short plain `1. DEFINITIONS` line followed by `1.1` clauses), titled lists (a heading or a line ending in `:` directly followed by list items), titled
 items (a list item or paragraph opening with a bold title), items, tables and their rows. Each node
 records its kind, span in the text, number, title, parent and path. No text is stored: the body
 holds it. Pure: no I/O, no LLM.
 
 Callers pass the markdown body (a leading YAML front-matter block and fenced code are skipped;
-offsets still refer to the text given). Known limit, for plan P5: a plain `1. DEFINITIONS` line in a
-contract reads as an ordered list item, so the `1.1` clauses after it are not nested under it.
+offsets still refer to the text given). An ordered-list line is a numbered section only when it reads
+as a short title and `N.<k>` clauses follow it before the next ordered-list line; any other
+numbered list stays a list.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from dataclasses import asdict, dataclass
 
 #: Bump whenever the recognition rules change; a reader (plans P3/P5) must rebuild a
 #: `structure.json` staged under another version.
-STRUCTURE_VERSION = 1
+STRUCTURE_VERSION = 2
 
 #: The staging file holding a document's tree, beside `chunks.json` (spec 2026-12-10 §6.2).
 STRUCTURE_FILE = "structure.json"
@@ -171,7 +172,7 @@ def parse(body: str) -> list[Node]:
             raw.append(node)
             containers.append(node)
             nxt = _next_nonblank(lines, i + 1)
-            if nxt is not None and _is_list(lines[nxt].text):
+            if nxt is not None and _is_list(lines[nxt].text) and not _titled_clause_opener(lines, nxt):
                 end_idx = _list_block_end(lines, nxt)
                 raw.append({"kind": TITLED_LIST, "start": line.start, "end": lines[end_idx].end,
                             "number": number, "title": title, "intro": True})
@@ -193,6 +194,14 @@ def parse(body: str) -> list[Node]:
                 raw.append({"kind": ROW, "start": lines[k].start, "end": lines[k].end, "number": None,
                             "title": next((c for c in cells if c), None)})
             i = j + 1
+            continue
+        opener = _titled_clause_opener(lines, i)
+        if opener:
+            node = {"kind": NUMBERED, "start": line.start, "rank": 7,
+                    "number": opener[0], "title": opener[1]}
+            raw.append(node)
+            containers.append(node)
+            i += 1
             continue
         if _is_list(text):
             end_idx = _list_block_end(lines, i)
@@ -264,6 +273,45 @@ def _contains(parent: Node, start: int, end: int, intro: bool) -> bool:
     return parent.start <= start and end <= parent.end
 
 
+_ORDERED = re.compile(r"^(\d{1,3})[.)][ \t]+(\S.*)$")
+_SMALL_WORDS = {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to", "with"}
+
+
+def _title_like(text: str) -> str | None:
+    """The title a short ordered-list line reads as (`DEFINITIONS`, `Cap on Liability`), else None.
+    At most MAX_BARE_TITLE_WORDS words; no `.`, `;` or `:` before the end. A line ending in `.` is a
+    title only when each of its content words is capitalised (a sentence is not)."""
+    t = _clean_title(text)
+    ended = t.endswith(".")
+    t = t.rstrip(".").strip()
+    words = t.split()
+    if not t or len(words) > MAX_BARE_TITLE_WORDS or any(c in t for c in ".;:"):
+        return None
+    if ended and any(w.lower() not in _SMALL_WORDS and not (w[0].isupper() or w[0].isdigit()) for w in words):
+        return None
+    return t
+
+
+def _titled_clause_opener(lines: list[_Line], i: int) -> tuple[str, str] | None:
+    """(number, title) when line `i` is an unindented `N.` / `N)` line with a short title followed,
+    before the next ordered-list line, by a clause numbered `N.<k>`."""
+    m = _ORDERED.match(lines[i].text)
+    if not m or _BREAK.match(lines[i].text):
+        return None
+    title = _title_like(m.group(2))
+    if not title:
+        return None
+    number = str(int(m.group(1)))
+    for j in range(i + 1, len(lines)):
+        text = lines[j].text
+        if _ORDERED.match(text):
+            return None
+        c = _CLAUSE.match(text)
+        if c and c.group(1).split(".")[0] == number:
+            return number, title
+    return None
+
+
 def _starts_block(text: str) -> bool:
     return bool(_HEADING.match(text) or _TABLE.match(text) or _is_list(text) or _CLAUSE.match(text)
                 or _FENCE.match(text))
@@ -300,6 +348,8 @@ def _list_block_end(lines: list[_Line], i: int) -> int:
             last = j = _fence_end(lines, j)     # an indented fence stays with its list item
             j += 1
             continue
+        if _titled_clause_opener(lines, j):
+            break
         if _is_list(text) or (_indent(text) > 0 and not _HEADING.match(text)):
             last = j
             j += 1
