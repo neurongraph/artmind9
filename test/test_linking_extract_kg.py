@@ -556,4 +556,6 @@ def test_an_unstorable_declared_value_is_in_the_drop_log(run_extract):
     assert "actions" not in meeting and meeting["tags"] == ["ok"]  # the entity stays
     assert result.file_result["drops"] == {"unstorable_value": 2}
     assert result.drops_json["counts"] == {"unstorable_value": 2}
-    assert sorted(i["item"] for i in result.drops_json["items"]) == ["EVENT.actions", "EVENT.tags"]
+    name = meeting["name"]
+    assert sorted(i["item"] for i in result.drops_json["items"]) == [
+        f"EVENT.actions ({name})", f"EVENT.tags ({name})"]

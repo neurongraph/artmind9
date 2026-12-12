@@ -124,8 +124,8 @@ def test_build_observations_fills_the_unstorable_out_param_apart_from_dropped():
     props = [{"id": "e1", "properties": {"outcome": {"a": "x", "b": "y"}, "cause": ["ok", {"n": 1}],
                                          "sentiment": {"z": 1}}}]
     document = {"id": "d", "version": 1, "_valid_from": "2026-01-07"}
-    unstorable = {"stale": {"x": 1}}
+    unstorable = [("STALE", "x", "old")]
     obs, dropped = ing._build_observations(entities, props, {}, SCHEMA, document, unstorable=unstorable)
-    assert unstorable == {"EVENT": {"outcome": 1, "cause": 1}}
+    assert unstorable == [("EVENT", "outcome", "Call"), ("EVENT", "cause", "Call")]
     assert dropped == {"EVENT": {"sentiment": 1}}
     assert obs[0]["cause"] == ["ok"] and "outcome" not in obs[0]
