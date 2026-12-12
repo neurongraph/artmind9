@@ -214,6 +214,18 @@ def test_bad_citations_is_an_error():
     assert any("citations" in e for e in sv.validate_schema(schema, META))
 
 
+def test_citation_amend_phrases_reader_and_validation():
+    assert sv.citation_amend_phrases({"entity_types": {}}) == list(sv.DEFAULT_CITATION_AMEND_PHRASES)
+    assert sv.citation_amend_phrases({"citation_amend_phrases": [" is varied "]}) == ["is varied"]
+    assert sv.citation_amend_phrases({"citation_amend_phrases": "is varied"}) == list(
+        sv.DEFAULT_CITATION_AMEND_PHRASES)
+    good = {"name": "s", "citation_amend_phrases": ["is varied"], "entity_types": {}}
+    assert not any("citation_amend_phrases" in e for e in sv.validate_schema(good, META))
+    for bad in ("is varied", [], [1], [""]):
+        schema = {"name": "s", "citation_amend_phrases": bad, "entity_types": {}}
+        assert any("citation_amend_phrases" in e for e in sv.validate_schema(schema, META))
+
+
 # ── Task 6: contract warnings ────────────────────────────────────────────────
 
 def test_contract_warnings():

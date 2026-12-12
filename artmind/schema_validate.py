@@ -355,6 +355,12 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
         if not (isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
             errors.append(f"{label}.citations: must be a non-empty list of words, e.g. [Clause, Section]")
 
+    if "citation_amend_phrases" in schema:
+        value = schema["citation_amend_phrases"]
+        if not (isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)):
+            errors.append(f"{label}.citation_amend_phrases: must be a non-empty list of phrases, "
+                          "e.g. [is deleted and replaced, is amended]")
+
     entity_types = schema.get("entity_types")
     if entity_types is None:
         return errors  # schemas with no entity_types at all are out of scope (e.g. pure stubs)
@@ -599,6 +605,21 @@ def citation_words(schema: dict) -> list[str]:
     if isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value):
         return [v.strip() for v in value]
     return list(DEFAULT_CITATION_WORDS)
+
+
+#: Phrases that make a citation an amendment when they follow it in its sentence (spec §8.3).
+DEFAULT_CITATION_AMEND_PHRASES = (
+    "is deleted and replaced", "is amended", "is replaced", "is substituted", "shall be amended",
+    "is inserted", "is deleted",
+)
+
+
+def citation_amend_phrases(schema: dict) -> list[str]:
+    """Phrases that mark a citation as an amendment in this domain (`citation_amend_phrases:`)."""
+    value = schema.get("citation_amend_phrases") if isinstance(schema, dict) else None
+    if isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value):
+        return [v.strip() for v in value]
+    return list(DEFAULT_CITATION_AMEND_PHRASES)
 
 
 def identity_warnings(schema: dict, schema_name: str = "") -> list[str]:
