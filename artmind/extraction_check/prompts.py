@@ -112,9 +112,10 @@ def _mean(values: list[float]) -> float | None:
 
 
 def summarise(chunks: list[dict]) -> dict:
-    """Macro means of the per-chunk shares that are not None; failed chunks are counted apart."""
-    scored = [c for c in chunks if "failed" not in c]
-    return {"chunks_scored": len(scored), "failed": len(chunks) - len(scored),
+    """Macro means of the per-chunk shares that are not None; failed and skipped chunks are counted apart."""
+    scored = [c for c in chunks if "failed" not in c and "skipped" not in c]
+    return {"chunks_scored": len(scored), "failed": sum(1 for c in chunks if "failed" in c),
+            "skipped": sum(1 for c in chunks if "skipped" in c),
             "claims": _mean([c["claims_share"] for c in scored if c["claims_share"] is not None]),
             "roles": _mean([c["roles_share"] for c in scored if c["roles_share"] is not None]),
             "dates": _mean([c["dates_share"] for c in scored if c["dates_share"] is not None]),

@@ -63,7 +63,8 @@ def test_a_failed_call_fails_the_chunk_not_the_run(tmp_path):
     llm = FakeLLM(fail_on="never saw the passage")
     run = runner.run_check([_row("c1"), _row("c2", text=TEXT + "x")], llm=llm, model="m",
                            cache_dir=tmp_path / "cache")
-    assert [c.get("failed") for c in run["chunks"]] == ["writer: provider down", "writer: provider down"]
+    assert [c.get("failed") for c in run["chunks"]] == ["writer: RuntimeError", "writer: RuntimeError"]
+    assert run["chunks"][0]["error"] == "provider down"
     assert run["summary"]["failed"] == 2 and run["summary"]["claims"] is None
 
 
@@ -71,7 +72,7 @@ def test_an_unparseable_judge_answer_fails_the_chunk(tmp_path):
     def llm(prompt):
         return json.dumps({"claims": ["x"]}) if "never saw the passage" in prompt else "no json at all"
     run = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "cache")
-    assert run["chunks"][0]["failed"].startswith("judge:")
+    assert run["chunks"][0]["failed"] == "judge: no claims list"
 
 
 def test_nothing_extracted_still_asks_the_judge(tmp_path):
@@ -130,11 +131,42 @@ def test_empty_and_truncated_answers_are_not_cached(tmp_path):
     assert not cache.exists() or list(cache.iterdir()) == []
 
 
-def test_an_empty_judge_claims_list_fails_the_chunk(tmp_path):
+def test_an_empty_judge_claims_list_is_skipped_not_failed(tmp_path):
     def llm(prompt):
         return json.dumps({"claims": ["x"]}) if "never saw the passage" in prompt else json.dumps({"claims": []})
     run = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "cache")
-    assert run["chunks"][0]["failed"] == "judge: no claims"
+    chunk = run["chunks"][0]
+    assert chunk["skipped"] == "no claims in passage" and "failed" not in chunk
+    assert run["summary"]["skipped"] == 1 and run["summary"]["failed"] == 0
+    assert run["summary"]["chunks_scored"] == 0 and run["summary"]["claims"] is None
+
+
+def test_provider_error_text_goes_to_error_not_failed(tmp_path):
+    def llm(prompt):
+        raise RuntimeError("echo: Dana Ortiz restarted the batch")
+    chunk = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "c")["chunks"][0]
+    assert chunk["failed"] == "writer: RuntimeError" and "Dana" not in chunk["failed"]
+    assert chunk["error"] == "echo: Dana Ortiz restarted the batch"
+
+
+def test_a_writer_answer_without_claims_fails_and_is_not_cached(tmp_path):
+    llm = lambda prompt: json.dumps({"statements": ["x"]})
+    chunk = runner.run_check([_row()], llm=llm, model="m", cache_dir=tmp_path / "c")["chunks"][0]
+    assert chunk["failed"] == "writer: no claims"
+    assert not (tmp_path / "c").exists() or list((tmp_path / "c").iterdir()) == []
+
+
+def test_truncated_answers_fail_the_chunk(tmp_path):
+    from artmind.llm_providers import TruncatedText
+
+    cut = lambda prompt: TruncatedText('{"claims": ["a"')
+    assert runner.run_check([_row()], llm=cut, model="m", cache_dir=tmp_path / "c")["chunks"][0]["failed"] \
+        == "writer: truncated"
+
+    def judge_cut(prompt):
+        return json.dumps({"claims": ["x"]}) if "never saw the passage" in prompt else TruncatedText('{"claims": []')
+    assert runner.run_check([_row()], llm=judge_cut, model="m", cache_dir=tmp_path / "c2")["chunks"][0]["failed"] \
+        == "judge: truncated"
 
 
 def test_cache_write_failure_keeps_the_answer(tmp_path):

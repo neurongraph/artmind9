@@ -67,7 +67,7 @@ def test_summarise_is_the_mean_of_known_shares():
     chunks = [{"claims_share": 1.0, "roles_share": None, "dates_share": 0.5, "claims": 2, "roles": 0, "dates": 2},
               {"claims_share": 0.5, "roles_share": 1.0, "dates_share": None, "claims": 4, "roles": 1, "dates": 0},
               {"failed": "writer: timeout"}]
-    assert summarise(chunks) == {"chunks_scored": 2, "failed": 1, "claims": 0.75, "roles": 1.0,
+    assert summarise(chunks + [{"skipped": "no claims in passage"}]) == {"chunks_scored": 2, "failed": 1, "skipped": 1, "claims": 0.75, "roles": 1.0,
                                  "dates": 0.5, "counts": {"claims": 6, "roles": 1, "dates": 2}}
     assert PROMPT_VERSION == 1
 

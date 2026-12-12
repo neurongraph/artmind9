@@ -81,6 +81,28 @@ def _facts(row: dict) -> int:
     return len(nb.get("entities") or []) + len(nb.get("relationships") or [])
 
 
+class _Bad(Exception):
+    """An answer we reject ourselves; `label` is a fixed, corpus-free reason."""
+
+    def __init__(self, label: str):
+        super().__init__(label)
+        self.label = label
+
+
+def _fail(out: dict, stage: str, exc: Exception) -> dict:
+    """`failed` is a short fixed label (safe on stdout); `error` is the full message (run file only:
+    a provider error can echo the prompt, which holds chunk text)."""
+    label = exc.label if isinstance(exc, _Bad) else type(exc).__name__
+    return {**out, "failed": f"{stage}: {label}", "error": str(exc)}
+
+
+def _reject_truncated(text) -> None:
+    from artmind.llm_providers import TruncatedText
+
+    if isinstance(text, TruncatedText):
+        raise _Bad("truncated")
+
+
 def _one(row: dict, llm: LLM, model: str, cache: Path) -> dict:
     from artmind.extraction import parse_json_response
 
@@ -89,25 +111,33 @@ def _one(row: dict, llm: LLM, model: str, cache: Path) -> dict:
     written: list[str] = []
     if out["facts"]:
         def _writer_ok(text: str) -> None:
-            if not isinstance(parse_json_response(text), (dict, list)):
-                raise ValueError("not a claims answer")
+            _reject_truncated(text)
+            if not prompts.parse_claims(parse_json_response(text)):
+                raise _Bad("no claims")
 
         try:
             written = prompts.parse_claims(parse_json_response(
                 _ask(llm, cache, prompts.writer_prompt(render_facts(row["neighbourhood"])), model,
                      validate=_writer_ok)))
-        except Exception as exc:  # provider error or an answer with no claims
-            return {**out, "failed": f"writer: {exc}"}
+        except Exception as exc:  # provider error or an answer we reject
+            return _fail(out, "writer", exc)
 
     def _judge_ok(text: str) -> None:
-        if not prompts.parse_judged(parse_json_response(text)):
-            raise ValueError("no claims")
+        _reject_truncated(text)
+        try:
+            prompts.parse_judged(parse_json_response(text))
+        except ValueError as exc:
+            raise _Bad("no claims list") from exc
 
+    # An empty claims list is a valid answer (a passage with nothing to claim); it is cached, which
+    # is deterministic, and recorded as skipped below.
     try:
         judged = prompts.parse_judged(parse_json_response(
             _ask(llm, cache, prompts.judge_prompt(row["text"], written), model, validate=_judge_ok)))
     except Exception as exc:
-        return {**out, "failed": f"judge: {exc}"}
+        return _fail(out, "judge", exc)
+    if not judged:
+        return {**out, "skipped": "no claims in passage"}
     return {**out, **prompts.score_chunk(judged), "written": written, "judged": judged}
 
 

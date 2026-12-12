@@ -111,3 +111,57 @@ def test_check_rejects_a_bad_sample_size(tmp_path, monkeypatch):
 
 def test_extraction_commands_are_not_write_commands():
     assert "extraction check" not in cc.WRITE_COMMANDS and "extraction drops" not in cc.WRITE_COMMANDS
+
+
+def _checked(monkeypatch, llm):
+    monkeypatch.setattr(runner, "default_llm", lambda model: llm)
+    monkeypatch.setattr("artmind.cli._extraction_check_model", lambda: "m1")
+
+
+def test_provider_error_text_stays_off_stdout(tmp_path, monkeypatch):
+    _vault(tmp_path, monkeypatch)
+
+    def llm(prompt):
+        raise RuntimeError("echo: Dana Ortiz restarted the batch")
+
+    _checked(monkeypatch, llm)
+    payload = _invoke(["check", "--domain", "ops"])
+    assert "Dana" not in json.dumps(payload)
+    assert "c1: writer: RuntimeError" in payload["warnings"]
+    assert "error" not in payload["chunks"][0]
+    assert "Dana Ortiz restarted" in json.loads(open(payload["run"]).read())["chunks"][0]["error"]
+
+
+def _good_llm(prompt):
+    if "never saw the passage" in prompt:
+        return json.dumps({"claims": ["Dana Ortiz restarted a batch."]})
+    return json.dumps({"claims": [{"claim": "c", "recovered": "yes"}]})
+
+
+def test_compare_prints_the_difference(tmp_path, monkeypatch):
+    logs = _vault(tmp_path, monkeypatch)
+    _checked(monkeypatch, _good_llm)
+    earlier = runner.write_run({"summary": {"claims": 0.25, "roles": None, "dates": None},
+                                "chunks": []}, logs / "old")
+    payload = _invoke(["check", "--domain", "ops", "--compare", str(earlier)])
+    assert payload["compare"] == {"claims": 0.75, "roles": None, "dates": None}
+
+
+def test_missing_compare_or_sample_from_path_exits_1(tmp_path, monkeypatch):
+    _vault(tmp_path, monkeypatch)
+    _checked(monkeypatch, _good_llm)
+    for flag in ("--compare", "--sampleFrom"):
+        out = CliRunner().invoke(cli, ["extraction", "check", "--domain", "ops", flag, str(tmp_path / "nope.json")])
+        assert out.exit_code == 1 and "cannot read run" in out.output
+
+
+def test_a_passage_without_claims_is_not_a_warning(tmp_path, monkeypatch):
+    _vault(tmp_path, monkeypatch)
+
+    def llm(prompt):
+        return json.dumps({"claims": ["x"]}) if "never saw the passage" in prompt else json.dumps({"claims": []})
+
+    _checked(monkeypatch, llm)
+    payload = _invoke(["check", "--domain", "ops"])
+    assert payload["summary"]["skipped"] == 1
+    assert not any("c1" in w for w in payload["warnings"])

@@ -7035,7 +7035,8 @@ def extraction_group() -> None:
     `drops` summarises the drop log (what code rejected from the model's answers, per reason);
     `check` is the sampled reconstruction check. Not proxied. Both read staging and logs/ only;
     `check` sends sampled chunk text to the configured provider and keeps its runs private under
-    `<vault>/.artmind/logs/extraction-check/`.
+    `<vault>/.artmind/logs/extraction-check/`. The prompts are also logged in the vault's
+    `llm_calls.log`, as for extraction.
     """
 
 
@@ -7059,7 +7060,7 @@ def _extraction_check_model() -> str:
 
 
 #: Per-chunk keys that hold claim text; kept in the run file, never printed.
-_CHECK_PRIVATE_KEYS = ("written", "judged")
+_CHECK_PRIVATE_KEYS = ("written", "judged", "error")
 
 
 @extraction_group.command("check")
