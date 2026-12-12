@@ -191,8 +191,9 @@ class Citation:
 `test/test_parts_citation_projection.py`.
 
 - `_stage_parts`: after keys, `find` over the body; for each citation, the innermost classified part whose span
-  contains it is the source; resolve; append `{"target": "<identity>", "rel_type": kind, "number", "word"}` to
-  that observation's `_cites` (deduplicated). `file_result["parts"]["citations"] = {"found", "stored",
+  contains it is the source; resolve; append `"<rel_type> <identity>"` (e.g. `"AMENDS msa7#12.3"`) to that
+  observation's `_cites`, a sorted, deduplicated **list of strings**: Neo4j stores a list of primitives as a
+  node property but not a list of maps, and the `:Observation` node carries the property the rebuild reads. `file_result["parts"]["citations"] = {"found", "stored",
   "unresolved", "no_source"}`. `_cites` is a system key (`_OBSERVATION_SYSTEM_KEYS`), never an entity property.
 - Projection rebuild: for each current observation with `_cites`, one batched query matches the cited entity
   `t:Entity` with `t.key STARTS WITH <identity> + '|'` in the observation's domain (family-scoped like other
