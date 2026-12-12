@@ -1038,7 +1038,8 @@ def _domain_root(domain: str | None) -> str:
     return (domain or "").split(".")[0]
 
 
-def _write_citation_edges(tx, domains: set[str], rebuilt_ids: set[str], unit_of: dict) -> int:
+def _write_citation_edges(tx, domains: set[str], rebuilt_ids: set[str], unit_of: dict,
+                          skip: set[tuple[str, str, str]] = frozenset()) -> int:
     """Clause citations (spec 2026-12-10 §8.3) as `RELATES_TO {rel_type: AMENDS|REFERS_TO}` edges from the
     citing part's Entity to the cited part's.
 
@@ -1048,14 +1049,18 @@ def _write_citation_edges(tx, domains: set[str], rebuilt_ids: set[str], unit_of:
     has already removed every edge touching a rebuilt entity, so writing those whose citing or cited
     Entity was rebuilt this pass is idempotent and drops a citation a new version no longer makes. One read
     of the family's citing observations, one resolving query, one write. Returns how many citations of a
-    rebuilt citing entity have no cited Entity yet (it resolves at the rebuild after that document lands)."""
+    rebuilt citing entity have no cited Entity yet (it resolves at the rebuild after that document lands).
+
+    `skip`: `(src, tgt, rel_type)` already written from declared relationships this pass; a citation
+    never overwrites one. The read selects by `_domain` (indexed) before `_cites`."""
     from artmind.observations import normalize_identity
 
     roots = sorted({_domain_root(d) for d in domains})
     if not roots or not rebuilt_ids:
         return 0
     rows = tx.run(
-        "MATCH (o:Observation) WHERE o._cites IS NOT NULL AND split(coalesce(o._domain, ''), '.')[0] IN $roots "
+        "UNWIND $roots AS root MATCH (o:Observation) "
+        "WHERE (o._domain = root OR o._domain STARTS WITH root + '.') AND o._cites IS NOT NULL "
         "RETURN o.key AS key, o._cites AS cites, o._domain AS domain, o.doc_id AS doc_id, "
         "o.chunk_id AS chunk_id",
         roots=roots,
@@ -1091,7 +1096,7 @@ def _write_citation_edges(tx, domains: set[str], rebuilt_ids: set[str], unit_of:
                 unresolved.add((src, rel_type, prefix))
             continue
         for tgt in targets:
-            if src not in rebuilt_ids and tgt not in rebuilt_ids:
+            if (src not in rebuilt_ids and tgt not in rebuilt_ids) or (src, tgt, rel_type) in skip:
                 continue
             edge = edges.setdefault((src, tgt, rel_type), {"observations": set(), "chunk_ids": set(), "doc_ids": set()})
             edge["observations"].add((row.get("key"), row.get("chunk_id"), row.get("doc_id")))
@@ -1637,8 +1642,11 @@ def rebuild(
                 continue
             relates_to_rows[(src, eid, rel_type)] = {"src": src, "tgt": eid, "rel_type": rel_type, **_edge_agg(agg)}
     _write_relates_to_batch(tx, list(relates_to_rows.values()))
+    # Only a pass that rebuilt part observations can have citations to write or resolve.
+    has_parts = any(o.get("_part_kind") for obs in obs_by_key.values() for o in obs)
     summary["citations_unresolved"] = _write_citation_edges(
-        tx, {k[2] for k in sorted_keys}, {eid for eid, _ in relates_to_context}, unit_of)
+        tx, {k[2] for k in sorted_keys}, {eid for eid, _ in relates_to_context}, unit_of,
+        skip=set(relates_to_rows)) if has_parts else 0
 
     _sync_same_as_links_batch(tx, links)
 

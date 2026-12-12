@@ -77,7 +77,9 @@ def test_cites_is_never_an_entity_property():
 class Graph:
     """A tiny graph behind the recorder: the observations with `_cites` and the entities by key."""
 
-    def __init__(self, cite_rows, entities):
+    def __init__(self, cite_rows, entities, *, parts=True, declared=()):
+        self.parts = parts                # do the observations read back belong to parts?
+        self.declared = list(declared)    # raw ASSERTS_RELATION rows (outgoing): src_key, rel_type, other_key
         self.cite_rows = cite_rows        # [{key, cites, domain, doc_id, chunk_id}]
         self.entities = entities          # {entity key string: _id}
         self.tx = Recorder(self.respond)
@@ -86,6 +88,9 @@ class Graph:
         if "o._cites IS NOT NULL" in cypher:
             roots = set(params["roots"])
             return [r for r in self.cite_rows if r["domain"].split(".")[0] in roots]
+        if "-[r:ASSERTS_RELATION]->(t:Observation)" in cypher:
+            return [{**r, "doc_id": "d", "chunk_id": "c", "role": "why", "derivation": "stated"}
+                    for r in self.declared]
         if "t.key STARTS WITH p.prefix" in cypher:
             out = []
             for p in params["probes"]:
@@ -96,7 +101,9 @@ class Graph:
         if "UNWIND $keys AS key MATCH (o:Observation" in cypher:
             return [{"key": k, "p": {"id": f"o-{k}", "name": k.split("|")[0], "canonical_name": k.split("|")[0],
                                      "entity_class": k.split("|")[1], "_domain": k.split("|")[2], "key": k,
-                                     "doc_id": "d", "chunk_id": "c"}} for k in params["keys"]]
+                                     "doc_id": "d", "chunk_id": "c",
+                                     **({"_part_kind": "numbered_section"} if self.parts else {})}}
+                    for k in params["keys"]]
         return []
 
     def rebuild(self, keys):
@@ -198,3 +205,58 @@ def test_a_citation_into_another_family_member_resolves_and_another_family_does_
 def test_summary_carries_citations_unresolved_through_the_batches():
     graph = Graph([], {})
     assert graph.rebuild({_key("x#1")})["citations_unresolved"] == 0
+
+
+def test_a_rebuild_with_no_part_observations_sends_no_citation_query():
+    graph = Graph([], {}, parts=False)
+    summary = graph.rebuild({_key("x#1", "PERSON")})
+    assert not [c for c, _ in graph.tx.calls if "_cites" in c or "t.key STARTS WITH" in c]
+    assert summary["citations_unresolved"] == 0
+
+
+def test_the_citing_read_is_selected_by_the_indexed_domain_before_cites():
+    citing = "cn12#1.1|POLICY_PROVISION|contracts.change"
+    graph = Graph([_cite_row(citing, "AMENDS MSA7#12.3", domain="contracts.change")],
+                  {citing: entity_id(tuple(citing.split("|")))})
+    graph.rebuild({tuple(citing.split("|"))})
+    cypher = next(c for c, _ in graph.tx.calls if "o._cites IS NOT NULL" in c)
+    assert "o._domain = root OR o._domain STARTS WITH root + '.'" in cypher
+    assert cypher.index("o._domain") < cypher.index("o._cites") and "split(" not in cypher
+
+
+def test_a_citation_does_not_overwrite_a_declared_edge_of_the_same_pair_and_type():
+    citing = "cn12#1.1|POLICY_PROVISION|journal"
+    cited = "msa7#12.3|POLICY_PROVISION|journal"
+    graph = Graph([_cite_row(citing, "AMENDS MSA7#12.3")],
+                  {citing: entity_id(tuple(citing.split("|"))), cited: entity_id(tuple(cited.split("|")))},
+                  declared=[{"src_key": citing, "rel_type": "AMENDS", "other_key": cited}])
+    graph.rebuild({tuple(citing.split("|")), tuple(cited.split("|"))})
+    rows = [r for b in _edge_writes(graph.tx) for r in b if r["rel_type"] == "AMENDS"]
+    assert len(rows) == 1 and rows[0]["role"] == "why"  # the declared edge's, once
+
+
+def test_a_two_code_file_name_does_not_make_the_cited_document_own(run_extract):
+    result = _stage(run_extract, CHANGE_NOTE, "cn-12 to msa-7")
+    assert _by_number(result)["1.1"]["_cites"] == ["AMENDS MSA7#12.3"]
+    assert _by_number(result)["1.2"]["_cites"][0].startswith("REFERS_TO ")  # still internal
+
+
+def test_retime_keeps_cites_on_a_part(run_extract):
+    from artmind.retime import retime_observations
+    result = _stage(run_extract, CHANGE_NOTE, "cn-12")
+    part = _by_number(result)["1.1"]
+    (after,), _ = retime_observations([part], {"id": "doc", "_valid_from": "2025-01-01", "version": 1}, SCHEMA)
+    assert after["_cites"] == ["AMENDS MSA7#12.3"] and after["key"] == part["key"]
+
+
+def test_vocabulary_rekey_keeps_cites():
+    from artmind.vocabulary.model import Entry, Vocabulary
+    from artmind.vocabulary.rekey import plan_folder
+    part = {"id": "o1", "name": "Clause", "canonical_name": "Clause", "entity_class": "POLICY_PROVISION",
+            "_domain": "journal", "chunk_id": "c1", "doc_id": "d", "key": "cn12#1.1|POLICY_PROVISION|journal",
+            "_key_identity": "cn12#1.1", "_key_source": "part", "_vocabulary_id": "v-1",
+            "_cites": ["AMENDS MSA7#12.3"]}
+    vocab = Vocabulary("journal", [Entry("v-1", "Renamed", "POLICY_PROVISION", "accepted")])
+    plan = plan_folder([part], [], vocab, scope="d-0123456789")
+    (new,) = plan.observations
+    assert new["canonical_name"] == "Renamed" and new["_cites"] == ["AMENDS MSA7#12.3"]

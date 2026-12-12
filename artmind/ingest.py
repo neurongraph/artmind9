@@ -4418,7 +4418,7 @@ class _PartsFailed(Exception):
 
 
 def _stage_citations(part_obs: list[dict], body: str, *, schema: dict, doc_identity: str,
-                     filename: str) -> dict:
+                     filename: str, title: str = "") -> dict:
     """Clause citations in `body` (spec 2026-12-10 §8.3), stored as `"<rel_type> <identity>"` strings in
     a sorted `_cites` list on the innermost classified part containing each; the projection rebuild
     resolves them to the cited part's Entity. Returns `{found, stored, unresolved, no_source}`, `{}`
@@ -4432,7 +4432,9 @@ def _stage_citations(part_obs: list[dict], body: str, *, schema: dict, doc_ident
         return {}
     phrases = citation_amend_phrases(schema)
     own_numbers = {str(o["_part_number"]) for o in part_obs if o.get("_part_number")}
-    own_references = references(filename)
+    # The document's own reference exists only when it names the document (identity is that reference);
+    # when the identity fell back to the folder ("CN-12 to MSA-7"), no code in the name is its own.
+    own_references = {doc_identity} if doc_identity in references(title, filename) else set()
     opening = references(body[:1500])
     cites: dict[int, set[str]] = {}
     counts = {"found": len(found), "stored": 0, "unresolved": 0, "no_source": 0}
@@ -4641,7 +4643,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
         by_node[cand.node_id] = obs
 
     citation_counts = _stage_citations(
-        part_obs, body, schema=schema, doc_identity=doc_identity, filename=filename)
+        part_obs, body, schema=schema, doc_identity=doc_identity, filename=filename, title=title)
 
     new_obs = list(part_obs)
     rels: list[dict] = []
