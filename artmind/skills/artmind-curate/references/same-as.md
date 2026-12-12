@@ -28,11 +28,29 @@ the LLM cost (about 20 s per pair on a local model); start with 20. `--simThresh
 or refine-graph's `--threshold` (default 0.7) go lower when duplicates are visible but nothing is
 proposed. The insights export holds entity names from the vault: write it outside the code checkout.
 
-Twins are not in the queue. When they are one thing, propose them with `sameas propose --domain <d>
+Same-name entities of an `identity: occasion` class are separate happenings and are not in the queue; undated twins of one occasion are the next section. Other twins are not in the queue. When they are one thing, propose them with `sameas propose --domain <d>
 --nameFilter "<name>"`, or ask the user to add a group by hand (below).
 
 The Obsidian plugin's Curate row runs `sameas propose` as **Find duplicates…** and `ingest
 detect-conflicts` as **Detect conflicts…**; its counts are the same queues.
+
+## Undated twins (`mode: link`)
+
+An undated or coarser mention of an occasion ("the review call" in a note with no date, `2026-07` for
+`2026-07-02`) is the same happening as a dated entity. `artmind sameas twins --domain <d> [--dryRun]`
+decides this from evidence (shared `who` / `where`, equal values, a related name, the document's date)
+and never merges: a **link** keeps both entities, their facts and edges, and readers (`happenings`,
+timeline, counts) show the happening once with `members`. Strong cases link on their own and are
+written as a `mode: link` group in `same_as.yaml`; the rest arrive in the queue as proposals with
+`mode: link` (shown as Link, badge "twin"). A twin dated after its mentioning document, or whose
+documents have no date, is always a proposal. **Approving a link proposal links; it never merges.**
+
+- Preview with `--dryRun`; the real run links in one write and rebuilds once.
+- Undo a link: `artmind sameas unlink --member "<name|CLASS|domain>" --dryRun --compact`, then without
+  `--dryRun` (the Curate pane's "Linked twins" list has an Unlink button per member). It records a
+  rejection, so the sweep never proposes that pair again.
+- The sweep also runs daily inside `serve` and the admin console (not chat-ui), at most once per 20 hours
+  per domain, and waits while an ingest worker runs. Open and rejected twin proposals are never re-proposed.
 
 ## Review
 

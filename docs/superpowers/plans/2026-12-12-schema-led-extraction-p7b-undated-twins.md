@@ -575,9 +575,9 @@ groups listed with Unlink, `POST /api/curate/sameas/unlink {member, dry_run}` be
 `CLAUDE.md`, `artmind/skills/artmind-curate/SKILL.md` and its same-as reference, `artmind/skills/artmind-query/SKILL.md`
 (a happenings row's `members` / `member_doc_ids`), the roadmap.
 
-- [ ] **Route tests** first (`test/test_curate_routes*.py` pattern): unlink dry run returns the effect and writes
+- [x] **Route tests** first (`test/test_curate_routes*.py` pattern): unlink dry run returns the effect and writes
   nothing; text via `textContent` only in the JS.
-- [ ] **Docs:** CLAUDE.md canonicalize row: "`SAME_AS` is one edge member → canonical; a `mode: link` group in
+- [x] **Docs:** CLAUDE.md canonicalize row: "`SAME_AS` is one edge member → canonical; a `mode: link` group in
   `same_as.yaml` keeps every member as its own Entity (undated occasion twins, `artmind/twins.py`)". New row
   for `artmind/twins.py` with the evidence rule, the command, the daily sweep and the readers' fold.
 - [ ] **Pilot on kgx_bank_d** (pilot vault only, Neo4j :7701; branch code via `uv run --project <worktree>`;

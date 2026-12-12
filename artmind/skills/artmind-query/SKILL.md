@@ -381,6 +381,8 @@ mark them `identity: occasion`: five "Photography" ACTIVITY rows are five days, 
 general ("his photography over the years"), read them together: `pattern8` on the person
 (`--entityClass ACTIVITY --via mentions --all`) or `happenings --match "<name>"`, not one row.
 
+**A `happenings` row with `members` and `member_doc_ids`** is one happening that also has undated mentions of it (other entities linked to it as twins); `member_doc_ids` are those mentions' documents. Cite them as the same event, never as another occurrence, and do not add them to a count.
+
 **Identity.** "I" and "me" resolve to the narrator the vocabulary names. A name seen in one document
 is scoped to that document until promoted, so `entity-resolve` may show a scoped twin beside the
 promoted entity: read both, and use `entity-context` on each to see which document it comes from. A described person ("the

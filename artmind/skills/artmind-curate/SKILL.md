@@ -51,7 +51,7 @@ from the matching reference.
 
 | The work | Open |
 |---|---|
-| Duplicate entities: find, review, approve or reject, un-merge, link vs merge; `entity-resolve` twins | [references/same-as.md](references/same-as.md) |
+| Duplicate entities: find, review, approve or reject, un-merge, link vs merge; `entity-resolve` twins; undated occasion twins (`sameas twins`, `mode: link` proposals, `sameas unlink`) | [references/same-as.md](references/same-as.md) |
 | Two sources disagree: detect, read, resolve or dismiss | [references/conflicts.md](references/conflicts.md) |
 | A document replaces another, or should leave the indexes: supersede, unsupersede, retire, restore, archive | [references/documents.md](references/documents.md) |
 | Insights health findings: fragments, attribution suspects, open conflicts, same-as candidates, split signals, schema findings | [references/graph-health.md](references/graph-health.md) |
