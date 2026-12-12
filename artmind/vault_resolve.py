@@ -419,7 +419,12 @@ def _conflict_key(record: dict) -> tuple:
 
 def _supersession_key(record: dict) -> tuple:
     """A human's assertion (`ingest supersede`) beats a detector's."""
-    return (record.get("detected_by") == "manual",)
+    return (record.get("detected_by") in ("manual", "adjudicator-reviewed"),)
+
+
+def _proposal_key(record: dict) -> tuple:
+    """A decided proposal beats an open one; then the later decision."""
+    return ((record.get("status") or "open") != "open", _when(record.get("decided_at")))
 
 
 def _synthesis_key(record: dict) -> tuple:
@@ -434,6 +439,7 @@ _RECORD_RULES = {
     "conflicts": (_conflict_key, "a decision over open, then the later change"),
     "supersessions": (_supersession_key, "a manual assertion over a detected one"),
     "syntheses": (_synthesis_key, "the later synthesis"),
+    "supersession_proposals": (_proposal_key, "a decided proposal over an open one, then the later decision"),
 }
 
 

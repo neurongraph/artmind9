@@ -5,6 +5,7 @@ Non-destructive: original domain-named properties are never touched; canonical
 """
 import calendar
 import re
+import shlex
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -807,8 +808,7 @@ def supersession_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docu
         stale_topics=topics_touching(
             entity_keys=[key_string(tuple(k)) for k in keys], doc_ids=[newer_doc_id, older_doc_id],
             doc_names=[n for n in names.values() if n]),
-        # `docs restore` brings the older document back; the SUPERSEDES edge is not un-asserted by any command.
-        reversible=False, travels=True, records=records,
+        reversible=True, undo=f"artmind ingest unsupersede --id {rid}", travels=True, records=records,
     ).to_json()
 
 
@@ -959,8 +959,8 @@ def unsupersede_effect(newer_doc_id: str, older_doc_id: str, scope: str = "docum
             entity_keys=[key_string(tuple(k)) for k in keys], doc_ids=[newer_doc_id, older_doc_id],
             doc_names=[n for n in names.values() if n]),
         reversible=True,
-        undo=("artmind ingest supersede" + (f" --domain {','.join(domains)}" if domains else "")
-              + f" --newer {newer} --older {older}"),
+        undo=("artmind ingest supersede" + (f" --domain {shlex.quote(','.join(domains))}" if domains else "")
+              + f" --newer {shlex.quote(newer)} --older {shlex.quote(older)}"),
         travels=True, records=records,
     ).to_json()
 

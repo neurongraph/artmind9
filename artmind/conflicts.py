@@ -299,7 +299,7 @@ def materialize(session, pair: dict, verdict: dict, evidence_a: list[dict], evid
                       "_valid_from": rec.get("bf"), "version": rec.get("bv"), "domain": rec.get("bd")}
             side_a["meta"] = sd.meta_for(side_a) if side_a["name"] else {}
             side_b["meta"] = sd.meta_for(side_b) if side_b["name"] else {}
-            return supersession_proposals.propose(side_a, side_b, verdict, evidence_a, evidence_b, model)
+            return supersession_proposals.propose(side_a, side_b, verdict, evidence_a, evidence_b, model, session=session)
         return None
     if verdict["verdict"] != "conflicting_claims":
         return None
@@ -354,14 +354,16 @@ def detect_conflicts(
                 domains.append(expanded)
 
     report: dict = {"domains": domains, "candidates": 0, "llm_calls": 0,
-                    "conflicts": [], "same_as_proposals": [], "stats": {},
+                    "conflicts": [], "same_as_proposals": [], "skipped": [], "stats": {},
                     "candidate_seconds": 0.0, "llm_seconds": 0.0}
     report["domains_requested"] = requested
 
     def _record(item: dict, materialized_id) -> None:
         if isinstance(materialized_id, dict):
             # a superseded verdict: held as a proposal for a person (never applied here)
-            report.setdefault("superseded_proposed", []).append(materialized_id["proposed"])
+            report.setdefault("superseded_proposed", []).append(
+                {"proposal": materialized_id["proposed"], "status": materialized_id["status"],
+                 "new": bool(materialized_id.get("new"))})
         elif item["verdict"]["verdict"] == "same_entity_consistent":
             report["same_as_proposals"].append(materialized_id)
         else:
@@ -376,7 +378,7 @@ def detect_conflicts(
     def _stats() -> dict:
         stats = {"materialized": len(report["conflicts"]) + len(report["same_as_proposals"])}
         if report.get("superseded_proposed"):
-            stats["superseded_proposed"] = len(report["superseded_proposed"])
+            stats["superseded_proposed"] = sum(1 for p in report["superseded_proposed"] if p["new"])
         if report.get("skipped_identity"):
             stats["skipped_identity"] = report.pop("skipped_identity")
         return stats

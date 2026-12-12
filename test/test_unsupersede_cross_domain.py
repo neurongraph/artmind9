@@ -95,3 +95,26 @@ def test_id_is_exclusive_with_names_and_must_exist(world):
     assert both.exit_code == 2
     missing = _run("--id", "deadbeef")
     assert missing.exit_code == 1 and "No supersession record" in missing.output
+
+
+def test_id_without_a_record_file_falls_back_to_the_graph_edge(world, tmp_path):
+    recorder, restored, rid = world
+    (tmp_path / "curation" / "supersessions" / f"{rid}.json").unlink()
+    base = recorder._respond
+
+    def respond(cy, p):
+        if "SUPERSEDES {record_id: $id}" in " ".join(cy.split()):
+            return [{"newer": "new-1", "older": "old-1", "scope": "document"}]
+        return base(cy, p)
+    recorder._respond = respond
+    result = _run("--id", rid)
+    assert result.exit_code == 0, result.output
+    edge_query = [p for c, p in recorder.calls if "SUPERSEDES {record_id: $id}" in c]
+    assert edge_query == [{"id": rid}] and json.loads(result.stdout)["older"] == "old-1"
+
+
+def test_unsafe_id_is_a_clean_error_and_id_with_domain_is_a_usage_error(world):
+    bad = _run("--id", "../../etc/passwd")
+    assert bad.exit_code == 1 and "Traceback" not in bad.output
+    mixed = _run("--id", "abc", "--domain", "banking.products")
+    assert mixed.exit_code == 2

@@ -16,6 +16,8 @@ B = {"id": "new-1", "name": "policy_customer_identification_v2.md", "domain": "b
 
 def _respond(cypher, params):
     cy = " ".join(cypher.split())
+    if "d.id IN $ids RETURN DISTINCT d.id AS id" in cy:
+        return [{"id": "new-1"}, {"id": "old-1"}]
     if "d._valid_precision AS precision" in cy:
         return [{"valid_from": "2026-03-01", "precision": "day"}]
     if "d.id IN $ids RETURN d.id AS id, d.name AS name" in cy:

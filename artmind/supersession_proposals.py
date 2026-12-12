@@ -39,13 +39,11 @@ STATUSES = ("open", "accepted", "rejected")
 REVIEWED = "adjudicator-reviewed"
 
 
-def proposal_id(newer_doc_id: str | None, older_doc_id: str | None, pair: tuple[str, str] | None = None) -> str:
-    """sha1 of `newer|older`; of the sorted pair when the direction is undecided."""
-    if newer_doc_id and older_doc_id:
-        raw = f"{newer_doc_id}|{older_doc_id}"
-    else:
-        raw = "|".join(sorted(pair or ()))
-    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+def proposal_id(doc_a: str, doc_b: str) -> str:
+    """sha1 of the sorted document-id pair. The direction lives in the record only, so a pair
+    whose direction was undecided and later decided (or flipped) is still the same proposal
+    and a rejected one is never reopened."""
+    return hashlib.sha1("|".join(sorted((doc_a, doc_b))).encode("utf-8")).hexdigest()
 
 
 def direction_basis(side_a: dict, side_b: dict) -> str | None:
@@ -60,17 +58,35 @@ def direction_basis(side_a: dict, side_b: dict) -> str | None:
     return "effective_date"
 
 
-def propose(side_a: dict, side_b: dict, verdict: dict, evidence_a: list, evidence_b: list, model: str) -> dict:
+_LINKED = (
+    "MATCH (x)-[s:SUPERSEDES]-(y) WHERE x.id = $a AND y.id = $b AND (x:Document OR x:DocumentHistory) "
+    "RETURN count(s) AS n"
+)
+
+
+def _evidence_ids(chunks: list) -> list[dict]:
+    """Chunk and document ids only (no chunk text), like a conflict record."""
+    return [{"chunk_id": c.get("id") or c.get("chunk_id"), "doc_id": c.get("doc_id")} for c in chunks or []]
+
+
+def propose(side_a: dict, side_b: dict, verdict: dict, evidence_a: list, evidence_b: list, model: str,
+            session=None) -> dict:
     """Write the proposal for two documents (`{id, name, domain, meta, _valid_from, ...}`) and
-    return `{"proposed": id, "status": ...}`. An existing record is kept as it is."""
+    return `{"proposed": id, "status": ..., "new": bool}`. An existing record is kept as it is;
+    a pair a `SUPERSEDES` edge already links (checked through `session`) gets no proposal
+    (status `already_superseded`)."""
     from artmind import supersession_direction as sd
 
     decided = sd.decide(side_a, side_b)
     newer, older = decided if decided else (None, None)
-    pid = proposal_id(newer["id"] if newer else None, older["id"] if older else None, (side_a["id"], side_b["id"]))
+    pid = proposal_id(side_a["id"], side_b["id"])
     existing = curation_records.read_record(NAME, pid)
     if existing is not None:
         return {"proposed": pid, "status": existing.get("status", "open"), "new": False}
+    if session is not None:
+        row = session.run(_LINKED, a=side_a["id"], b=side_b["id"]).single()
+        if row and row.get("n"):
+            return {"proposed": None, "status": "already_superseded", "new": False}
     documents = [{"id": s["id"], "name": s.get("name") or "", "domain": s.get("domain")} for s in (side_a, side_b)]
     record = {
         "id": pid,
@@ -82,8 +98,8 @@ def propose(side_a: dict, side_b: dict, verdict: dict, evidence_a: list, evidenc
         "domains": sorted({d["domain"] for d in documents if d["domain"]}),
         "direction_by": direction_basis(side_a, side_b) if decided else None,
         "aspect": verdict.get("aspect") or "",
-        "evidence_a": evidence_a,
-        "evidence_b": evidence_b,
+        "evidence": [{"side": "a", **e} for e in _evidence_ids(evidence_a)]
+                    + [{"side": "b", **e} for e in _evidence_ids(evidence_b)],
         "model": model,
         "proposed_at": datetime.now(timezone.utc).isoformat(),
         "status": "open",
@@ -108,19 +124,19 @@ def read_all() -> list[dict]:
 
 def list_proposals(status: str = "open", domains: list[str] | None = None) -> list[dict]:
     """Proposals of one `status` (`all` for every one), those touching `domains` when given."""
-    from artmind.graph_query import expand_domain_family
-
-    scope = set()
-    for d in domains or []:
-        scope.update(expand_domain_family(d))
     rows = []
     for record in read_all():
         if status != "all" and record.get("status") != status:
             continue
-        if scope and not scope.intersection(record.get("domains") or []):
+        if domains and not any(_in_domain(d, domains) for d in record.get("domains") or []):
             continue
         rows.append(record)
     return rows
+
+
+def _in_domain(domain: str, wanted: list[str]) -> bool:
+    """Equal to a wanted domain or a dotted child of it (no graph read)."""
+    return any(domain == w or domain.startswith(w + ".") for w in wanted)
 
 
 def _load(proposal: str) -> dict:
@@ -139,7 +155,7 @@ def _direction(record: dict, newer: str | None) -> tuple[str, str]:
         if len(picked) != 1:
             raise ValueError(
                 f"--newer {newer!r} names {'none' if not picked else 'both'} of the proposal's documents "
-                f"({', '.join(repr(d['name'] or d['id']) for d in docs)})."
+                f"({', '.join(repr(d['name'] or d['id']) for d in docs)}); a document name or id is accepted."
             )
         other = [d for d in docs if d is not picked[0]]
         return picked[0]["id"], other[0]["id"]
@@ -151,6 +167,32 @@ def _direction(record: dict, newer: str | None) -> tuple[str, str]:
     )
 
 
+_DOCS = (
+    "MATCH (d) WHERE (d:Document OR d:DocumentHistory) AND d.id IN $ids RETURN DISTINCT d.id AS id"
+)
+
+
+def _require_documents(newer_id: str, older_id: str, record: dict) -> None:
+    """Both documents must still exist (live or retired); a missing one is named."""
+    from artmind.graph_query import read_session
+
+    with read_session() as session:
+        found = {r["id"] for r in session.run(_DOCS, ids=[newer_id, older_id]).data()}
+    names = {d["id"]: d.get("name") or d["id"] for d in record.get("documents") or []}
+    missing = [names.get(i, i) for i in (newer_id, older_id) if i not in found]
+    if missing:
+        raise ValueError(f"Document(s) no longer in the graph: {', '.join(repr(m) for m in missing)}; "
+                         "the proposal cannot be accepted.")
+
+
+def _with_proposal_file(effect: dict, proposal_id_: str) -> dict:
+    """The supersession `effect`, plus the proposal file it also changes; reversible by `unsupersede`."""
+    from artmind.vault import RELATIVE, vault_ref
+
+    ref = vault_ref(RELATIVE.curation_record(NAME, proposal_id_))
+    return {**effect, "records": [*effect.get("records", []), ref]}
+
+
 def _require_open(record: dict, verb: str) -> None:
     if record.get("status") != "open":
         raise ValueError(f"Proposal {record['id']} is already {record.get('status')}; it cannot be {verb}ed.")
@@ -159,16 +201,22 @@ def _require_open(record: dict, verb: str) -> None:
 def accept(proposal: str, newer: str | None = None, dry_run: bool = False) -> dict:
     """Apply the proposal's supersession (`detected_by="adjudicator-reviewed"`) and mark it
     accepted. `dry_run` reads only and returns the `effect`."""
+    from artmind import supersession_records
     from artmind.temporal import apply_supersession, supersession_effect
 
     record = _load(proposal)
     _require_open(record, "accept")
     newer_id, older_id = _direction(record, newer)
-    effect = supersession_effect(newer_id, older_id, "document", None)
+    _require_documents(newer_id, older_id, record)
+    effect = _with_proposal_file(supersession_effect(newer_id, older_id, "document", None), record["id"])
     if dry_run:
         return {"proposal": record["id"], "newer": newer_id, "older": older_id, "scope": "document",
                 "effect": effect, "dry_run": True}
-    applied = apply_supersession(newer_id, older_id, "document", None, detected_by=REVIEWED)
+    # An edge already on record (a person's, a detector's) keeps its own `detected_by`.
+    existing = curation_records.read_record(
+        "supersessions", supersession_records.record_id(newer_id, older_id, "document")) or {}
+    applied = apply_supersession(newer_id, older_id, "document", None,
+                                 detected_by=existing.get("detected_by") or REVIEWED)
     names = {d["id"]: d["name"] for d in record.get("documents") or []}
     curation_records.write_record(NAME, {
         **record, "status": "accepted", "decided_at": datetime.now(timezone.utc).isoformat(),
@@ -203,7 +251,7 @@ _APPLIED = """
 MATCH (n)-[s:SUPERSEDES]->(o)
 WHERE s.detected_by = 'adjudicator' AND (n:Document OR n:DocumentHistory) AND (o:Document OR o:DocumentHistory)
 RETURN n.id AS newer_id, n.name AS newer, o.id AS older_id, o.name AS older, s.scope AS scope,
-       s.effective AS effective, n._domain AS newer_domain, o._domain AS older_domain,
+       s.effective AS effective, s.record_id AS record_id, n._domain AS newer_domain, o._domain AS older_domain,
        o:DocumentHistory AS older_retired
 ORDER BY o.name, n.name
 """
@@ -227,11 +275,13 @@ def list_applied(domains: list[str] | None = None) -> list[dict]:
         pair_domains = sorted({d for d in (r.get("newer_domain"), r.get("older_domain")) if d})
         if scope and not scope.intersection(pair_domains):
             continue
+        rid = r.get("record_id") or supersession_records.record_id(
+            r["newer_id"], r["older_id"], r.get("scope") or "document")
         out.append({
             "newer": r["newer"], "older": r["older"], "newer_id": r["newer_id"], "older_id": r["older_id"],
             "scope": r.get("scope"), "effective": r.get("effective"), "domains": pair_domains,
             "older_retired": bool(r.get("older_retired")),
-            "undo": "artmind ingest unsupersede --id " + shlex.quote(
-                supersession_records.record_id(r["newer_id"], r["older_id"], r.get("scope") or "document")),
+            "record_id": rid,
+            "undo": "artmind ingest unsupersede --id " + shlex.quote(rid),
         })
     return out

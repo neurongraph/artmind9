@@ -222,10 +222,11 @@ def test_detect_conflicts_report_counts_superseded_proposals(monkeypatch, tmp_pa
     item = {"pair": PAIR, "verdict": VERDICT, "evidence_a": [], "evidence_b": []}
     f = tmp_path / "in.json"
     f.write_text(json.dumps({"conflicts": [item]}))
-    monkeypatch.setattr(c, "materialize", lambda *a, **k: {"proposed": "p1", "status": "open"})
+    monkeypatch.setattr(c, "materialize", lambda *a, **k: {"proposed": "p1", "status": "open", "new": True})
     monkeypatch.setattr(c, "neo4j_session", lambda: _family_session([]))
     report = c.detect_conflicts(["d"], from_file=str(f))
-    assert report["superseded_proposed"] == ["p1"]
+    assert report["superseded_proposed"] == [{"proposal": "p1", "status": "open", "new": True}]
+    assert report["skipped"] == [], "the key stays"
     assert report["conflicts"] == [] and report["stats"] == {"materialized": 0, "superseded_proposed": 1}
 
 

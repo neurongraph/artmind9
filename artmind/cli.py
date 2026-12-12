@@ -2529,11 +2529,22 @@ def ingest_unsupersede(
     from artmind.temporal import unapply_supersession, unsupersede_effect
 
     if record_id:
-        if newer_name or older_name:
-            raise click.UsageError("--id cannot be combined with --newer/--older.")
-        record = curation_records.read_record(supersession_records.NAME, record_id)
+        if newer_name or older_name or domain:
+            raise click.UsageError("--id cannot be combined with --domain, --newer or --older.")
+        try:
+            record = curation_records.read_record(supersession_records.NAME, record_id)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
         if record is None or not record.get("newer_doc_id") or not record.get("older_doc_id"):
-            raise click.ClickException(f"No supersession record {record_id!r} in this vault's curation files.")
+            # No record file (an edge written before records, or another machine's): the graph edge names both.
+            with neo4j_session() as session:
+                edge = session.run(
+                    "MATCH (n)-[s:SUPERSEDES {record_id: $id}]->(o) WHERE (n:Document OR n:DocumentHistory) "
+                    "RETURN n.id AS newer, o.id AS older, s.scope AS scope LIMIT 1", id=record_id,
+                ).single()
+            if not edge:
+                raise click.ClickException(f"No supersession record or edge {record_id!r}.")
+            record = {"newer_doc_id": edge["newer"], "older_doc_id": edge["older"], "scope": edge.get("scope")}
         newer_id, older_id = record["newer_doc_id"], record["older_doc_id"]
         scope = record.get("scope") or scope
     else:
@@ -2570,7 +2581,7 @@ def ingest_unsupersede(
 
 
 @ingest.command("supersede")
-@click.option("--domain", required=True, help="Domain of both documents")
+@click.option("--domain", "domain", required=True, multiple=True, help="Domain(s) of the documents (repeatable, comma-splittable; the two may sit in different domains)")
 @click.option("--newer", "newer_name", required=True, help="Newer document name")
 @click.option("--older", "older_name", required=True, help="Superseded document name")
 @click.option("--scope", type=click.Choice(["document", "section", "clause"]), default="document", show_default=True)
@@ -2578,7 +2589,7 @@ def ingest_unsupersede(
 @dry_run_option("Resolve both documents and report the effect; write no record, edge or retirement")
 @compact_option
 def ingest_supersede(
-    domain: str, newer_name: str, older_name: str, scope: str, effective: str | None, dry_run: bool, compact: bool,
+    domain: tuple, newer_name: str, older_name: str, scope: str, effective: str | None, dry_run: bool, compact: bool,
 ) -> None:
     """Manually assert that one document supersedes another (sets SUPERSEDES + valid_to).
 
@@ -2596,10 +2607,11 @@ def ingest_supersede(
     _setup_logger()
     from artmind.temporal import apply_supersession
     from artmind.graph_query import neo4j_session
+    domains = _parse_domains(domain)
     with neo4j_session() as session:
         rows = session.run(
-            "MATCH (d:Document) WHERE d._domain=$domain AND d.name IN [$n,$o] RETURN d.name AS name, d.id AS id",
-            domain=domain, n=newer_name, o=older_name,
+            "MATCH (d:Document) WHERE d._domain IN $domains AND d.name IN [$n,$o] RETURN d.name AS name, d.id AS id",
+            domains=domains, n=newer_name, o=older_name,
         ).data()
     by_name: dict[str, list[str]] = {}
     for r in rows:
@@ -2607,12 +2619,12 @@ def ingest_supersede(
     missing = [n for n in (newer_name, older_name) if n not in by_name]
     if missing:
         raise click.ClickException(
-            f"Could not resolve document(s) {missing} in domain {domain} (found: {list(by_name)})"
+            f"Could not resolve document(s) {missing} in domain(s) {", ".join(domains)} (found: {list(by_name)})"
         )
     ambiguous = {n: ids for n, ids in by_name.items() if len(ids) > 1}
     if ambiguous:
         raise click.ClickException(
-            f"Ambiguous document name(s) in domain {domain} — multiple Document nodes share "
+            f"Ambiguous document name(s) in domain(s) {", ".join(domains)} — multiple Document nodes share "
             f"the same name (e.g. from re-ingesting an edited file): {ambiguous}. "
             "Resolve manually before superseding."
         )
@@ -2649,7 +2661,9 @@ def ingest_supersession_proposals_list(domain: tuple, status: str, applied: bool
     _setup_logger()
     from artmind import supersession_proposals
 
-    domains = _parse_domains(domain) if domain else []
+    from artmind.graph_query import normalize_domains
+
+    domains = normalize_domains(list(domain)) if domain else []
     if applied:
         rows = supersession_proposals.list_applied(domains)
         nxt = rows[0]["undo"] if rows else None

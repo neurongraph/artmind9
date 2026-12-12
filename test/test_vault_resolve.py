@@ -757,6 +757,10 @@ def _fingerprint(data):
     ("conflicts", {"status": "resolved", "resolved_at": "2026-09-05", "detected_at": "2026-09-01"},
      {"status": "resolved", "resolved_at": "2026-09-03", "detected_at": "2026-09-04"}),
     ("supersessions", {"detected_by": "manual"}, {"detected_by": "notice"}),
+    ("supersessions", {"detected_by": "adjudicator-reviewed"}, {"detected_by": "adjudicator"}),
+    ("supersession_proposals", {"status": "rejected", "decided_at": "2026-09-01"}, {"status": "open"}),
+    ("supersession_proposals", {"status": "accepted", "decided_at": "2026-09-02T09:00:00+00:00"},
+     {"status": "rejected", "decided_at": "2026-09-02T12:00:00+05:00"}),
     ("syntheses", {"created_at": "2026-09-02T10:00:00.5+00:00"}, {"created_at": "2026-09-02T10:00:00Z"}),
     ("syntheses", {"created_at": "2026-09-02T00:00:00"}, {"created_at": "junk"}),
 ])

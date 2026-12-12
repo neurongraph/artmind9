@@ -18,7 +18,7 @@ def _respond(cypher, params):
         return [{"n": 3}]
     if "d._valid_precision AS precision" in cy:
         return [{"valid_from": "2026-02-01", "precision": "day"}]
-    if "WHERE d._domain=$domain AND d.name IN" in cy:
+    if "WHERE d._domain IN $domains AND d.name IN" in cy:
         return [{"name": "policy v2", "id": "new-1"}, {"name": "policy v1", "id": "old-1"}]
     if "SUPERSEDES {record_id: $id}]->() RETURN count(s)" in cy:
         return [{"n": 0}]
@@ -68,6 +68,10 @@ def test_dry_run_sends_no_write_cypher_and_writes_no_record(world):
 
     assert_no_write_cypher(recorder)
     assert not curation.exists()
+    (lookup,) = [p for c, p in recorder.calls if "d._domain IN $domains" in c]
+    assert lookup["domains"] == ["demo.one"]
+
+
     assert payload["dry_run"] is True and payload["newer"] == "new-1" and payload["older"] == "old-1"
     effect = payload["effect"]
     assert_effect_shape(effect)
@@ -128,3 +132,12 @@ def test_dry_run_with_no_effective_date_closes_nothing(world):
     assert "no end of validity is written" in payload["effect"]["summary"]
     assert not [c for c, _ in recorder.calls if "x._valid_to IS NULL OR" in c]
     assert_no_write_cypher(recorder)
+
+
+def test_domain_is_repeatable_and_comma_splittable(world):
+    recorder, _ = world
+    result = CliRunner().invoke(cli, ["ingest", "supersede", "--domain", "demo.one,demo.two", "--domain", "demo.three",
+                                      "--newer", "policy v2", "--older", "policy v1", "--dryRun", "--compact"])
+    assert result.exit_code == 0, result.output
+    (lookup,) = [p for c, p in recorder.calls if "d._domain IN $domains" in c]
+    assert lookup["domains"] == ["demo.one", "demo.two", "demo.three"]
