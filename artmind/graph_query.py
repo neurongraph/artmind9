@@ -2526,7 +2526,8 @@ CALL (hits) {{
 WITH scanned, COLLECT {{
   UNWIND found AS e
   WITH e, {undated_e} AS undated
-  WHERE ($from_ IS NULL OR (NOT undated AND e._valid_from >= $from_))
+  WHERE ($inferred OR {stated_e})
+    AND ($from_ IS NULL OR (NOT undated AND e._valid_from >= $from_))
     AND ($to IS NULL OR (NOT undated AND e._valid_from <= $to))
     AND ($withId IS NULL OR EXISTS {{ MATCH (e)-[:RELATES_TO]-(:Entity {{_id: $withId}}) }})
   RETURN e ORDER BY undated, e._valid_from, e._valid_time_of_day, e.name
@@ -2541,9 +2542,12 @@ RETURN scanned, size(matched) AS rows_total,
     date: CASE WHEN {undated_e} THEN null ELSE e._valid_from END,
     precision: CASE WHEN {undated_e} THEN 'none' ELSE coalesce(e._valid_precision, 'day') END,
     time_of_day: e._valid_time_of_day,
-    participants: COLLECT {{ MATCH (e)-[:RELATES_TO]-(n:Entity) WHERE n.entity_class IN $people AND {scope_n}
+    derivation: coalesce(e._derivation, 'stated'),
+    participants: COLLECT {{ MATCH (e)-[r:RELATES_TO]-(n:Entity) WHERE {people_where} AND {scope_n}
+                            AND ($inferred OR {stated_r})
                             RETURN DISTINCT n.name AS v ORDER BY v LIMIT {cap} }},
-    places: COLLECT {{ MATCH (e)-[:RELATES_TO]-(n:Entity) WHERE n.entity_class IN $places AND {scope_n}
+    places: COLLECT {{ MATCH (e)-[r:RELATES_TO]-(n:Entity) WHERE {places_where} AND {scope_n}
+                      AND ($inferred OR {stated_r})
                       RETURN DISTINCT n.name AS v ORDER BY v LIMIT {cap} }},
     chunk_ids: COLLECT {{ MATCH (e)-[:AGGREGATES]->(o:Observation) WHERE o.chunk_id IS NOT NULL
                          RETURN DISTINCT o.chunk_id AS v ORDER BY v LIMIT {cap} }},
@@ -2563,6 +2567,7 @@ def happenings(
     by: str | None = None,
     with_id: str | None = None,
     limit: int = 200,
+    inferred: bool = False,
 ) -> dict:
     """Every dated happening (an `identity: occasion` class) matching `match` (spec 2026-11-15 §5.2).
 
@@ -2574,9 +2579,13 @@ def happenings(
     against the documents every matched happening comes from; when text matches more documents,
     `next` names a survey (`hints.happenings_survey`). At `HAPPENING_HIT_LIMIT` name hits
     `rows_total_capped` says the match may be incomplete.
+
+    Stated happenings only, and only stated role edges, unless `inferred` (`--inferred`) lifts
+    both filters (P6). Participants are the far ends of `role: who` edges and places of `role:
+    where` edges when a domain's schema declares roles; otherwise the class lists.
     """
     from artmind import hints
-    from artmind.schema_validate import classes_with_identity, family_schema
+    from artmind.schema_validate import classes_with_identity, declares_roles, family_schema
     from artmind.topics.grid import count_subject
     from artmind.vector_query import _expand
 
@@ -2587,8 +2596,10 @@ def happenings(
         raise ValueError("--match contains no searchable text")
     occasion: set[str] = set()
     declared: set[str] = set()
+    by_role = False
     for domain in domains:
         schema = family_schema(domain)  # a family root carries its children's classes
+        by_role = by_role or declares_roles(schema)
         declared.update((schema.get("entity_types") or {}) if isinstance(schema, dict) else {})
         for cls in classes_with_identity(schema, "occasion"):
             try:
@@ -2603,7 +2614,7 @@ def happenings(
                              f"occasion classes: {', '.join(classes) or 'none'}")
         classes = [wanted]
     base = {**_domain_output(domains), "query_type": "graph", "command": "happenings", "match": term,
-            "classes": classes, "window": {"from": from_, "to": to}, "by": by}
+            "classes": classes, "window": {"from": from_, "to": to}, "by": by, "inferred": inferred}
     if not classes:
         return {**base, "warnings": [f"no `identity: occasion` class in {', '.join(domains)}"],
                 "rows_total": 0, "truncated": False, "undated": 0, "rows": []}
@@ -2612,10 +2623,17 @@ def happenings(
         "domains": domains, "classes": classes, "term": term,
         "ft_query": f"name:({required}) OR aliases:({required})", "hit_limit": HAPPENING_HIT_LIMIT,
         "from_": from_, "to": to, "withId": with_id, "limit": limit, "width": 7 if by == "month" else 4,
-        "people": [c for c in HAPPENING_PEOPLE_CLASSES if c in declared],
-        "places": [c for c in HAPPENING_PLACE_CLASSES if c in declared],
+        "inferred": inferred,
     }
-    cypher = _HAPPENINGS.format(scope_h=domain_predicate("h"), scope_e=domain_predicate("e"),
+    if by_role:
+        people_where, places_where = "r.role = 'who'", "r.role = 'where'"
+    else:  # legacy: removed in P8
+        params["people"] = [c for c in HAPPENING_PEOPLE_CLASSES if c in declared]  # legacy: removed in P8
+        params["places"] = [c for c in HAPPENING_PLACE_CLASSES if c in declared]  # legacy: removed in P8
+        people_where, places_where = "n.entity_class IN $people", "n.entity_class IN $places"  # legacy: removed in P8
+    cypher = _HAPPENINGS.format(people_where=people_where, places_where=places_where,
+                                stated_e=stated_predicate("e"), stated_r=stated_predicate("r"),
+                                scope_h=domain_predicate("h"), scope_e=domain_predicate("e"),
                                 scope_n=domain_predicate("n"), undated_e=_UNDATED.format(v="e"),
                                 undated_m=_UNDATED.format(v="m"), cap=_HAPPENING_LIST_CAP)
     scoped = _expand(domains)

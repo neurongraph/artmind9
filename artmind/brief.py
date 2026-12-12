@@ -551,6 +551,7 @@ def happening_row(row: dict) -> dict:
     row = row or {}
     return {"id": row.get("id"), "name": row.get("name"), "class": row.get("entity_class"),
             "date": row.get("date"), "precision": row.get("precision"), "type": row.get("type"),
+            "derivation": row.get("derivation") or "stated",
             "participants": list(row.get("participants") or [])[:HAPPENING_PARTICIPANTS],
             "places": list(row.get("places") or [])[:HAPPENING_PLACES],
             "chunk_ids": list(row.get("chunk_ids") or [])[:HAPPENING_CHUNK_IDS]}

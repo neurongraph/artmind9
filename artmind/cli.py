@@ -4468,10 +4468,14 @@ def query_entity_history(
 @click.option("--by", type=click.Choice(["year", "month"]), default=None, help="Group rows by period")
 @click.option("--with", "with_id", default=None, help="Only happenings linked to this entity id")
 @click.option("--limit", type=click.IntRange(1, 1000), default=200, show_default=True)
+@click.option("--inferred", is_flag=True, default=False,
+              help="Also include inferred happenings and inferred participant/place edges "
+                   "(default: stated only)")
 @shape_option
 @compact_option
 def query_happenings(domain: tuple, match: str, entity_class: str | None, from_: str | None, to: str | None,
-                     by: str | None, with_id: str | None, limit: int, shape: str, compact: bool) -> None:
+                     by: str | None, with_id: str | None, limit: int, inferred: bool, shape: str,
+                     compact: bool) -> None:
     """Every dated happening (an `identity: occasion` class) matching a term: one row per
     occasion with its date, class, type, participants, places and chunk ids.
 
@@ -4479,6 +4483,7 @@ def query_happenings(domain: tuple, match: str, entity_class: str | None, from_:
     happening names and aliases (and an equal `type`), plus their same-as group. Undated
     happenings sort last and never fall inside a --from/--to window. `coverage` counts
     documents whose text matches; when it exceeds the documents in the rows, `next` names a survey.
+    Stated happenings and edges only; `--inferred` adds the inferred ones (each row's `derivation` says which).
     """
     from artmind import brief
     from artmind.temporal import parse_iso
@@ -4492,7 +4497,7 @@ def query_happenings(domain: tuple, match: str, entity_class: str | None, from_:
                 raise ValueError(f"--from must be an ISO date (YYYY[-MM[-DD]]); got {from_!r}")
         end = graph_query.resolve_as_of(to)
         result = graph_query.happenings(domains, match, entity_class=entity_class, from_=start, to=end,
-                                        by=by, with_id=with_id, limit=limit)
+                                        by=by, with_id=with_id, limit=limit, inferred=inferred)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
     if shape == "brief":
