@@ -16,7 +16,7 @@ commit series on its own branch, merged to master only when its plan is done.
 | P2 | Structure tree, structure-aware passages, `query part` | §6.2, §9.3 | P1 | `artmind/structure.py`; `structure.json` in staging; `passages.split` on the tree (`SPLIT_VERSION` 2); `artmind query part` (text by path / number; part identity added in P5). |
 | P3 | Domain vocabulary | §6.3, §10 | P1 | `domains/vocabulary/<domain>.yaml` store; `artmind vocabulary propose/list/show/accept/merge/rename/split/reject` (tier 1, `--dryRun`, `effect`); admission rules; promotion and rekey in staging; kin words split (C11); narrator and name corrections read from it. |
 | P4a | **Linking pipeline** (`2026-12-11-schema-led-extraction-p4a-linking.md`, built) | §6.1, §6.3 (items 1, 2, 4), §6.4, §6.6, §6.8, §7.4, §7.6, §8.1 | P1, P3 | `extraction: linking` switch; per-chunk candidates; call 1 linking (mentions, labels, occasions with role edges; proposed and described names document-scoped) and call 2 relationships as the `entities` / `relationships` steps; code checks + drop log (`drops.json`, job row, `job-status`); `_derivation`; occasion dates by code first (C6), undated occasions precision `none`; `role` / `_derivation` merged on `RELATES_TO`; no canonicalisation call in linking mode; deletes `artmind/experiments/`. |
-| P4b | Document identity and vocabulary upkeep | §6.3 (item 3), §6.7, §10.2 promotion, §10.3, §10.4 (ingest reporting) | P4a | document-scoped candidates across chunks; proposed-name variant folding by code + narrowed canonicalisation call (C3) with described-person same-as (B7); staged observations rekeyed after review decisions (`merged_ids`, `split_from`/`split_alias`) with dry-run effect; promotion (C1c); pending names in `ingest sync` / `job-status`; `retrieve_vocabulary` / `named_classes` retired for every caller; dotted-child vocabulary decided; alias-equals-other-name check; `vocabulary propose`'s except narrowed; occasion `:Entity` `_derivation` merge. |
+| P4b | **Document identity and vocabulary upkeep** (`2026-12-11-schema-led-extraction-p4b-document-identity.md`, built) | §6.3 (item 3), §6.7, §10.2 promotion, §10.3, §10.4 (ingest reporting) | P4a | document-scoped candidates across chunks; proposed-name variant folding by code + narrowed canonicalisation call (C3) with described-person same-as (B7); staged observations rekeyed after review decisions (`merged_ids`, `split_from`/`split_alias`) with dry-run effect; promotion (C1c); pending names in `ingest sync` / `job-status`; `retrieve_vocabulary` / `named_classes` retired for every caller; dotted-child vocabulary decided; alias-equals-other-name check; `vocabulary propose`'s except narrowed; occasion `:Entity` `_derivation` merge. |
 | P5 | Parts | §6.5, §7.3, §8.2, §8.3 | P1, P2, P4a | part candidates from the tree; classification call; part keys (identifier, number + title, version-scoped); members (`HAS_MEMBER`); citations (`AMENDS` / `REFERS_TO`); identifier-property keys for every kind; `query part` gains identity, members, citations. |
 | P6 | Readers | §9 | P1, P4 (P5 for parts) | mart by role, family, derivation; `query happenings` by role; insights (transition family, narrator anchor, schema classes); answerability; `entity-context` / patterns show role and derivation; `views validate` warnings; every hard-coded class / predicate in note 15 §9 removed. |
 | P7 | Extraction check | §6.8, §13 | P4 | `artmind extraction check` (sampled reconstruction) and drop-log summary in a new `extraction` group. |
@@ -96,6 +96,8 @@ after P1 + P4; its part-specific bits wait for P5.
   and `retrieve_vocabulary` are replaced by the candidate list (§6.3), which reads the vocabulary. `check` does not
   refuse an alias equal to another same-class entry's name: decide in linking. The `propose` error handler catches
   any `Exception`; narrow it if that hides bugs.
+  **Done in P4b** (rekey, promotion, the family file, `review` refusing an alias equal to another entry's name,
+  `propose` re-raising bugs). **Still open:** `named_classes` and `retrieve_vocabulary` remain for open mode (see P4b below).
 - **P6:** preprocess `name_corrections`, `insights/aliases.yaml` readers and the mart's kinship lookup read the
   vocabulary (C11); `aliases.yaml` stays as the shipped kin word list for proposals.
 - **P9 (or its own plan):** Curate → Vocabulary pane and the Obsidian plugin notice (§10.4); `vocabulary propose`
@@ -105,18 +107,29 @@ after P1 + P4; its part-specific bits wait for P5.
 
 ## Carried forward from P4a (built, 2026-12-11)
 
-- **P4b:** undated occasions with the same name share the key `name|CLASS|domain` and so merge across
-  documents. **Decided 2026-12-11 (user): an undated occasion is document-scoped** — its key carries a
-  document token instead of a date token, so same-named undated mentions are one occasion within a
-  document and never merge across documents (same-as review may link them); valid time stays undated.
 - **P6:** `catalogue/parts.py`' dated share and `date_audit.py` count only `_valid_time_source == 'property'`
   as dated, so occasion dates resolved from a `phrase` or a `model` value show as undated.
 - **P4b / P5:** `_label_of` (the label call 1 writes on the chunk-JSON entity, never staged on an observation)
   has no reader yet.
-- **P4b (dotted children):** a dotted child linking domain reads only its own vocabulary file; an empty
-  vocabulary only warns (log line, no `file_result` warning channel exists).
-- **P4b (known gap):** `drops.json` under `logs/extraction-debug/` is left behind when a domain switches
-  from linking back to open; nothing removes it.
+- **P4b (dotted children):** an empty vocabulary only warns (log line, no `file_result` warning channel exists).
+
+## Carried forward from P4b (built, 2026-12-12)
+
+Resolved (moved from the P3 and P4a lists above): undated occasions key by document (`#d-` token, decided
+2026-12-11); a dotted child reads its family's vocabulary file; open mode removes a stale `drops.json`; occasion
+entities carry a merged `_derivation`.
+
+Deferred by P4b's plan: `_label_of` reader (P5); readers of roles and families (P6); Curate → Vocabulary pane and
+plugin notice (P9); `named_classes` / `retrieve_vocabulary` stay for open mode and go with it (P8/P9).
+
+- **Document call not cached.** The one conditional call per document (described people, ambiguous variants) is
+  re-made on every re-extraction. Cache it like the chunk answers if re-extraction cost matters.
+- **Rekey history stamp.** Stale rekeyed observation ids go to `:ObservationHistory` stamped `version:<n>`, not
+  `rekey`; a reader that expects `rekey` will not find them.
+- **One-word names.** A one-word name whose only match is another name's first word neither folds nor is flagged
+  ambiguous.
+- **Not run yet.** Nothing was run against a real vault or an LLM; the behaviour is covered by hermetic tests only.
+  Try `artmind vocabulary rekey --dryRun` and one ingest on a private vault before relying on it.
 
 ## Cross-plan rules
 

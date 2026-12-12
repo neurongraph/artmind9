@@ -61,6 +61,8 @@ from the matching reference.
 | What travels to other machines; a record conflict after a pull | [references/travel.md](references/travel.md) |
 
 - **Vocabulary review** (domains on schema-led extraction): `artmind vocabulary list --domain D --status pending`, then `accept` (with `--alias` for a kin word such as "Mum" that names this person, `--narrator` for the first-person author), `merge KEEP DROP`, `rename`, `split --alias`, `reject`. Every decision takes `--dryRun` first. `artmind vocabulary propose --domain D` (LLM; sends document text to the provider; `--dryRun` counts the calls) fills the list.
+  A decision rekeys the staged observations of the affected documents and rebuilds once. If a rekey commit failed, the output's `warnings` name the documents and `next` gives the command; run `artmind vocabulary rekey --domain D` (`--dryRun` first) to recommit exactly those documents, with no LLM call. `artmind vocabulary promote --domain D` promotes names that recur across documents; ingest runs it itself, so only use it after an interrupted run.
+  A described person the document names arrives in the same-as queue with source `document`: approve or reject it as any same-as proposal. Nothing merges on its own.
 
 Two kinds often lead into another: a conflict between two versions of one document is a
 supersession (documents.md), and a same-as approval that changed an entity's observation set is a

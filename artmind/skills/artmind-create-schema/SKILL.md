@@ -527,6 +527,14 @@ occasion and category classes, and a populated domain vocabulary
 (`artmind vocabulary propose --domain D`). Leave it unset for new schemas until P8 makes
 linking the default.
 
+Two optional keys tune the variant fold within one document (no LLM):
+- `name_titles: [mr, dr, ...]` replaces the default title words stripped before comparing names
+  (default: mr, mrs, ms, miss, dr, prof, sir, lady, lord). List only the titles your documents use.
+- `surname_classes: [CLASS, ...]` names the classes where a one-word name folds onto the one
+  full name ending in it (`Hart` onto `Maya Hart`). Declare only classes whose people are
+  named by surname in the text; elsewhere a one-word name stays separate. Each must be a
+  declared entity class (`domains validate` checks).
+
 ### Step 8c — Preparing converted text (`preprocess:`)
 
 A domain whose binaries need their converted text prepared before extraction (an audio
