@@ -26,6 +26,11 @@ worked views to copy from.
   case-sensitive and come from the graph, not from memory. `rel_type` is stored
   upper-cased (`PART_OF`); computed properties are underscore-prefixed (`_id`, `_domain`).
   Every entity-to-entity edge is `:RELATES_TO`; its meaning is `rel.rel_type`.
+- Read by role, family and identity kind when the schema declares them
+  (`orient --domain` shows them): `r.role = 'where'` rather than one `rel_type`, a type
+  family rather than words in names (`name CONTAINS`) on an occasion class. Read stated
+  facts by default: `coalesce(r._derivation,'stated') <> 'inferred'`. `views validate` and
+  `views test` warn on each of these (never an error). Example: `references/examples/places_by_role`.
 - **Get the operator's explicit approval before `views save` or `views delete`.** Neither
   prompts: `save` overwrites the saved view and `delete` removes the folder at once.
   Approval of the rendered test output is the gate for save; name the view and ask

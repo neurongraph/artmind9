@@ -4943,7 +4943,12 @@ def _validate_folder(folder: Path) -> dict:
         loaded = views_store.load_view_dir(folder)
     except (ViewError, OSError, UnicodeDecodeError) as exc:
         return {"name": folder.name, "path": str(folder), "valid": False, "error": str(exc)}
-    return {"name": loaded.spec.name, "path": str(folder), "valid": True, "version": loaded.spec.version}
+    from artmind.kg_views import lint as views_lint
+
+    result = {"name": loaded.spec.name, "path": str(folder), "valid": True, "version": loaded.spec.version}
+    if warnings := views_lint.view_warnings(loaded.spec.cypher, loaded.spec.domains):
+        result["warnings"] = warnings  # key present only when there is something to say
+    return result
 
 
 @views_group.command("validate")
@@ -5001,6 +5006,9 @@ def views_test(path: Path, domain: tuple, params: tuple, compact: bool) -> None:
         warnings.append(msg)
     elif result["rows_total"] == 0:
         warnings.append("zero rows: check class names, rel_type literals (upper-case) and the parameter values")
+    from artmind.kg_views import lint as views_lint
+
+    warnings.extend(views_lint.view_warnings(loaded.spec.cypher, domains))
     if result.get("truncated"):
         warnings.append(f"result truncated to max_rows={loaded.spec.max_rows} of {result['rows_total']}")
     _echo_json({**result, "warnings": warnings}, compact)

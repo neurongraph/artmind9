@@ -1,0 +1,26 @@
+name: places_by_role
+version: 1
+domains: [travel]
+summary: The places a person's trips went to, read through the where role, stated facts only
+examples:
+  - "Where did Jane Smith travel to?"
+params:
+  person:
+    type: entity
+    description: The person whose trips to list
+cypher: |
+  MATCH (p:Entity {_id: $person})<-[w:RELATES_TO {role: 'who'}]-(t:Entity)
+  MATCH (t)-[r:RELATES_TO {role: 'where'}]->(place:Entity)
+  WHERE p._domain IN $domains AND t._domain IN $domains AND place._domain IN $domains
+    AND coalesce(w._derivation, 'stated') <> 'inferred'
+    AND coalesce(r._derivation, 'stated') <> 'inferred'
+  RETURN place._id AS _id, place.name AS place, count(DISTINCT t) AS trips
+  ORDER BY trips DESC, place
+max_rows: 100
+presentation:
+  format: table
+  table: {columns: [place, trips]}
+provenance:
+  created: 2026-12-12
+  origin: authored
+  source_question: null

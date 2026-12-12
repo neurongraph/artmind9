@@ -144,6 +144,12 @@ entity that matched nothing (`no_match`, with `suggestions`). `artmind views val
   use UPPER_SNAKE names such as `REGULATION`). A param's `entity_class` filter, by
   contrast, is compared case-insensitively.
 - Entity-to-entity edges are `RELATES_TO`; filter `rel.rel_type = 'UPPER_CASE'` (stored upper-cased).
+- Where the domain's schema declares roles, filter `rel.role = 'where'` (`who`, `where`, ...)
+  instead of one `rel_type`; `views validate` warns on a single literal `rel_type`.
+- On an occasion class, read its type or family, not words in names (`name CONTAINS`, `=~`): warned.
+- Stated facts by default: add `coalesce(rel._derivation,'stated') <> 'inferred'` unless inferred
+  facts are wanted: warned when a roles schema's view reads `RELATES_TO` without `_derivation`.
+- Worked example on roles: `examples/places_by_role`.
 - Computed properties are underscore-prefixed (`_id`, `_domain`).
 - Bound every variable-length path; `ORDER BY` a stable column; alias every returned column.
 - Return `_id` for entities so the answer can be grounded.
