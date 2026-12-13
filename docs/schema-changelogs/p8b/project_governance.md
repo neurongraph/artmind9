@@ -20,4 +20,16 @@ PROJECT is `admit: always`. RISK, ISSUE and ACTION stay name classes (decision 1
 
 Judgment calls: the file had no `#` comments, so it was rewritten by a load/dump script (key order kept; long
 descriptions re-wrapped). `property_aliases`: none. `test_shipped_schema_temporal.py` pinned STATE_CHANGE; it
-now pins PROJECT_EVENT's `date_or_time` and the STATE_CHANGE `due_date` row is gone. Pilot: pending.
+now pins PROJECT_EVENT's `date_or_time` and the STATE_CHANGE `due_date` row is gone. 
+
+## Pilot (kgx_story_sales, 2026-12-13)
+
+One public deck from `test/data/docs/project_governance` (an executive governance pack), first ingest under
+the new schema (linking mode), 319 s.
+
+- Classes: PERSON 11, ORGANIZATION 6, TECHNOLOGY 4, MILESTONE 4, DECISION 3, PROJECT_EVENT 3, OBJECT 3,
+  PROJECT 3, ISSUE 2, LOCATION 1, RISK 1.
+- DECISION: 3 of 3 typed, dated and with a `who`. PROJECT_EVENT: 3 of 3 typed and dated, 2 with a `who` or
+  `where`.
+- Roles: who 8, about 8, why 3, where 1, none 23 (43 relationships).
+- Drops: 3 (described_not_who 3), adjusted 2 (unstorable_value).

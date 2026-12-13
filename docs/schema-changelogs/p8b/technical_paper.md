@@ -16,4 +16,16 @@ prepended; class names are unchanged, so seeding works.
 | guidance | none | FINDING class guidance | authors are a relationship |
 
 Judgment calls: no `#` comments, so rewritten by load/dump. `property_aliases`: none. No `admit` change; no
-`where` or `why` (no natural place or cause in a paper). Pilot: pending.
+`where` or `why` (no natural place or cause in a paper).
+
+## Pilot (kgx_story_sales, 2026-12-13)
+
+Two public files from `test/data/docs/technical_paper` (a Graph RAG how-to pdf and an LLM survey docx),
+first ingest under the new schema (linking mode), 953 s.
+
+- Classes: METHOD 16, FINDING 14, CONCEPT 10, ORGANIZATION 9, MODEL 8, DATASET 4, APPLICATION 3, OBJECT 3.
+- FINDING: all 14 typed, 1 with a `who` (`REPORTED`), none dated. Papers state findings in the first
+  person plural or without a subject, so the reporter is rarely named. FINDING has no `where` role.
+- Roles: about 22, who 1, none 34 (57 relationships).
+- Drops: 2 (not_admitted 1, undeclared_relationship 1), none adjusted. Only one of the two files logged
+  drops.
