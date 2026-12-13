@@ -5051,29 +5051,19 @@ def extract_kg(
 
     _init_chunk_rows(doc_sha256, doc_id, chunk_count)
 
-    def _answers(answer) -> list | None:
-        """A linking answer as a list of objects, or None when none of it is an object."""
-        answers = answer if isinstance(answer, list) else [answer]
-        return answers if any(isinstance(a, dict) for a in answers) else None
-
     def _linking_entities(seq: int, chunk_text: str, data: dict, step) -> tuple[list, bool]:
         """The linking call over one chunk (spec §6.4) and its code checks (§6.8): the entities
         that stay, with the role edges and the drops kept on `data` for the relationships step."""
-        from artmind.linking import candidates as linking_candidates, prompts as linking_prompts
-        from artmind.linking.check import check_links
+        from artmind.linking import run as linking_run
 
-        cands, capped = linking_candidates.build(chunk_text, linking_vocab, schema)
-        if capped:
-            logger.warning("  Chunk {} — more than {} vocabulary candidates; the rest are left out",
-                           seq, linking_candidates.CANDIDATE_CAP)
-        answer, ok = step("entities", lambda text: linking_prompts.call1(text, schema, cands), _merge_linking_pieces)
-        answers = _answers(answer) if ok else None
-        if answers is None:
-            return [], False
-        entities, role_edges, drops = check_links(
-            answers, chunk_text, schema, cands, anchor=anchor_date,
-            stems=[registered_path.stem], interpreted=interpreted,
+        entities, role_edges, drops, ok = linking_run.link_entities(
+            chunk_text, schema, linking_vocab,
+            lambda name, build: step(name, build, _merge_linking_pieces),
+            anchor=anchor_date, stems=[registered_path.stem], interpreted=interpreted,
+            label=f"Chunk {seq}",
         )
+        if not ok:
+            return [], False
         data["role_edges"] = role_edges
         data["drops"] = drops.to_json()
         return entities, True
@@ -5081,23 +5071,18 @@ def extract_kg(
     def _linking_relationships(seq: int, chunk_text: str, data: dict, step) -> tuple[list, bool]:
         """The relationships call (§6.4) over the chunk's linked entities, checked, after the
         role edges the linking call already gave."""
-        from artmind.linking import prompts as linking_prompts
-        from artmind.linking.check import Drops, check_relationships
+        from artmind.linking import run as linking_run
+        from artmind.linking.check import Drops
 
-        entities = data.get("raw_entities", [])
-        role_edges = data.get("role_edges", [])
-        answer, ok = step("relationships", lambda text: linking_prompts.call2(text, schema, entities),
-                          _merge_linking_pieces)
-        answers = _answers(answer) if ok else None
-        if answers is None:
-            return [], False
-        rels, found = check_relationships(
-            answers, chunk_text, schema, entities, interpreted=interpreted, existing=role_edges,
-        )
         drops = Drops.from_json(data.get("drops"))
-        drops.extend(found)
+        rels, drops, ok = linking_run.link_relationships(
+            chunk_text, schema, data.get("raw_entities", []), data.get("role_edges", []), drops,
+            lambda name, build: step(name, build, _merge_linking_pieces), interpreted=interpreted,
+        )
+        if not ok:
+            return [], False
         data["drops"] = drops.to_json()
-        return [*role_edges, *rels], True
+        return rels, True
 
     def _process_chunk(seq: int, chunk_file: Path, statuses: dict) -> None:
         chunk_text = chunk_file.read_text(encoding="utf-8")
