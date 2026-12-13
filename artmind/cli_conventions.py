@@ -89,7 +89,7 @@ WRITE_COMMANDS: dict[str, int] = {
         "topic build", "topic refresh", "topic delete",
         "vault sync", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
         "mart enrich", "mart review set", "mart review accept", "mart review reject", "mart calendar set", "mart build",
-        "vault register", "vault deregister",
+        "vault register", "vault deregister", "index-lite run",
     )},
     **{p: 2 for p in (
         "db grain", "db mappings set", "db mappings confirm", "db mappings clear",
@@ -357,7 +357,7 @@ EFFECT_KINDS = frozenset({
     "validity_closed", "validity_reopened", "data_migration",
     "objects_reclassified", "entity_rekey", "same_as_groups", "sameas_proposals_closed", "curation_records",
     "preprocess_save", "preprocess_delete", "name_correction", "name_rejection", "document_reprepare",
-    "vault_registry",
+    "vault_registry", "index_write", "readme_regenerate", "harvest_note",
 })
 
 SAMPLE_CAP = 10

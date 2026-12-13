@@ -1,6 +1,6 @@
 # index_lite: folder indexes without a vault
 
-Date: 2026-12-12. Status: **draft**.
+Date: 2026-12-12. Status: **implemented 2026-12-13** (plan `docs/superpowers/plans/2026-12-12-index-lite.md`, amendments A1–A9); the live check on real folders is still open.
 
 Answers the user's index_lite ask (2026-12-12): many working and personal folders need only a
 name, path, mtime and description to be searchable — not full knowledge extraction. User

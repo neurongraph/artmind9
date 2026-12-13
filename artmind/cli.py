@@ -372,7 +372,7 @@ click.rich_click.MAX_WIDTH = 100
 click.rich_click.COMMAND_GROUPS = {
     "artmind": [
         {"name": "Domains", "commands": ["domains"]},
-        {"name": "Ingestion", "commands": ["ingest", "preprocess"]},
+        {"name": "Ingestion", "commands": ["ingest", "preprocess", "index-lite"]},
         {"name": "Structured store", "commands": ["db", "mart"]},
         {"name": "Query", "commands": ["query", "catalogue", "retrieval", "views", "insights", "topic", "traces", "review"]},
         {"name": "Documents", "commands": ["docs"]},
@@ -5141,6 +5141,106 @@ def preprocess_names_reject(heard: str, domain: str, dry_run: bool, compact: boo
 
 
 # ── artmind insights ───────────────────────────────────────────────────────────
+
+
+@cli.group("index-lite")
+def index_lite_group() -> None:
+    """Folder indexes without a vault (spec 2026-12-12-index-lite-design.md).
+
+    Each root in `<ARTMIND_HOME>/index_lite.yaml` (mode files | readme | project) is indexed into
+    `Index/<root>/index.md` in this vault, with an `index.sidecar.yaml` beside it that makes
+    re-runs cheap: unchanged files are never read. Map `Index/**` to the chunks-only `index`
+    domain in `.artmind/vault.yaml` to make the indexes searchable. File content samples go to
+    the configured provider unless a root says `llm: off`; image content only with `images: on`.
+    """
+    pass
+
+
+def _index_lite_vault() -> Path:
+    from paths import ARTMIND_VAULT_DIR
+
+    if ARTMIND_VAULT_DIR is None:
+        raise click.ClickException(
+            "index-lite writes Index/<root>/ into a vault; run it inside one (or set ARTMIND_VAULT)")
+    return Path(ARTMIND_VAULT_DIR)
+
+
+def _index_lite_roots(names: tuple[str, ...]):
+    from artmind.index_lite import commands
+    from artmind.index_lite.config import ConfigError, load_roots
+
+    try:
+        return commands.select(load_roots(), names)
+    except ConfigError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@index_lite_group.command("run")
+@click.option("--root", "root_names", multiple=True, help="Run only this root (repeatable); default every configured root")
+@click.option("--rebuild", is_flag=True, help="Ignore the sidecar and describe every file again (cached answers are reused)")
+@click.option("--noHarvest", "no_harvest", is_flag=True, help="Do not copy stamped baseline notes into the vault")
+@click.option("--maxFiles", "max_files", type=click.IntRange(min=1), default=None,
+              help="Changed files described per root this run (default: the root's max_files, 100); the rest wait for the next run")
+@dry_run_option("Plan from a stat walk: read, convert, send and write nothing", legacy=False)
+@compact_option
+def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool, max_files: int | None,
+                   dry_run: bool, compact: bool) -> None:
+    """Index the configured roots into `Index/<root>/` in this vault.
+
+    `--dryRun` walks names, mtimes and sizes only: no file is read, converted or sent anywhere,
+    nothing is written, and the LLM calls are an upper bound (a file whose mtime moved may turn
+    out unchanged)."""
+    from artmind.cli_conventions import with_effect
+    from artmind.index_lite import commands
+
+    from artmind.index_lite.config import validate
+
+    vault = _index_lite_vault()
+    roots = _index_lite_roots(root_names)
+    others, _ = commands.other_vault_roots(vault)
+    problems = validate(roots, own_vault=vault, other_configs=others)
+    if problems:
+        raise click.ClickException("; ".join(problems) + "; nothing was indexed (see `artmind index-lite status`)")
+    if not dry_run and commands.needs_ingest_extra(roots):
+        _require_ingest_extra()
+    out = commands.run_roots(roots, vault, dry_run=dry_run, rebuild=rebuild, max_files=max_files,
+                             harvest_notes=not no_harvest)
+    results = out["results"]
+    effect = commands.effect_for(results, dry_run=dry_run, model=out["model"], harvest_notes=not no_harvest)
+    deferred = [(r.root, r.deferred) for r in results if r.deferred]
+    nxt = None
+    if deferred:
+        parts = ", ".join(f"{n} in {root}" for root, n in deferred)
+        nxt = f"artmind index-lite run  # re-run to continue: {parts} more file(s) wait"
+    elif not roots:
+        nxt = f"add roots to {__import__('artmind.index_lite.config', fromlist=['config_path']).config_path()}"
+    payload = {"command": "index-lite run", "warnings": out["warnings"], "next": nxt,
+               "roots": [r.to_json() for r in results], "skipped": out["skipped"]}
+    _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
+
+
+@index_lite_group.command("status")
+@click.option("--root", "root_names", multiple=True, help="Only this root (repeatable)")
+@compact_option
+def index_lite_status(root_names: tuple[str, ...], compact: bool) -> None:
+    """Validate the config and show each root's last run, changed-file counts (from a stat walk)
+    and pending baseline notes. Exit 1 when the config has a problem: a root inside a vault, or a
+    root another registered vault also indexes."""
+    from artmind.index_lite import commands
+    from artmind.index_lite.config import config_path, validate
+
+    vault = _index_lite_vault()
+    roots = _index_lite_roots(root_names)
+    others, warnings = commands.other_vault_roots(vault)
+    problems = validate(roots, own_vault=vault, other_configs=others)
+    missing = [f"{r.name}: {r.path} is not on this machine" for r in roots if not r.path.is_dir()]
+    payload = {"command": "index-lite status", "warnings": warnings + missing, "next": None,
+               "config": str(config_path()), "roots": commands.status_of(roots, vault), "problems": problems}
+    if not roots:
+        payload["next"] = f"add roots to {config_path()}"
+    _echo_json(payload, compact)
+    if problems:
+        raise click.exceptions.Exit(1)
 
 
 @cli.group("insights")

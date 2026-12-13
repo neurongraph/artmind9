@@ -1,0 +1,9 @@
+name: index
+description: Folder indexes written by `artmind index-lite run` (Index/<root>/index.md) — one row per file
+  or project folder outside the vault, with its path, last-modified date and a one-line description of what
+  it is. Kept for search only; no entities are extracted, so questions such as "where is my car insurance
+  policy?" or "which project had the supplier review deck?" are answered by `artmind query vector-text`.
+subject: indexes of files and project folders kept outside the vault
+# Chunks-only domain: `ingest` splits and embeds the index documents and makes no LLM call for the
+# graph. Map `Index/**` to this domain in `.artmind/vault.yaml` to make the indexes searchable.
+graph_extraction: false

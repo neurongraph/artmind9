@@ -143,6 +143,7 @@ export const COMMANDS = {
   stopAdmin: "Stop admin console",
   restartAdmin: "Restart admin console",
   restartServe: "Restart serve",
+  indexFolders: "Index folders",
 } as const;
 
 /** The active note's commands (curation-surfaces spec §3.2). */
@@ -284,3 +285,22 @@ export function withNext(text: string, cl: Checklist): string {
 
 /** The status bar's label when no step is left. */
 export const STATUS_READY = "graph ready";
+
+/** One `index-lite run` result, as the payload's fields this needs. */
+export interface IndexLiteRun {
+  roots: Array<{ root: string; files: number; changed: number; new: number; llm_calls: number; deferred: number }>;
+  skipped: Array<{ root: string; reason: string }>;
+  warnings: string[];
+}
+
+/** What "Index folders" says when it is done (index-lite spec §10). */
+export function indexedText(run: IndexLiteRun): string {
+  if (!run.roots.length && !run.skipped.length) return "No folders to index: add roots to .artmind/index_lite.yaml.";
+  const lines = run.roots.map((r) => {
+    const moved = r.changed + r.new;
+    const head = `${r.root}: ${r.files} indexed, ${moved ? `${moved} changed` : "nothing changed"}`;
+    return r.deferred ? `${head}; ${r.deferred} more wait for the next run` : head;
+  });
+  for (const s of run.skipped) lines.push(`${s.root}: skipped (${s.reason})`);
+  return `Indexed folders.\n${lines.join("\n")}`;
+}

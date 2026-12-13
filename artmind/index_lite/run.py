@@ -310,7 +310,7 @@ def run_root(root: RootConfig, vault: Path, *, dry_run: bool = False, rebuild: b
 
     harvest_plan = None
     if root.mode == "project" and harvest_notes:
-        harvest_plan = harvest.plan(root.path, walked.files, vault, side.harvest)
+        harvest_plan = harvest.plan(root.path, walked.files, vault, side.harvest, dry_run=dry_run)
         result.warnings += [f"{root.name}: {w}" for w in harvest_plan.warnings]
         result.harvest = [{"source": i.source, "target": i.target, "action": i.action, "dest": i.dest}
                           for i in harvest_plan.items if i.action != "skip"]

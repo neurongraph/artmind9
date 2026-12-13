@@ -11,7 +11,7 @@ import { ServeManager, type ServeState, type ServeStop, serveStatusText, serveTe
 import { realServeDeps, registeredServePort } from "./serveDeps";
 import { type ArtmindSettings, mergeSettings } from "./settings";
 import type { PanelTarget } from "./state";
-import { COMMANDS, LABELS, NOTE_COMMANDS } from "./texts";
+import { COMMANDS, type IndexLiteRun, LABELS, NOTE_COMMANDS, failedText, indexedText } from "./texts";
 import { NoteCommands } from "./noteCommands";
 import { HistoryModal, OlderPickerModal } from "./views/noteModals";
 import { Watchers } from "./watchers";
@@ -43,6 +43,7 @@ export default class ArtmindPlugin extends Plugin {
   private admin: AdminConsole | null = null;
   private serve: ServeManager | null = null;
   private serveStatus: HTMLElement | null = null;
+  private cli: ArtmindCli | null = null;
   private notifier = new ObsidianNotifier((target) => void this.openPanel(target));
   private mappings: Mapping[] = [];
   private last: Snapshot | null = null;
@@ -61,6 +62,7 @@ export default class ArtmindPlugin extends Plugin {
 
     const internals = this.app as unknown as AppInternals;
     const cli = new ArtmindCli({ path: this.artmindSettings.artmindPath || "artmind", cwd: root, extraEnv: () => this.serve?.env() ?? {} });
+    this.cli = cli;
     this.serve = new ServeManager(realServeDeps(root, () => cli.path), {
       enabled: () => this.artmindSettings.serveEnabled,
       port: () => registeredServePort(cli, root),
@@ -241,6 +243,19 @@ export default class ArtmindPlugin extends Plugin {
   async serveToggled(): Promise<void> {
     if (this.artmindSettings.serveEnabled) await this.ensureServe();
     else await this.serve?.stop();
+  }
+
+  /** Every configured root (index-lite spec §10): the CLI reads its own config. */
+  private async indexFolders(): Promise<void> {
+    const cli = this.cli;
+    if (!cli) return;
+    this.notifier.show("prompt", "Indexing folders…");
+    const result = await cli.indexFolders();
+    if (!result.ok || !result.json) {
+      this.notifier.show("error", failedText("index the folders", result.error));
+      return;
+    }
+    this.notifier.show("prompt", indexedText(result.json as IndexLiteRun));
   }
 
   private async restartServe(): Promise<void> {
@@ -433,6 +448,7 @@ export default class ArtmindPlugin extends Plugin {
       ["restart-admin-console", COMMANDS.restartAdmin, () => void this.restartAdmin()],
       ["stop-admin-console", COMMANDS.stopAdmin, () => void this.stopAdmin()],
       ["restart-serve", COMMANDS.restartServe, () => void this.restartServe()],
+      ["index-folders", COMMANDS.indexFolders, () => void this.indexFolders()],
     ];
     const active = () => this.app.workspace.getActiveFile()?.path ?? null;
     const n = () => this.notes;

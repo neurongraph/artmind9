@@ -47,6 +47,8 @@ class HarvestItem:
     reason: str | None = None
     sha256: str | None = None   # the source's
     body_sha256: str | None = None
+    mtime: int | None = None
+    size: int | None = None
 
 
 @dataclass
@@ -80,8 +82,11 @@ def _current_body_sha(path: Path) -> str | None:
         return None
 
 
-def plan(root_path: Path, files: list[FileStat], vault: Path, records: dict[str, dict]) -> HarvestPlan:
-    """What a harvest would do for the `.md` files of a walk, writing nothing."""
+def plan(root_path: Path, files: list[FileStat], vault: Path, records: dict[str, dict], *,
+         dry_run: bool = False) -> HarvestPlan:
+    """What a harvest would do for the `.md` files of a walk, writing nothing. On a dry run a
+    stamped note is read for its frontmatter only and never hashed: a note the sidecar already
+    records at the same mtime and size is unchanged, any other is planned."""
     out = HarvestPlan()
     for stat in files:
         if not stat.rel.endswith(".md"):
@@ -103,10 +108,16 @@ def plan(root_path: Path, files: list[FileStat], vault: Path, records: dict[str,
                 f"{stat.rel}: `{FOR_KEY}` must be a path inside the vault, not {meta.get(FOR_KEY)!r}")))
             out.warnings.append(out.items[-1].reason)
             continue
-        sha = sha256_file(path)
         record = records.get(stat.rel) or {}
-        item = HarvestItem(stat.rel, target, "skip", sha256=sha, body_sha256=body_sha(body))
-        if record.get("sha256") == sha and record.get("target") == target:
+        if dry_run:
+            sha = None
+            same = record.get("mtime") == stat.mtime and record.get("size") == stat.size
+        else:
+            sha = sha256_file(path)
+            same = record.get("sha256") == sha
+        item = HarvestItem(stat.rel, target, "skip", sha256=sha, body_sha256=body_sha(body),
+                           mtime=stat.mtime, size=stat.size)
+        if same and record.get("target") == target:
             out.items.append(item)
             continue
         target_path, inbox = vault / target, vault / _inbox_rel(target)
@@ -138,7 +149,8 @@ def apply(root_path: Path, vault: Path, harvest_plan: HarvestPlan, records: dict
             if pointer != raw:
                 note_output._write(vault, lives_rel, pointer)
         records[item.source] = {
-            "source": item.source, "sha256": item.sha256, "target": item.target,
+            "source": item.source, "sha256": item.sha256, "mtime": item.mtime, "size": item.size,
+            "target": item.target,
             # A candidate does not replace the note: the edit check keeps the last body we wrote.
             "body_sha256": item.body_sha256 if item.action != "candidate" else (records.get(item.source) or {}).get("body_sha256"),
             "harvested_at": now,

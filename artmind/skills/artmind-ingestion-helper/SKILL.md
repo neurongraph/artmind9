@@ -706,6 +706,28 @@ as a note beside the binary, and that note is what gets ingested; the binary its
 a document. Re-runs never overwrite a note the user edited: the new text appears as
 `_Inbox/<note> (regenerated).md` to merge by hand. See `docs/ingestion-paths.md`.
 
+### M. Index working folders without a vault (`index-lite`)
+
+A folder that needs only to be *found* (statements, official papers, code projects) does not
+need its own vault: `artmind index-lite` writes a searchable index of it into this vault.
+Give a folder a vault when its *contents* should answer questions (entities, history,
+conflicts); give it an index when "which file is about X, and where is it?" is enough.
+
+Roots go in `.artmind/index_lite.yaml` (`mode: files` describes each file from its content,
+`readme` reads existing READMEs, `project` also writes a generated README block per folder).
+Each root becomes `Index/<name>/index.md`; map `Index/**` to a chunks-only domain (the seeded
+`index` schema) and ingest it like any note.
+
+```bash
+artmind index-lite run --dryRun --compact     # what would be read, described and written
+artmind index-lite run --compact              # describes at most --maxFiles changed files per root
+artmind index-lite status --compact           # roots, last run, files waiting
+artmind ingest sync "Index" --compact         # make the indexes searchable
+```
+
+Re-runs are cheap: unchanged files are not read and cached descriptions are reused. File
+samples and READMEs go to the configured provider; nothing is kept from the conversions.
+
 ---
 
 ## Full Pipeline Reference (happy path)

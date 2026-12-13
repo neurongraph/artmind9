@@ -430,6 +430,12 @@ answers side by side, citing (vault, document). A query naming another vault
 port. Set `federation: false` on an entry in `vaults.yaml` to leave a vault
 out. The end-user chat UI asks only its own vault.
 
+**Indexing folders that are not vaults.** List folders in
+`<vault>/.artmind/index_lite.yaml` and run `artmind index-lite run` (or the
+plugin's "Index folders"): each becomes `Index/<name>/index.md` in the vault,
+searchable once ingested into a chunks-only domain. A `files` root with pdf,
+pptx, docx or xlsx files needs the `[ingest]` extra; `readme` roots do not.
+
 `artmind serve` in a vault that is not registered warns and points at
 `artmind init`; one whose port is already held fails and names
 `vault register --port`.
