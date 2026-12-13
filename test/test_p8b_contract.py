@@ -9,7 +9,7 @@ from artmind import schema_validate as sv
 SCHEMAS = Path(__file__).resolve().parent.parent / "artmind" / "domains" / "schemas"
 ALL = sorted(p.name.removesuffix("_schema.yaml") for p in SCHEMAS.glob("*_schema.yaml"))
 #: Grows with each family task; Task 10 asserts it is ALL.
-DONE = {"research_papers", "banking"}
+DONE = {"research_papers", "banking", "banking.cases", "banking.risk_governance"}
 
 
 @pytest.mark.parametrize("name", sorted(DONE))

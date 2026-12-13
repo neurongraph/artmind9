@@ -29,19 +29,14 @@ entity_types:
     description: A specific observation, issue, gap, strength, or recommendation identified in an internal audit
       — a finding with severity, affected process or area, evidence, and resolution status. Each finding is a separate
       entity. Include both weaknesses (issues requiring remediation) and strengths (confirmed effective controls).
-    type_examples:
-    - critical
-    - high_priority
-    - medium_priority
-    - low_priority
-    - observation
-    - resolved
-    - partial
-    - strength
-    - gap
     properties:
-      severity:
+      priority:
         hint: critical | high | medium | low
+        values:
+        - critical
+        - high
+        - medium
+        - low
       affected_area:
         hint: process or system audited
       finding_summary:
@@ -54,8 +49,12 @@ entity_types:
         hint: what management has committed to do
       remediation_deadline:
         hint: when it must be resolved
-      resolution_status:
-        hint: open | partial | resolved
+      status:
+        hint: open | partially_resolved | resolved
+        values:
+        - open
+        - partially_resolved
+        - resolved
       finding_ref:
         hint: internal reference code
       audit_scope:
@@ -64,69 +63,65 @@ entity_types:
         temporal: valid_from
     relates_to:
       RISK:
-      - identifies_risk_in
-      - associated_with
-      - escalated_due_to
-      - evidence_of
-      - reveals_gap_in
-      ACTION_ITEM:
-      - generates
-      - resolved_by
-      - tracked_by
-      - requires
-      RISK_METRIC:
-      - measured_against
-      - violates
-      - supports
-      - demonstrates
-      AUDIT_FINDING:
-      - related_to
-      - reoccurrence_of
-      - resolved_by
-      - escalated_from
-      CUSTOMER:
-      - identifies_gap_in_customer_controls
-      - affects_customer_population
-      - implicates
+      - name: CONCERNS
+        role: about
       ACCOUNT:
-      - identifies_gap_in_account_controls
-      - found_in_review_of
-      - affects
-      TRANSACTION:
-      - identifies_monitoring_gap_for
-      - relates_to
-      - evidence_from
+      - name: CONCERNS
+        role: about
+      CUSTOMER:
+      - name: CONCERNS
+        role: about
       PRODUCT:
-      - scoped_to
-      - identifies_risk_in
-      - relates_to_product
+      - name: CONCERNS
+        role: about
+      TRANSACTION:
+      - name: CONCERNS
+        role: about
       KYC_VERIFICATION:
-      - identifies_weakness_in
-      - found_gap_in
+      - name: CONCERNS
+        role: about
       AML_SCREENING:
-      - identifies_weakness_in
-      - found_gap_in
+      - name: CONCERNS
+        role: about
       SAR:
-      - measures_compliance_of
-      - identifies_gap_in
+      - name: CONCERNS
+        role: about
       FRAUD_ALERT:
-      - identifies_weakness_in
-      - measures_performance_of
+      - name: CONCERNS
+        role: about
       STANDING_ORDER:
-      - identifies_validation_gap_in
-      - relates_to
-      EMPLOYEE:
-      - identifies_training_gap_for
-      - assigns_accountability_to
+      - name: CONCERNS
+        role: about
+      RISK_METRIC:
+      - name: MEASURED_AGAINST
+        role: about
       DEPARTMENT:
-      - implicates
-      - assigns_remediation_to
-      - owned_by
+      - name: OWNED_BY
+        role: who
+      EMPLOYEE:
+      - name: ACCOUNTABLE
+        role: who
+      AUDIT_FINDING:
+      - name: REOCCURRENCE_OF
+        role: why
     guidance: 'Each distinct audit finding captured as a separate AUDIT_FINDING.
 
       AUDIT_FINDING names describe the finding, not just the section reference.
 
-      AUDIT_FINDING entities include severity, affected_area, resolution_status.'
+      AUDIT_FINDING entities include priority, affected_area, status.
+
+      A finding that repeats an earlier one is linked to it by reoccurrence_of.'
+    types:
+      control_gap:
+        family: gap
+      control_failure:
+        family: gap
+      repeat_finding:
+        family: gap
+      observation:
+        family: observation
+      strength:
+        family: strength
   RISK:
     kind: recurrent
     identity: name
@@ -190,9 +185,8 @@ entity_types:
       - pertains_to_accounts
       - governs_controls_for
       TRANSACTION:
-      - pertains_to_transactions
-      - monitors_for
-      - governs
+      - name: PERTAINS_TO_TRANSACTIONS
+        role: about
       KYC_VERIFICATION:
       - mitigated_by
       - relies_on_effectiveness_of
@@ -214,17 +208,6 @@ entity_types:
     description: A formal decision, approval, rejection, or resolution made by a board committee, audit committee,
       or governance body — documented in meeting minutes or governance reports. Each distinct decision or resolution
       is a separate entity.
-    type_examples:
-    - approval
-    - rejection
-    - deferral
-    - escalation
-    - policy_approval
-    - risk_appetite_approval
-    - budget_decision
-    - charter_amendment
-    - audit_plan_approval
-    - regulatory_response
     properties:
       decision_outcome:
         hint: approved | rejected | deferred | escalated
@@ -246,38 +229,53 @@ entity_types:
         hint: when the decision will be revisited
     relates_to:
       ACTION_ITEM:
-      - generates
-      - requires
-      - assigns
-      - approves
+      - name: CONCERNS
+        role: about
       RISK:
-      - approves_appetite_for
-      - elevates_concern_about
-      - accepts
-      - rejects
+      - name: CONCERNS
+        role: about
       RISK_METRIC:
-      - approves_threshold_for
-      - reviews
-      - sets_target
+      - name: CONCERNS
+        role: about
       REGULATORY_UPDATE:
-      - responds_to
-      - approves_implementation_of
-      - defers_response_to
+      - name: CONCERNS
+        role: about
       AUDIT_FINDING:
-      - reviews
-      - accepts_management_response_for
-      - escalates
+      - name: CONCERNS
+        role: about
       DEPARTMENT:
-      - assigns_ownership_to
-      - holds_accountable
+      - name: DECIDED_BY
+        role: who
       EMPLOYEE:
-      - assigns_accountability_to
+      - name: ACCOUNTABLE
+        role: who
     guidance: 'Each formal committee decision or resolution captured as GOVERNANCE_DECISION.
 
       GOVERNANCE_DECISION entities include decision_outcome, deciding_body, decision_date.
 
       Naming: include the decision outcome and topic. RIGHT:   { "name": "Board Approval of 2026 Risk Appetite Statement"
       }'
+    types:
+      approval:
+        family: outcome
+      rejection:
+        family: outcome
+      deferral:
+        family: outcome
+      policy_approval:
+        family: approval_of
+      risk_appetite_approval:
+        family: approval_of
+      budget_decision:
+        family: approval_of
+      charter_amendment:
+        family: approval_of
+      audit_plan_approval:
+        family: approval_of
+      escalation:
+        family: transition
+      regulatory_response:
+        family: response
   ACTION_ITEM:
     kind: recurrent
     identity: name
@@ -336,7 +334,11 @@ entity_types:
       - aims_to_improve
       - targets_remediation_of
       SAR:
-      - aims_to_improve_compliance_of
+      - name: AIMS_TO_IMPROVE_COMPLIANCE_OF
+        role: about
+      AUDIT_FINDING:
+      - name: RESOLVES
+        role: about
     guidance: 'Each assigned action item with owner and deadline captured as ACTION_ITEM.
 
       ACTION_ITEM entities include action_description, owner, deadline.'
@@ -387,8 +389,8 @@ entity_types:
       - measures_performance_of
       - tracks_compliance_of
       SAR:
-      - measures_timeliness_of
-      - tracks_volume_of
+      - name: TRACKS
+        role: about
       FRAUD_ALERT:
       - measures_detection_rate_of
       - tracks_false_positive_rate_of
@@ -823,7 +825,7 @@ entity_types:
       reversal:
         family: correction
 guidance:
-  relationships: 'All AUDIT_FINDING → ACTION_ITEM remediation links captured.
+  relationships: 'Every ACTION_ITEM that resolves an AUDIT_FINDING linked to it (RESOLVES).
 
     All RISK → RISK_METRIC appetite quantification links captured.
 

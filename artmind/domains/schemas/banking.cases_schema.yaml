@@ -50,21 +50,12 @@ entity_types:
       opened:
         temporal: valid_from
     relates_to:
-      INCIDENT_EVENT:
-      - has_event
-      - timeline_includes
       CUSTOMER_COMPLAINT:
       - has_complaint
       - generates
-      IMPACT_ASSESSMENT:
-      - has_assessment
-      - scoped_by
       REMEDIATION_ACTION:
       - requires
       - gated_by
-      RETENTION_DECISION:
-      - subject_to
-      - has_hold_under
       CUSTOMER:
       - affects
       - concerns
@@ -80,19 +71,13 @@ entity_types:
 
       Naming: use the case ID as given (e.g. "CASE-2026-041") plus a short descriptive title. RIGHT:   { "name":
       "CASE-2026-041 — Customer Data Exposure" }'
+    admit: always
   INCIDENT_EVENT:
     kind: occurrent
     identity: occasion
     description: A discrete, timestamped step in an incident's timeline — a detection, severity classification,
       containment action, forensic referral, reconciliation finding, or escalation — as recorded in an incident
       timeline or log. Extract each timeline row or log entry as its own entity, preserving its date/time.
-    type_examples:
-    - detection
-    - severity_classification
-    - containment_action
-    - forensic_referral
-    - reconciliation_finding
-    - escalation
     properties:
       date_or_time:
         hint: as stated, preserve precision e.g. "2026-07-02 09:18 UTC"
@@ -106,33 +91,54 @@ entity_types:
         hint: what resulted from this step
     relates_to:
       INCIDENT_EVENT:
-      - followed_by
-      - precedes
-      - escalates_to
-      IMPACT_ASSESSMENT:
-      - produces
-      - informs
+      - name: ESCALATED_FROM
+        role: why
       REMEDIATION_ACTION:
-      - leads_to
-      - precedes
+      - name: LEADS_TO
+        role: about
+      PERSON:
+      - name: ACTED_BY
+        role: who
+      TEAM:
+      - name: OWNED_BY
+        role: who
+      SYSTEM:
+      - name: OCCURRED_IN
+        role: where
+      CASE:
+      - name: PART_OF_CASE
+        role: about
     guidance: 'Every timeline row or log entry captured as its own INCIDENT_EVENT with its date/time.
 
-      INCIDENT_EVENT sequence captured with followed_by/precedes where the timeline shows order.
+      The order of events comes from their dates; an escalation links the later event to the earlier one it escalated
+      from.
 
       Naming: name it by what happened, not by its timestamp alone. RIGHT:   { "name": "Service Disabled and Logs
       Preserved" } WRONG:   { "name": "Event at 10:42" }'
+    types:
+      detection:
+        family: discovery
+      severity_classification:
+        family: assessment
+      containment_action:
+        family: response
+      forensic_referral:
+        family: response
+      reconciliation_finding:
+        family: assessment
+      escalation:
+        family: transition
   CUSTOMER_COMPLAINT:
     kind: recurrent
     identity: name
-    description: A customer's expression of dissatisfaction or a formal request — for an impact explanation, compensation,
-      subject access, or erasure — raised in connection with a case. Extract as an entity distinct from the case
-      itself, capturing what the customer is asking for and how it is being handled.
+    description: A customer's expression of dissatisfaction or a formal request — for an impact explanation or compensation
+      — raised in connection with a case. Extract as an entity distinct from the case itself, capturing what the
+      customer is asking for and how it is being handled. A customer's request to exercise a data right (subject
+      access, erasure) is an ACCESS_REQUEST.
     type_examples:
     - data_breach_complaint
     - service_complaint
     - compensation_request
-    - subject_access_request
-    - erasure_request
     properties:
       received_date:
         temporal: valid_from
@@ -141,7 +147,7 @@ entity_types:
       status:
         hint: under_investigation | resolved | escalated
       customer_requests:
-        hint: list, e.g., "impact explanation", "compensation for distress", "subject access", "erasure"
+        hint: list, e.g., "impact explanation", "compensation for distress"
       required_actions:
         hint: list of steps staff must take, e.g., "verify identity", "investigate individual exposure"
       review_required_by:
@@ -153,26 +159,18 @@ entity_types:
       - raised_by
       - concerns
       IMPACT_ASSESSMENT:
-      - references
-      - cites
+      - name: REFERENCES
+        role: about
       RETENTION_DECISION:
-      - informs
-      - triggers
-    guidance: Every distinct customer request (impact explanation, compensation, subject access, erasure) reflected
-      in the CUSTOMER_COMPLAINT.
+      - name: TRIGGERS
+        role: why
+    guidance: Every distinct customer request (impact explanation, compensation) reflected in the CUSTOMER_COMPLAINT.
   IMPACT_ASSESSMENT:
     kind: occurrent
     identity: occasion
     description: A stated finding of how many customers, accounts, or records were affected by an incident, attributed
       to the team that produced it (e.g., Security's initial count vs. Operations' reconciled count). Extract each
-      distinct assessment as its own entity rather than collapsing conflicting counts into one final number — the
-      conflict and its pending reconciliation are themselves facts to preserve.
-    type_examples:
-    - initial_assessment
-    - reconciled_assessment
-    - conflicting_count_assessment
-    - scope_assessment
-    - financial_impact_estimate
+      distinct assessment as its own entity rather than collapsing differing counts into one final number.
     properties:
       assessment_date:
         temporal: valid_from
@@ -187,23 +185,48 @@ entity_types:
       excluded_or_adjusted:
         hint: anything removed or adjusted from a prior count, and why
     relates_to:
+      INCIDENT_EVENT:
+      - name: CAUSED_BY
+        role: why
       IMPACT_ASSESSMENT:
-      - conflicts_with
-      - pending_reconciliation_with
-      - reconciled_against
+      - name: RECONCILED_AGAINST
+        role: about
       CUSTOMER:
-      - quantifies_impact_on
+      - name: QUANTIFIES_IMPACT_ON
+        role: about
       ACCOUNT:
-      - quantifies_impact_on
+      - name: QUANTIFIES_IMPACT_ON
+        role: about
+      PERSON:
+      - name: ACTED_BY
+        role: who
+      TEAM:
+      - name: OWNED_BY
+        role: who
+      SYSTEM:
+      - name: OCCURRED_IN
+        role: where
+      CASE:
+      - name: PART_OF_CASE
+        role: about
     guidance: 'Both Security''s and Operations'' counts captured as separate IMPACT_ASSESSMENT entities, neither
       dropped nor merged.
 
       IMPACT_ASSESSMENT entities include source_team, count, and reconciliation_status.
 
-      Every pair of conflicting IMPACT_ASSESSMENT entities linked by conflicts_with or pending_reconciliation_with.
+      An assessment that reconciles an earlier one is linked to it by reconciled_against.
 
       Naming: include the attributing team in the name. RIGHT:   { "name": "Security Initial Assessment — 120 Potentially
       Affected Customers" }'
+    types:
+      initial_assessment:
+        family: assessment
+      reconciled_assessment:
+        family: assessment
+      scope_assessment:
+        family: assessment
+      financial_impact_estimate:
+        family: assessment
   REMEDIATION_ACTION:
     kind: recurrent
     identity: name
@@ -236,17 +259,10 @@ entity_types:
   RETENTION_DECISION:
     kind: occurrent
     identity: occasion
-    description: A data protection officer's or compliance owner's ruling on whether specific data linked to a case
-      may be suppressed, restricted, retained, or erased — including any active legal or regulatory hold and its
-      scheduled review date. Extract the decision as one entity; the individual data categories it rules on belong
-      in its properties, not as separate entities.
-    type_examples:
-    - legal_hold
-    - regulatory_hold
-    - erasure_denial
-    - partial_erasure
-    - suppression_decision
-    - hold_review
+    description: A data protection officer's or compliance owner's ruling on whether one category of data linked
+      to a case may be suppressed, restricted, retained, or erased — including any active legal or regulatory hold
+      and its scheduled review date. Extract one decision per ruling (per data category); a decision table with
+      several rows is several RETENTION_DECISION entities.
     properties:
       decision_date:
         temporal: valid_from
@@ -254,26 +270,97 @@ entity_types:
         hint: e.g., Data Protection Officer
       hold_status:
         hint: active_legal_hold | active_regulatory_hold | no_hold
-      data_category_actions:
-        hint: 'map of data category to action, e.g., "marketing preferences: suppress immediately", "AML/KYC evidence:
-          retain under regulatory obligation"'
+      data_category:
+        hint: the one data category this ruling covers, e.g., "marketing preferences", "AML/KYC evidence"
+      action:
+        hint: what is decided for that category
+        values:
+        - retain
+        - erase
+        - suppress
+        - restrict
+      basis:
+        hint: the stated reason or obligation for the ruling
       review_date: {}
       erasure_outcome:
         hint: not_approved_while_hold_active | partially_approved | approved — never record as a permanent denial
           unless the document says so
     relates_to:
       CUSTOMER:
-      - rules_on_request_of
-      - concerns
+      - name: CONCERNS
+        role: about
       AML_SCREENING:
-      - retains_evidence_for
+      - name: RETAINS_EVIDENCE_FOR
+        role: about
       SAR:
-      - retains_evidence_for
+      - name: RETAINS_EVIDENCE_FOR
+        role: about
       TRANSACTION:
-      - retains_evidence_of
-    guidance: 'RETENTION_DECISION captures the hold status and review date, not just the outcome.
+      - name: RETAINS_EVIDENCE_FOR
+        role: about
+      ACCESS_REQUEST:
+      - name: RULES_ON
+        role: why
+      PERSON:
+      - name: ACTED_BY
+        role: who
+      TEAM:
+      - name: OWNED_BY
+        role: who
+      SYSTEM:
+      - name: OCCURRED_IN
+        role: where
+      CASE:
+      - name: PART_OF_CASE
+        role: about
+    guidance: 'One RETENTION_DECISION per ruling (per data category), never one map of categories to actions.
 
-      RETENTION_DECISION entities include hold_status and review_date.'
+      RETENTION_DECISION captures the hold status and review date, not just the outcome.
+
+      RETENTION_DECISION entities include data_category, action, hold_status and review_date.'
+    types:
+      legal_hold:
+        family: hold
+      regulatory_hold:
+        family: hold
+      erasure_denial:
+        family: erasure
+      partial_erasure:
+        family: erasure
+      suppression_decision:
+        family: erasure
+      hold_review:
+        family: review
+  ACCESS_REQUEST:
+    kind: occurrent
+    identity: occasion
+    description: A customer's request to exercise a data right — to see, erase, correct or restrict the data the
+      bank holds on them — with the date it was received and the deadline for answering it.
+    properties:
+      received_on:
+        hint: date the request was received
+        temporal: valid_from
+      deadline:
+        hint: date by which the bank must answer
+        temporal: due
+    types:
+      subject_access:
+        family: data_right
+      erasure:
+        family: data_right
+      rectification:
+        family: data_right
+      restriction:
+        family: data_right
+    relates_to:
+      CASE:
+      - name: PART_OF_CASE
+        role: about
+    guidance: 'Each request to exercise a data right captured as its own ACCESS_REQUEST, linked to the customer
+      who made it and to the case it belongs to.
+
+      Naming: name the right and the case, not the date. RIGHT:   { "name": "Erasure Request for CASE-2026-041"
+      }'
   ACCOUNT:
     kind: recurrent
     identity: name
@@ -450,6 +537,9 @@ entity_types:
       TRANSACTION:
       - name: MAKES
         role: who
+      ACCESS_REQUEST:
+      - name: MAKES_REQUEST
+        role: who
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
@@ -595,8 +685,36 @@ entity_types:
         family: charge
       reversal:
         family: correction
+  PERSON:
+    kind: recurrent
+    identity: name
+    admit: always
+    description: A named person or named role-holder (e.g. Data Protection Officer, Incident Commander) who acts
+      in a case.
+    types:
+    - staff_role
+    - named_person
+  TEAM:
+    kind: recurrent
+    identity: name
+    admit: always
+    description: A bank team or function that acts in a case (Security, Operations, Complaints, Legal).
+    types:
+    - team
+    - function
+  SYSTEM:
+    kind: recurrent
+    identity: name
+    admit: always
+    description: A named system, service or environment where something in a case happened (an export service, a
+      CRM).
+    types:
+    - application
+    - service
+    - environment
 guidance:
-  relationships: 'All CASE → INCIDENT_EVENT, CASE → CUSTOMER_COMPLAINT, CASE → IMPACT_ASSESSMENT, CASE → REMEDIATION_ACTION,
-    and CASE → RETENTION_DECISION links captured.
+  relationships: 'Every INCIDENT_EVENT, IMPACT_ASSESSMENT, RETENTION_DECISION and ACCESS_REQUEST linked to its CASE
+    (PART_OF_CASE); CASE → CUSTOMER_COMPLAINT and CASE → REMEDIATION_ACTION links captured.
 
-    RETENTION_DECISION linked to the evidence classes it retains (AML_SCREENING, SAR, TRANSACTION) when named.'
+    RETENTION_DECISION linked to the evidence classes it retains (AML_SCREENING, SAR, TRANSACTION) when named, and
+    to the ACCESS_REQUEST it rules on.'
