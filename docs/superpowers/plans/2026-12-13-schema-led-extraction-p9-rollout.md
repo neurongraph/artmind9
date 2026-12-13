@@ -34,7 +34,12 @@ and refuses writes, naming its v2 vault. P9 ends when brain01 is cut over (user,
 4. **Same-as seeding is built:** v1 name-class same-as merges and aliases become v2 vocabulary
    entries, matched by name and class, not by id. Decisions on occasion or part entities are dropped
    (spec §12).
-5. From P8: v1 vaults keep querying; their schemas are ported in the v2 vault, never in v1.
+5. **Vocabulary seeding details (user, 2026-12-13):** carried-over entries are `accepted` (already
+   reviewed in v1); preprocess `name_corrections` stay config (copied with `domains/plan/`), not
+   vocabulary entries; order is seed first, then `vocabulary propose` adds only what is new.
+   v1 `same_as.yaml` groups are `{canonical, members}` of `name|CLASS|domain` keys (banking_corpus 407,
+   brain01 159, all `merge`), so names are read straight from the keys: no id matching.
+6. From P8: v1 vaults keep querying; their schemas are ported in the v2 vault, never in v1.
 
 ## Privacy
 
