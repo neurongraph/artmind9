@@ -162,6 +162,36 @@ def _parse_questions(text: str) -> list[dict]:
     return rows
 
 
+def question_sections(text: str) -> dict[str, str]:
+    """Question text (whitespace and case folded) -> the section it sits under in a questions file.
+
+    Only for the heading-and-label shape (strategy 1 of ``_parse_questions``): a question is a heading whose
+    body has a ``**Question:**`` label; its section is the nearest earlier heading of a shallower level that
+    holds no question itself (``# Section`` over ``## Q01``; a ``## Section`` heading with no question also groups
+    the ``## Q01`` headings after it). A question
+    with no such heading, and every question of another file shape, is under ``(all)``.
+    """
+    text = text.replace("\r\n", "\n")
+    matches = list(_HEADING_RE.finditer(text))
+    out: dict[str, str] = {}
+    section_at: dict[int, str] = {}   # heading level -> latest non-question heading title
+    for i, m in enumerate(matches):
+        level, title = len(m.group(1)), m.group(2).strip()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        question = _extract_labelled(text[m.end():end].strip(), _QUESTION_LABEL_RE, [_EVAL_LABEL_RE])
+        if question is None:
+            section_at = {lv: t for lv, t in section_at.items() if lv < level}
+            section_at[level] = title
+            continue
+        above = [lv for lv in section_at if lv <= level]
+        section = section_at[max(above)] if above else "(all)"
+        out.setdefault(" ".join(question.casefold().split()), section)
+    if not out:
+        for q in _parse_questions(text):
+            out.setdefault(" ".join(q["question"].casefold().split()), "(all)")
+    return out
+
+
 def _parse_questions_file(path: str | Path) -> list[dict]:
     return _parse_questions(Path(path).read_text(encoding="utf-8"))
 
@@ -540,3 +570,8 @@ async def _run_benchmark(run_id: str) -> None:
         _update_benchmark_run(run_id, processed_count=seq)
 
     _update_benchmark_run(run_id, status="completed", completed_at=datetime.now().isoformat())
+
+
+def run_headless(run_id: str) -> None:
+    """Run one created benchmark run to the end, as the admin console does (``artmind benchmark run``'s seam)."""
+    asyncio.run(_run_benchmark(run_id))

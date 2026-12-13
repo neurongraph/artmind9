@@ -375,7 +375,7 @@ click.rich_click.COMMAND_GROUPS = {
         {"name": "Domains", "commands": ["domains"]},
         {"name": "Ingestion", "commands": ["ingest", "preprocess", "extraction"]},
         {"name": "Structured store", "commands": ["db", "mart"]},
-        {"name": "Query", "commands": ["query", "catalogue", "retrieval", "views", "insights", "topic", "traces", "review"]},
+        {"name": "Query", "commands": ["query", "catalogue", "retrieval", "benchmark", "views", "insights", "topic", "traces", "review"]},
         {"name": "Documents", "commands": ["docs"]},
         {"name": "Projection", "commands": ["projection"]},
         {"name": "Curation", "commands": ["sameas", "vocabulary"]},
@@ -437,6 +437,9 @@ click.rich_click.COMMAND_GROUPS = {
     ],
     "artmind extraction": [
         {"name": "Extraction check", "commands": ["drops", "check"]},
+    ],
+    "artmind benchmark": [
+        {"name": "Benchmark runs", "commands": ["run", "list"]},
     ],
     "artmind retrieval": [
         {"name": "Retrieval eval", "commands": ["labels", "eval"]},
@@ -6327,6 +6330,8 @@ def traces_stats(domain, since, by, compact) -> None:
 @traces_group.command("compare")
 @click.option("--baseline", "baseline", required=True,
               help="Two or more classic benchmark run ids (or unique prefixes), comma-separated")
+@click.option("--baselineVault", "baseline_vault", type=click.Path(path_type=Path, file_okay=False), default=None,
+              help="Read the --baseline runs from this other vault's registry (read-only); --variant stays in this vault")
 @click.option("--variant", "variant", default=None, help="A run to judge against every baseline run")
 @click.option("--questions", "questions_file", type=click.Path(path_type=Path, exists=True), default=None,
               help="Questions file whose evaluation comments (tiered expected answers) replace the ones stored with the runs")
@@ -6337,12 +6342,17 @@ def traces_stats(domain, since, by, compact) -> None:
 @click.option("--labels", "labels_file", type=click.Path(path_type=Path), default=None,
               help="Labels file for answer reach (default: <vault>/benchmarking/plan_labels.yaml when present)")
 @compact_option
-def traces_compare(baseline, variant, questions_file, use_judge, use_grade, allow_judge, model, labels_file,
+def traces_compare(baseline, baseline_vault, variant, questions_file, use_judge, use_grade, allow_judge, model, labels_file,
                    compact) -> None:
     """Compare classic baseline runs, and optionally a variant, on the same questions (spec 2026-11-08 §3).
 
-    Prints measures, the band, grades and the variant gate. Questions, answers and reasons never reach stdout;
-    they go to <ARTMIND_HOME>/logs/compare-*.json (private).
+    Prints measures, the band, grades, the variant gate and `sections` (answers by grade band, or by rating
+    without --grade, per section of the questions file: the heading above its questions, else `(all)`).
+    Questions, answers and reasons never reach stdout; they go to <ARTMIND_HOME>/logs/compare-*.json (private).
+
+    --baselineVault PATH reads the baseline runs from another vault's registry, read-only; pairs are still
+    matched by question text. Judge and grader caches stay in this vault. A baseline registry with no trace
+    tables yields answers only, with a warning.
     """
     from artmind import benchmark
     from artmind.traces import compare as cmp
@@ -6359,8 +6369,20 @@ def traces_compare(baseline, variant, questions_file, use_judge, use_grade, allo
     if questions_file is not None:
         expected = {q["question"]: q["eval_comment"] for q in benchmark._parse_questions_file(questions_file)
                     if q.get("eval_comment")}
+    load_warnings: list[str] = []
     try:
-        runs = cmp.load_runs(refs + ([variant] if variant else []))
+        if baseline_vault is not None:
+            from artmind import vault as vault_mod
+
+            root = Path(baseline_vault).expanduser()
+            if not vault_mod.is_vault(root):
+                raise click.ClickException(f"--baselineVault {root} is not an artmind vault")
+            db_path = vault_mod.VaultLayout(root).registry_db
+            runs = cmp.load_runs(refs, db_path=db_path, warnings=load_warnings)
+            if variant:
+                runs += cmp.load_runs([variant])
+        else:
+            runs = cmp.load_runs(refs + ([variant] if variant else []))
     except cmp.CompareError as exc:
         raise click.ClickException(str(exc)) from exc
     base, var = runs[:len(refs)], (runs[-1] if variant else None)
@@ -6369,7 +6391,7 @@ def traces_compare(baseline, variant, questions_file, use_judge, use_grade, allo
     out = {"runs": [r.run_id for r in runs], "measures": measures, "band": None, "grades": None, "variant": None,
            "flagged": None, "model": None, "detail_file": None}
     detail: dict = {"runs": out["runs"], "pairs": {}, "grades": {}}
-    out["warnings"] = []
+    out["warnings"] = list(load_warnings)
     llm = chosen = None
     if use_judge or use_grade:
         from artmind.traces import judge
@@ -6475,6 +6497,7 @@ def traces_compare(baseline, variant, questions_file, use_judge, use_grade, allo
                               "gate": gate_out}
     if use_grade:
         flagged |= {q["qid"] for rows in detail["grades"].values() for q in rows if q["grade"] == "wrong"}
+    out["sections"] = _compare_sections(uruns, ubase, uvar, questions_file, detail, out["warnings"])
     # Spec 2026-11-10 §10: a turn that ran a topic plan matching its question is flagged (a fact).
     from artmind.traces import topic_flags
 
@@ -6491,6 +6514,53 @@ def traces_compare(baseline, variant, questions_file, use_judge, use_grade, allo
         out["flagged"] = sorted(q for q in flagged if q)
         out["detail_file"] = str(_write_compare_detail(detail))
     _echo_json(out, compact)
+
+
+def _compare_sections(uruns, ubase, uvar, questions_file, detail, warnings) -> list[dict]:
+    """Per section of the questions file: question count and answers by band for the baseline runs (summed) and
+    the variant. Bands are the grades when `--grade` ran, else the stored ratings. Counts and section titles
+    only. The file is `--questions`, else the variant run's `source_path` when readable, else one `(all)`."""
+    from artmind import benchmark
+    from artmind.traces import compare as cmp
+
+    path = questions_file
+    if path is None and uvar is not None and uvar.source_path:
+        path = Path(uvar.source_path)
+    sections_of: dict[str, str] = {}
+    if path is not None and Path(path).is_file():
+        try:
+            sections_of = benchmark.question_sections(Path(path).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            warnings.append("the questions file could not be read: sections are not split")
+    graded = {rid: {r["seq"]: r["grade"] for r in rows} for rid, rows in (detail.get("grades") or {}).items()}
+    bands = ("correct", "partial", "wrong", "ungraded") if graded else ("good", "partial", "wrong", "unrated")
+
+    def band_of(run, seq):
+        if graded:
+            return graded.get(run.run_id, {}).get(seq, "ungraded")
+        r = run.answers[seq].rating
+        return r if r in bands else "unrated"
+
+    def tally(runs):
+        table: dict[str, dict] = {}
+        for run in runs:
+            for seq, q in run.questions.items():
+                sec = sections_of.get(cmp._norm_q(q["question"]), "(all)" if not sections_of else "(not in file)")
+                row = table.setdefault(sec, {b: 0 for b in bands})
+                row[band_of(run, seq)] += 1
+        return table
+
+    base_t, var_t = tally(ubase), tally([uvar] if uvar is not None else [])
+    asked: dict[str, set] = {}
+    for run in uruns:
+        for q in run.questions.values():
+            k = cmp._norm_q(q["question"])
+            asked.setdefault(sections_of.get(k, "(all)" if not sections_of else "(not in file)"), set()).add(k)
+    order = list(dict.fromkeys([*sections_of.values(), *asked]))
+    return [{"section": sec, "questions": len(asked.get(sec, ())),
+             "baseline": base_t.get(sec, {b: 0 for b in bands}),
+             "variant": var_t.get(sec) if uvar is not None else None}
+            for sec in order if sec in asked]
 
 
 def _compare_labels(labels_file):
@@ -6874,6 +6944,117 @@ def review_verify(review_id, run_id, backend, compact) -> None:
     except dz.DossierError as exc:
         raise click.ClickException(str(exc)) from exc
     _echo_json(result, compact)
+
+
+@cli.group("benchmark")
+def benchmark_group() -> None:
+    """Run and list question benchmarks headlessly: the same agent the admin console runs.
+
+    Not proxied. A run asks every question of a questions file (`## Qnnn` headings with
+    `**Question:**` and `**Evaluation comment:**`) of the query agent and records answers and traces in this
+    vault's registry; compare runs with `artmind traces compare`. Runs make LLM calls and send the questions
+    to the configured provider.
+    """
+
+
+@benchmark_group.command("run")
+@click.option("--questions", "questions_file", required=True, type=click.Path(path_type=Path, dir_okay=False),
+              help="Questions file (the admin console's format)")
+@click.option("--runs", "runs", type=click.IntRange(1, 5), default=1, show_default=True,
+              help="How many runs of the same questions, one after another")
+@click.option("--domain", "domain", default=None, help="Domain hint put in front of every question")
+@click.option("--contract", "contract", default="classic", show_default=True,
+              help="Query skill variant: classic, or X for the artmind-query-X skill")
+@click.option("--backend", "backend", type=click.Choice(["claude-sdk", "acp"]), default="claude-sdk",
+              show_default=True, help="Agent backend (the admin console's default is claude-sdk)")
+@click.option("--name", "name", default=None, help="Label stored with each run")
+@dry_run_option("Parse the file and report the agent turns it would take; create no run, call no agent")
+@compact_option
+def benchmark_run(questions_file, runs, domain, contract, backend, name, dry_run, compact) -> None:
+    """Create N runs of a questions file and run them one after another (same agent as the admin console).
+
+    Refuses while any benchmark run of this vault is queued or processing. Prints each run's id, status and
+    totals; compare with `artmind traces compare --baseline A,B --variant V`. Each question is one agent turn
+    (several LLM calls and query commands); --dryRun reports turns, with no cost estimate.
+    """
+    _setup_logger()
+    from artmind import benchmark
+    from artmind.cli_conventions import Change, Effect, with_effect
+    from artmind.webui.profiles import BENCHMARK_PROFILE, require_skill, with_contract
+
+    if not questions_file.is_file():
+        raise click.ClickException(f"Not a file: {questions_file}")
+    questions = benchmark._parse_questions_file(questions_file)
+    if not questions:
+        raise click.ClickException(f"No questions parsed from {questions_file}")
+    try:
+        require_skill(with_contract(BENCHMARK_PROFILE, contract))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    active = benchmark._fetch_active_benchmark_runs()
+    if active and not dry_run:
+        raise click.ClickException(
+            f"{len(active)} benchmark run(s) of this vault are queued or running "
+            f"({', '.join(r['run_id'][:8] for r in active)}); wait for them, or cancel them in the admin console")
+    turns = len(questions) * runs
+    effect = Effect(
+        summary=f"Run {len(questions)} question(s) {runs} time(s): {turns} agent turn(s) on {backend}, contract {contract}.",
+        changes=[Change("benchmark_run", runs, [questions_file.name])],
+        llm_calls=turns, llm_model=os.environ.get("ARTMIND_SDK_MODEL") or None, est_cost_usd=None,
+        reversible=False, travels=False, records=["benchmark_runs", "benchmark_questions", "trace_turns"])
+    result: dict = {"questions": len(questions), "runs_requested": runs, "contract": contract, "backend": backend,
+                    "active_runs": [r["run_id"] for r in active],
+                    "note": "llm.calls counts agent turns (each makes several LLM calls); est_cost_usd is null: "
+                            "no estimator exists for an agent turn"}
+    if dry_run:
+        _echo_json(with_effect(result, effect, dry_run=True), compact)
+        return
+    run_ids: list[str] = []
+    rows: list[dict] = []
+    try:
+        for i in range(runs):
+            run_id = benchmark._create_benchmark_run(
+                source_path=str(questions_file.resolve()), questions=questions, domain_hint=domain,
+                backend=backend, name=name, contract=contract)
+            run_ids.append(run_id)
+            click.echo(f"artmind: benchmark run {i + 1}/{runs} {run_id}", err=True)
+            benchmark.run_headless(run_id)
+            rows.append(_benchmark_run_row(benchmark._get_benchmark_run(run_id)))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+    except Exception as exc:
+        raise click.ClickException(f"run {run_ids[-1] if run_ids else '-'} failed: {exc} "
+                                   f"(runs created so far: {', '.join(run_ids) or 'none'})") from exc
+    _echo_json(with_effect({**result, "run_ids": run_ids, "runs": rows}, effect), compact)
+
+
+def _benchmark_run_row(run: dict | None) -> dict:
+    run = run or {}
+    qs = run.get("questions") or []
+    return {"run_id": run.get("run_id"), "status": run.get("status"), "question_count": run.get("question_count"),
+            "processed_count": run.get("processed_count"),
+            "duration_s": round(sum(q["duration_s"] or 0 for q in qs), 1),
+            "cost_usd": round(sum(q["cost_usd"] or 0 for q in qs), 4)}
+
+
+@benchmark_group.command("list")
+@click.option("--limit", "limit", type=click.IntRange(1, 500), default=20, show_default=True,
+              help="Most recent runs to show")
+@compact_option
+def benchmark_list(limit, compact) -> None:
+    """List this vault's benchmark runs, newest first (read-only)."""
+    from artmind import benchmark
+    from artmind.db import _get_db
+
+    conn = _get_db()
+    try:
+        total = conn.execute("SELECT COUNT(*) FROM benchmark_runs").fetchone()[0]
+        cols = ("run_id", "name", "queued_at", "status", "question_count", "processed_count", "contract", "backend")
+        rows = [dict(zip(cols, r)) for r in conn.execute(
+            f"SELECT {', '.join(cols)} FROM benchmark_runs ORDER BY queued_at DESC LIMIT ?", (limit,))]
+    finally:
+        conn.close()
+    _echo_json({"rows": rows, "rows_total": total, "truncated": total > len(rows)}, compact)
 
 
 @cli.group("retrieval")

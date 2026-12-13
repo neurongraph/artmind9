@@ -62,8 +62,35 @@ def _resolve(conn, ref: str) -> str:
     raise CompareError(f"no benchmark run {ref!r}" if not rows else f"run id {ref!r} is ambiguous")
 
 
-def load_runs(refs) -> list[Run]:
-    conn = store._connect()
+def connect_readonly(db_path):
+    """A read-only connection to another vault's registry DB (`mode=ro`: never created, never written)."""
+    import sqlite3
+    from pathlib import Path
+
+    path = Path(db_path)
+    if not path.is_file():
+        raise CompareError(f"no registry database at {path}")
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _trace_tables_present(conn) -> bool:
+    have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return {"trace_feedback", "trace_spans"} <= have
+
+
+def load_runs(refs, *, db_path=None, warnings: list | None = None) -> list[Run]:
+    """Runs by id or unique prefix. `db_path` reads them (read-only) from another vault's registry; a registry
+    without the trace tables (an older vault) still yields answers, with no ratings, spans or document
+    references, and a warning."""
+    conn = connect_readonly(db_path) if db_path is not None else store._connect()
+    with_traces = True
+    if db_path is not None and not _trace_tables_present(conn):
+        with_traces = False
+        if warnings is not None:
+            warnings.append("the baseline vault's registry has no trace tables: its runs carry answers only "
+                            "(no ratings, commands or document references)")
     try:
         out = []
         for ref in refs:
@@ -77,7 +104,7 @@ def load_runs(refs) -> list[Run]:
                 run.questions[seq] = {"qid": q[1], "title": q[2], "question": q[3], "eval_comment": q[4]}
                 tid = q[6]
                 rating, commands, docs, refs = None, 0, (), ()
-                if tid:
+                if tid and with_traces:
                     fb = conn.execute("SELECT rating FROM trace_feedback WHERE trace_id = ? ORDER BY id DESC LIMIT 1",
                                       (tid,)).fetchone()
                     rating = fb[0] if fb else None
