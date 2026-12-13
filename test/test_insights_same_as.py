@@ -188,8 +188,15 @@ def test_same_relation_to_the_anchor_agrees():
     assert (f.stats["agree"], f.stats["disagree"]) == (1, 0)
 
 
-def test_different_relations_to_the_anchor_disagree():
+def test_different_kin_relations_to_the_anchor_disagree():
     agreeing = _anchor_pair("spouse_of", "spouse_of")
-    f = _anchor_pair("spouse_of", "colleague_of")
+    f = _anchor_pair("spouse_of", "child_of")
     assert (f.stats["agree"], f.stats["disagree"]) == (0, 1)
     assert f.score < 0.5 < agreeing.score
+
+
+def test_relations_to_the_anchor_compare_as_sets():
+    f = _anchor_pair("friend_of", "colleague_of, friend_of")   # one shared relation agrees
+    assert (f.stats["agree"], f.stats["disagree"]) == (1, 0)
+    f = _anchor_pair("friend_of", "worries_about")             # different, but not kin: no signal
+    assert (f.stats["agree"], f.stats["disagree"]) == (0, 0)

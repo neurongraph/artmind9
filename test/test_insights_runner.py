@@ -350,6 +350,26 @@ def test_anchor_relations_become_relationship_to_anchor():
     assert anchor_relation_props([], schema) == {}
 
 
+
+def test_relation_to_the_anchor_is_read_from_the_other_side():
+    """`anchor PARENT_OF x` makes x the anchor's child; `x SPOUSE_OF anchor` is taken as it is; an
+    asymmetric verb with no inverse keeps its direction; two anchors give no key."""
+    from artmind.insights.runner import anchor_relation_props
+    out = [{"rel": "PARENT_OF", "_id": "kid", "cls": "PERSON"}, {"rel": "WORRIES_ABOUT", "_id": "pal", "cls": "PERSON"}]
+    inbound = [{"rel": "SPOUSE_OF", "_id": "wife", "cls": "PERSON"}, {"rel": "MENTORS", "_id": "pal", "cls": "PERSON"}]
+    assert anchor_relation_props(out, {}, inbound) == {("PERSON", "relationship_to_anchor"): {
+        "kid": "child_of", "pal": "anchor worries_about, mentors", "wife": "spouse_of"}}
+    assert anchor_relation_props(out, {}, inbound, anchors=2) == {}
+
+
+def test_inbound_relations_are_projected_for_one_anchor_only():
+    from artmind.insights.runner import load_anchor_inbound
+    proj = FakeProjector({"anchor_inbound": [{"rel": "SPOUSE_OF", "_id": "w", "cls": "PERSON"}]})
+    assert load_anchor_inbound(proj, [{"_id": "me"}]) == [{"rel": "SPOUSE_OF", "_id": "w", "cls": "PERSON"}]
+    assert proj.calls == [("anchor_inbound", {"anchors": ["me"]})]
+    assert load_anchor_inbound(FakeProjector({}), [{"_id": "a"}, {"_id": "b"}]) == []
+
+
 def test_refresh_feeds_anchor_relations_to_entity_props(env, monkeypatch):
     seen = {}
     real = runner.run_detectors
@@ -363,3 +383,14 @@ def test_refresh_feeds_anchor_relations_to_entity_props(env, monkeypatch):
                                    "days": ["2023-01-01"]}]
     _refresh_tables(tables, force=True)
     assert seen["ctx"].entity_props[("PERSON", "relationship_to_anchor")] == {"a1": "spouse_of"}
+
+
+
+def test_a_changed_relation_to_the_anchor_is_not_up_to_date(env):
+    tables = _tables()
+    tables["anchor_relations"] = [{"rel": "FRIEND_OF", "_id": "a1", "name": "A1", "cls": "PERSON", "type": None,
+                                   "days": ["2023-01-01"]}]
+    assert _refresh_tables(tables)["status"] == "written"
+    assert _refresh_tables(tables)["status"] == "up_to_date"
+    tables["anchor_relations"] = [{**tables["anchor_relations"][0], "rel": "SPOUSE_OF"}]
+    assert _refresh_tables(tables)["status"] == "written"

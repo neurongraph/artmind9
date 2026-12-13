@@ -128,8 +128,8 @@ def _circle_input(c: dict, ctx) -> dict:
             info["type"] = e.type
         for p in rel_props:
             v = ctx.entity_props[(c["class"], p)].get(m)
-            if v:
-                info["relationship"] = v
+            if v and not (p == "relationship_to_anchor" and "relationship" in info):
+                info["relationship"] = v  # the v1 property wins over the relation read from the graph
         members.append(info)
     days = {d for m in c["members"] if m in by_id for d in by_id[m].days}
     shared = Counter()

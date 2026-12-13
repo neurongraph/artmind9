@@ -90,10 +90,12 @@ def test_phase_two_projections_take_their_params():
     rec = Recorder(rows=[])
     p = Projector(["demo"], session_factory=rec.factory())
     p.rows("anchor_relations", anchors=["me"])
+    p.rows("anchor_inbound", anchors=["me"])
     p.rows("entity_property", cls="PLAN", prop="status")
     p.rows("entity_edges")
     params = [call[1] for call in rec.calls]
     assert params == [
+        {"anchors": ["me"], "domains": ["demo"], "skip_classes": []},
         {"anchors": ["me"], "domains": ["demo"], "skip_classes": []},
         {"cls": "PLAN", "prop": "status", "domains": ["demo"]},
         {"domains": ["demo"], "skip_classes": []},

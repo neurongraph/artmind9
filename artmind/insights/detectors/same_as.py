@@ -31,6 +31,9 @@ from artmind.insights.model import Finding
 from artmind.insights.stats import days_between, levenshtein
 from artmind.schema_validate import declares_roles, identity_tools_apply, role_classes
 
+#: Relations to the anchor that say who someone is; two different ones mean two people.
+KIN_RELATIONS = frozenset({"spouse_of", "partner_of", "sibling_of", "parent_of", "child_of"})
+
 ALIASES_FILE = Path(__file__).resolve().parent.parent / "aliases.yaml"
 _PUNCT = re.compile(r"[^\w\s]")
 MAX_TOKEN_BUCKET = 50   # a token shared by more entities than this ("office") is not a signal
@@ -205,8 +208,6 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
     rows = ctx.members(cls, floor=cfg.get("min_days", 1))
     by_id = {e._id: e for e in rows}
     props = [p for p in sorted(ctx.profile.classes[cls].properties) if p.startswith("relationship_to")]
-    if (cls, "relationship_to_anchor") in ctx.entity_props and "relationship_to_anchor" not in props:
-        props.append("relationship_to_anchor")  # the anchor's stated relation, read from the relationship (P8b)
     if declares_roles(ctx.schema or {}):
         kinship_ok = cls in role_classes(ctx.schema, "who") or bool(props)
     else:
@@ -237,6 +238,13 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
                     agree += 1
                 else:
                     disagree += 1
+        ra = ctx.entity_props.get((cls, "relationship_to_anchor"), {})
+        if a in ra and b in ra:  # sets of relations: shared one agrees, different kin disagrees
+            sa, sb = (set(ra[x].split(", ")) for x in (a, b))
+            if sa & sb:
+                agree += 1
+            elif sa & KIN_RELATIONS and sb & KIN_RELATIONS:
+                disagree += 1
         z = (-2.0 + 2.5 * strength + 2.0 * nb - 1.5 * min(1.0, co / 2) + 0.5 * overlap
              + 0.6 * min(agree, 2) - 0.8 * min(disagree, 2))
         score = round(1 / (1 + math.exp(-z)), 4)

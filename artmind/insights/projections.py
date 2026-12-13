@@ -69,6 +69,15 @@ WITH r.rel_type AS rel, t, collect(DISTINCT o._doc_valid_from) AS days
 RETURN rel AS rel, t._id AS _id, t.name AS name, t.entity_class AS cls, t.type AS type, days AS days
 ORDER BY rel, _id
 """,
+    # Relations stated toward the anchor (`PERSON -[SPOUSE_OF]-> narrator`), the other direction of
+    # anchor_relations; read only for `relationship_to_anchor` (P8b).
+    "anchor_inbound": """
+MATCH (t:Entity)-[:AGGREGATES]->(:Observation)-[r:ASSERTS_RELATION]->(:Observation)<-[:AGGREGATES]-(e:Entity)
+WHERE e._id IN $anchors AND e._domain IN $domains AND t._domain IN $domains
+  AND NOT coalesce(t.entity_class, '') IN $skip_classes AND %(stated_r)s
+RETURN DISTINCT r.rel_type AS rel, t._id AS _id, t.entity_class AS cls
+ORDER BY rel, _id
+""",
     # The anchor's occasions of the transition family's classes, joined by a stated `who` edge
     # (either direction); the occasion's own `_valid_from` dates the event. Types are matched in Python.
     "anchor_occasions": """

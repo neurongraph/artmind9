@@ -172,18 +172,50 @@ def load_anchor_relations(projector, anchors: list[dict]) -> list[dict]:
     return out
 
 
-def anchor_relation_props(anchor_relations: list[dict], schema: dict | None) -> dict:
-    """`(cls, "relationship_to_anchor") -> {_id: "rel_a, rel_b"}` from the anchor's stated relations to
-    person-like classes (the schema's `who` role classes, and PERSON). P8b schemas hold
-    `PERSON -[SPOUSE_OF]-> narrator` where v1 held `relationship_to_diarist: spouse`; same-as agreement and
-    circle naming read both."""
+#: Relations whose meaning flips with direction: `anchor PARENT_OF x` means x is the anchor's child.
+INVERSE_RELATIONS = {"parent_of": "child_of", "child_of": "parent_of", "mentors": "mentored_by",
+                     "mentored_by": "mentors", "cares_for": "cared_for_by", "cared_for_by": "cares_for"}
+SYMMETRIC_RELATIONS = frozenset({"spouse_of", "partner_of", "sibling_of", "friend_of", "colleague_of",
+                                 "conflicts_with", "related_to", "knows"})
+
+
+def load_anchor_inbound(projector, anchors: list[dict]) -> list[dict]:
+    if len(anchors) != 1:
+        return []
+    return [{"rel": str(r["rel"]), "_id": r["_id"], "cls": r.get("cls") or "UNKNOWN"}
+            for r in projector.rows("anchor_inbound", anchors=[anchors[0]["_id"]]) if r.get("rel") and r.get("_id")]
+
+
+def anchor_relation_props(anchor_relations: list[dict], schema: dict | None, inbound: list[dict] = (),
+                          anchors: int = 1) -> dict:
+    """`(cls, "relationship_to_anchor") -> {_id: "rel_a, rel_b"}`: each person-like entity's stated relation
+    *to* the anchor (the schema's `who` role classes, and PERSON). P8b schemas hold `PERSON -[SPOUSE_OF]->
+    narrator` where v1 held `relationship_to_diarist: spouse`; same-as agreement and circle naming read both.
+    An inbound relation is taken as it is; an outbound one (`anchor PARENT_OF x`) is turned round
+    (`child_of`), kept for a symmetric one, else written `anchor <rel>`. Only with one anchor: relations to
+    two anchors would mix under one key."""
+    if anchors != 1:
+        return {}
     person_like = set(role_classes(schema or {}, "who")) | {"PERSON"}
     found: dict[tuple[str, str], dict[str, set]] = {}
-    for r in anchor_relations:
+
+    def add(r, value):
         if r.get("cls") in person_like and r.get("rel") and r.get("_id"):
-            found.setdefault((r["cls"], "relationship_to_anchor"), {}).setdefault(r["_id"], set()).add(
-                str(r["rel"]).lower())
+            found.setdefault((r["cls"], "relationship_to_anchor"), {}).setdefault(r["_id"], set()).add(value)
+
+    for r in anchor_relations:
+        rel = str(r.get("rel") or "").lower()
+        add(r, INVERSE_RELATIONS.get(rel) or (rel if rel in SYMMETRIC_RELATIONS else f"anchor {rel}"))
+    for r in inbound:
+        add(r, str(r.get("rel") or "").lower())
     return {key: {_id: ", ".join(sorted(rels)) for _id, rels in by_id.items()} for key, by_id in found.items()}
+
+
+def _anchor_relations_hash(anchor_relations: list[dict], inbound: list[dict]) -> str:
+    """A changed relation to the anchor (FRIEND_OF become SPOUSE_OF) changes no count or evidence day."""
+    rows = sorted(f"o|{r.get('rel')}|{r.get('_id')}" for r in anchor_relations)
+    rows += sorted(f"i|{r.get('rel')}|{r.get('_id')}" for r in inbound)
+    return hashlib.sha256("\n".join(rows).encode()).hexdigest()
 
 
 def _keeps_previous(plan: list[PlanEntry]) -> set[str]:
@@ -234,7 +266,8 @@ def _refresh(domain: str, *, force: bool, only: list[str] | None, projector, now
         anchors = infer_anchors(entities, config, profile.dated_days, domain_narrator(domain)) if entities else []
         entity_props = load_entity_props(projector, config, profile)
         anchor_relations = load_anchor_relations(projector, anchors)
-        entity_props.update(anchor_relation_props(anchor_relations, schema))
+        anchor_inbound = load_anchor_inbound(projector, anchors)
+        entity_props.update(anchor_relation_props(anchor_relations, schema, anchor_inbound, len(anchors)))
         anchor_occasions = load_anchor_occasions(projector, anchors, schema)
     except (Neo4jError, DriverError) as exc:
         raise InsightsError(f"graph unavailable: {getattr(exc, 'message', None) or exc}") from exc
@@ -245,6 +278,7 @@ def _refresh(domain: str, *, force: bool, only: list[str] | None, projector, now
         "documents": profile.documents,
         "evidence": _evidence_hash(entities),
         "relations": sum(r["n"] for r in profile.relations),
+        "anchor_relations": _anchor_relations_hash(anchor_relations, anchor_inbound),
         "detectors_version": DETECTORS_VERSION,
         "narrated": bool(do_narrate),
     }
