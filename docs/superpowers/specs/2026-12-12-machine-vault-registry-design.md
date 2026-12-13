@@ -1,6 +1,6 @@
 # The machine vault registry: one port allocation per machine
 
-Date: 2026-12-12. Status: **draft**.
+Date: 2026-12-12. Status: **implemented 2026-12-13** (plan `docs/superpowers/plans/2026-12-12-machine-vault-registry.md`).
 
 Answers the user's central-registry ask (2026-12-12): `artmind` install creates a machine-wide
 registry file; a vault registers itself — and its serve and admin-ui ports — when it is

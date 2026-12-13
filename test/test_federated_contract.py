@@ -78,7 +78,7 @@ def test_every_vault_skill_has_no_audience():
     from artmind.setup import PACKAGE_SKILLS_DIR, skill_audience
 
     audiences = {s.name: skill_audience(s) for s in PACKAGE_SKILLS_DIR.iterdir() if s.is_dir()}
-    assert {n for n, a in audiences.items() if a is not None} == {"artmind-search"}
+    assert {n for n, a in audiences.items() if a is not None} == {"artmind-search", "artmind-baseline"}
 
 
 def test_init_links_no_project_skill_into_a_vault(tmp_path):

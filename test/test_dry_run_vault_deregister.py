@@ -9,6 +9,12 @@ from artmind.cli import cli
 from test_vault_registry import make_vault, registry  # noqa: F401
 
 
+def _flat(text: str) -> str:
+    """Rich wraps the error box at the terminal width, splitting a phrase wherever a long tmp
+    path ends; compare the words with the box borders and line breaks taken out."""
+    return " ".join(text.replace("│", " ").split())
+
+
 def _deregister(*args):
     return CliRunner().invoke(cli, ["vault", "deregister", *args, "--compact"])
 
@@ -35,4 +41,4 @@ def test_dry_run_keeps_the_entry_and_matches_the_real_run(registry, tmp_path):
 def test_dry_run_refuses_like_the_real_run(registry, tmp_path):
     result = _deregister("--vault", str(make_vault(tmp_path / "c")), "--dryRun")
 
-    assert result.exit_code == 1 and "not in the machine registry" in result.output
+    assert result.exit_code == 1 and "not in the machine registry" in _flat(result.output)

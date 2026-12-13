@@ -1,8 +1,8 @@
 # Work-project baselining — implementation plan
 
 Date: 2026-12-12. Spec: `docs/superpowers/specs/2026-12-12-work-baseline-flow-design.md`.
-Branch `dev/work-baseline` (worktree `.claude/worktrees/work-baseline`). Status: **draft
-plan, awaiting approval**. Builds **after** both `2026-12-12-federated-vault-query.md` (the
+Branch `dev/work-baseline` (worktree `.claude/worktrees/work-baseline`). Status: **implemented
+2026-12-13** on branch `claude/access-design-set-docs-32f742` (not the `dev/work-baseline` worktree). Builds **after** both `2026-12-12-federated-vault-query.md` (the
 `install-skill` command it distributes through) and `2026-12-12-index-lite.md` (the harvest
 mechanics, its plan T6/T7). §0 amendments A1–A3 accepted 2026-12-12.
 

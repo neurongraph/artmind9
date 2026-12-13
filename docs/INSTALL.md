@@ -443,6 +443,17 @@ plugin's "Index folders"): each becomes `Index/<name>/index.md` in the vault,
 searchable once ingested into a chunks-only domain. A `files` root with pdf,
 pptx, docx or xlsx files needs the `[ingest]` extra; `readme` roots do not.
 
+**Skills for a project folder.** A project folder outside every vault gets
+`artmind-search` (ask the vaults from there) and `artmind-baseline` (record a
+finished project's deliverable and research notes for the vault) with:
+
+```bash
+cd <project folder> && artmind skills install
+```
+
+It copies them into `.claude/skills/`, which Claude Code and opencode both read;
+it refuses inside a vault and never overwrites a skill folder already there.
+
 `artmind serve` in a vault that is not registered warns and points at
 `artmind init`; one whose port is already held fails and names
 `vault register --port`.

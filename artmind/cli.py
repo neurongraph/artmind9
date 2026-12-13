@@ -381,7 +381,7 @@ click.rich_click.COMMAND_GROUPS = {
         {"name": "Updates", "commands": ["update"]},
         {"name": "Sessions", "commands": ["session", "snapshot"]},
         {"name": "Maintenance", "commands": ["migrate"]},
-        {"name": "Setup & tools", "commands": ["vault", "setup", "init", "serve", "chat-ui", "admin-ui"]},
+        {"name": "Setup & tools", "commands": ["vault", "setup", "init", "skills", "serve", "chat-ui", "admin-ui"]},
     ],
     "artmind ingest": [
         {
@@ -8253,6 +8253,62 @@ def _planned_new_registration(root: Path) -> dict:
     admin = vr.allocate_port(base=vr.ADMIN_UI_DEFAULT, used=used | {serve})
     return {"action": "registered", "name": root.name, "ports": {"serve": serve, "admin_ui": admin},
             "config_lines": [f"{vr.SERVE_PORT_ENV}={serve}", f"{vr.ADMIN_UI_PORT_ENV}={admin}"]}
+
+
+@cli.group("skills")
+def skills_group():
+    """Agent skills for folders outside a vault.
+
+    `install` copies the skills meant for a project folder's own agent (`artmind-search`,
+    `artmind-baseline`) into it. Vaults and the run folder get theirs from `init` and `setup`.
+    """
+
+
+@skills_group.command("install")
+@click.option("--dir", "target_dir", type=click.Path(exists=True, file_okay=False, path_type=Path),
+              default=None, help="The project folder [default: the current folder]; never a vault.")
+@dry_run_option("List the skill folders it would copy; write nothing", legacy=False)
+@compact_option
+def skills_install(target_dir: "Path | None", dry_run: bool, compact: bool) -> None:
+    """Copy the project-folder skills into DIR/.claude/skills/ (Claude Code and opencode read it).
+
+    The set is every packaged skill whose frontmatter says `audience: project`. Refuses inside
+    a vault (its agent uses the vault's own links) and refuses when one of those skill folders
+    already exists there, so nothing is overwritten. Remove one by deleting its folder.
+    """
+    from artmind.cli_conventions import Change, Effect, with_effect
+    from artmind.setup import PACKAGE_SKILLS_DIR, PROJECT_AUDIENCE, skill_audience
+    from artmind.vault import find_vault
+
+    folder = (target_dir or Path.cwd()).resolve()
+    vault = find_vault(folder)
+    if vault is not None:
+        raise click.ClickException(
+            f"{folder} is inside the vault {vault}: its agent gets skills from `artmind init` there; "
+            "install into a project folder outside every vault")
+    skills = sorted(s for s in PACKAGE_SKILLS_DIR.iterdir()
+                    if s.is_dir() and skill_audience(s) == PROJECT_AUDIENCE)
+    dest_root = folder / ".claude" / "skills"
+    present = [s.name for s in skills if (dest_root / s.name).exists()]
+    if present:
+        raise click.ClickException(
+            f"{', '.join(str(dest_root / n) for n in present)} already exist(s); nothing was copied. "
+            "Delete the folder to reinstall (your edits in it would be lost)")
+    names = [s.name for s in skills]
+    effect = Effect(
+        summary=f"Copy {len(names)} skill folder(s) into {dest_root}",
+        changes=[Change("skill_install", len(names), [str(dest_root / n) for n in names])],
+        reversible=True, undo=f"rm -rf {' '.join(shlex.quote(str(dest_root / n)) for n in names)}",
+        travels=False, records=[])
+    if not dry_run:
+        ignore = shutil.ignore_patterns("__pycache__", ".DS_Store")
+        for s in skills:
+            shutil.copytree(s, dest_root / s.name, ignore=ignore)
+    _echo_json(with_effect({
+        "command": "skills install", "warnings": [],
+        "next": None if dry_run else "restart the folder's agent so it loads the new skills",
+        "dir": str(folder), "skills_dir": str(dest_root), "installed": names,
+    }, effect, dry_run), compact)
 
 
 @cli.command("setup")

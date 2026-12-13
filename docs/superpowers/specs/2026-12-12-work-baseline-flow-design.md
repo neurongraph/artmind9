@@ -1,6 +1,6 @@
 # Work-project baselining: deliverable, research notes, and the flow back into the vault
 
-Date: 2026-12-12. Status: **draft**.
+Date: 2026-12-12. Status: **implemented 2026-12-13** (plan `docs/superpowers/plans/2026-12-12-work-baseline-flow.md`, amendments A1–A3); a live run of the skill in a real project folder is still open.
 
 Answers the user's baseline-agent ask (2026-12-12): while working in a `projects_work` folder
 (slides for internal or client presentations, working Excels), a small agent should record

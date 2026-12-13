@@ -11,6 +11,12 @@ from artmind.cli import cli
 from test_vault_registry import make_vault, registry  # noqa: F401
 
 
+def _flat(text: str) -> str:
+    """Rich wraps the error box at the terminal width, splitting a phrase wherever a long tmp
+    path ends; compare the words with the box borders and line breaks taken out."""
+    return " ".join(text.replace("│", " ").split())
+
+
 def run(*args, cwd=None, monkeypatch=None):
     if cwd is not None and monkeypatch is not None:
         monkeypatch.chdir(cwd)
@@ -159,4 +165,4 @@ def test_deregister_round_trip(two_vaults):
 def test_deregister_unregistered_is_exit_1(registry, tmp_path):
     result = run("vault", "deregister", "--vault", str(make_vault(tmp_path / "c")))
 
-    assert result.exit_code == 1 and "not in the machine registry" in result.output
+    assert result.exit_code == 1 and "not in the machine registry" in _flat(result.output)
