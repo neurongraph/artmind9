@@ -5,6 +5,11 @@ sample, not a document. With `images` off, docling exports no images at all, so 
 reach a model; with `images: on` each exported image (and each image file) is described
 through `ARTMIND_IMAGE_MODEL`, cached by the image's sha.
 
+A pdf is read from its own text layer first (`pypdfium2`, pages in order, up to the sample
+cap): no conversion, no OCR, no model download. Only a pdf whose text layer holds fewer than
+`MIN_PDF_TEXT_CHARS` letters (a scan, a picture of a page) goes to docling, which may OCR it.
+`images: on` sends every pdf to docling, since its images are exported there.
+
 `docling` and `openpyxl` live in the `[ingest]` extra; callers check `needs_ingest_extra`
 before converting anything.
 """
@@ -31,6 +36,8 @@ AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac"})
 CONVERTED_SUFFIXES = DOCLING_CLI_SUFFIXES | DOCX_SUFFIXES | HTML_SUFFIXES
 #: Rows of each sheet sampled after its header.
 TABLE_ROWS = 5
+#: Letters a pdf's text layer must hold to be described from it without docling.
+MIN_PDF_TEXT_CHARS = 200
 
 #: describe one image file → its description, or None (the caller's cached image call).
 ImageDescriber = Callable[[Path], "str | None"]
@@ -95,6 +102,37 @@ def temp_dir() -> Iterator[Path]:
 def _read_text(path: Path, limit: int) -> str:
     with open(path, encoding="utf-8", errors="replace") as f:
         return f.read(limit)
+
+
+def _pdf_text(path: Path, limit: int) -> str:
+    """The pdf's text layer, pages in order, stopping once `limit` characters are read."""
+    import pypdfium2
+
+    pdf = pypdfium2.PdfDocument(str(path))
+    try:
+        parts: list[str] = []
+        total = 0
+        for index in range(len(pdf)):
+            page = pdf[index]
+            textpage = page.get_textpage()
+            try:
+                text = textpage.get_text_range().replace("\r\n", "\n").strip()
+            finally:
+                textpage.close()
+                page.close()
+            if text:
+                parts.append(text)
+                total += len(text) + 2
+            if total >= limit:
+                break
+        return "\n\n".join(parts)[:limit]
+    finally:
+        pdf.close()
+
+
+def _has_text(text: str, limit: int) -> bool:
+    """Enough letters to describe from: `MIN_PDF_TEXT_CHARS`, or a third of a smaller cap."""
+    return sum(c.isalpha() for c in text) >= min(MIN_PDF_TEXT_CHARS, limit // 3)
 
 
 def _table_sample(path: Path, limit: int) -> str:
@@ -198,6 +236,13 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
         if kind == "image":
             assert describe_image is not None
             return Converted(describe_image(path), None, False, 1)
+        if kind == "convert" and path.suffix.lower() == ".pdf" and not images:
+            try:
+                text = _pdf_text(path, limit)
+            except Exception:
+                text = ""   # unreadable by pdfium: docling may still read it
+            if _has_text(text, limit):
+                return Converted(text)
         if kind == "convert":
             md = _convert(path, out_dir, images=images)
             text = md.read_text(encoding="utf-8", errors="replace")

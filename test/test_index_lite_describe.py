@@ -304,3 +304,86 @@ def test_cache_entries_hold_no_file_content(tmp_path, llm):
     for entry in describe.cache_dir().iterdir():
         assert "SECRET-ACCOUNT-NUMBER" not in entry.read_text()
         assert set(json.loads(entry.read_text())) == {"description", "prompt_version", "model"}
+
+
+def _text_pdf(path: Path, text: str) -> None:
+    import pypdfium2.raw as pdfium_c
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument.new()
+    page = pdf.new_page(595, 842)
+    font = pdfium_c.FPDFText_LoadStandardFont(pdf.raw, b"Helvetica")
+    for i, line in enumerate(text.split("\n")):
+        obj = pdfium_c.FPDFPageObj_NewTextObj(pdf.raw, b"Helvetica", 10.0)
+        encoded = (line + "\x00").encode("utf-16-le")
+        import ctypes
+
+        buf = (ctypes.c_ushort * (len(encoded) // 2)).from_buffer_copy(encoded)
+        pdfium_c.FPDFText_SetText(obj, buf)
+        pdfium_c.FPDFPageObj_Transform(obj, 1, 0, 0, 1, 40, 800 - 14 * i)
+        pdfium_c.FPDFPage_InsertObject(page.raw, obj)
+    pdfium_c.FPDFPage_GenerateContent(page.raw)
+    pdfium_c.FPDFFont_Close(font) if hasattr(pdfium_c, "FPDFFont_Close") else None
+    page.close()
+    pdf.save(str(path))
+    pdf.close()
+
+
+INVENTED = "\n".join(f"Invented statement line {i} about a fictional hatchback service plan" for i in range(12))
+
+
+def test_a_pdf_with_a_text_layer_is_read_without_docling(tmp_path, llm, monkeypatch):
+    monkeypatch.setattr(convert, "_convert", lambda *a, **k: pytest.fail("docling must not run"))
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    _text_pdf(docs / "plan.pdf", INVENTED)
+
+    result = run_root(_root(docs), _vault(tmp_path), describer=_desc())
+
+    assert result.conversions == 0 and result.llm_calls == 1
+    assert "fictional hatchback" in llm[0][1]
+
+
+def test_the_pdf_sample_stops_at_the_cap(tmp_path):
+    _text_pdf(tmp_path / "plan.pdf", INVENTED)
+
+    got = convert.text_for(tmp_path / "plan.pdf", "plan.pdf", tmp_path, limit=100, images=False)
+
+    assert got.text is not None and len(got.text) == 100 and not got.converted
+
+
+def test_a_pdf_with_too_little_text_goes_to_docling(tmp_path, monkeypatch):
+    converted = []
+    monkeypatch.setattr(convert, "_convert", lambda s, o, images: converted.append(s) or _md(o, s))
+    _text_pdf(tmp_path / "scan.pdf", "Page 1")
+
+    got = convert.text_for(tmp_path / "scan.pdf", "scan.pdf", tmp_path, limit=4000, images=False)
+
+    assert converted and got.converted and got.text == "text"
+
+
+def test_with_images_on_a_text_pdf_still_goes_to_docling(tmp_path, monkeypatch):
+    converted = []
+    monkeypatch.setattr(convert, "_convert", lambda s, o, images: converted.append(images) or _md(o, s))
+    _text_pdf(tmp_path / "plan.pdf", INVENTED)
+
+    convert.text_for(tmp_path / "plan.pdf", "plan.pdf", tmp_path, limit=4000, images=True, describe_image=lambda p: None)
+
+    assert converted == [True]
+
+
+def test_a_failed_description_is_retried_by_the_next_run(tmp_path, monkeypatch):
+    answers = iter([None, "An invented note"])
+    monkeypatch.setattr(describe, "_describe_llm", lambda m, p: next(answers))
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.txt").write_text("invented")
+    vault = _vault(tmp_path)
+
+    first = run_root(_root(docs), vault, describer=_desc())
+    second = run_root(_root(docs), vault, describer=_desc())
+    third = run_root(_root(docs), vault, describer=_desc())
+
+    assert (first.name_only, first.llm_calls) == (1, 1)
+    assert (second.described, second.llm_calls) == (1, 1)
+    assert third.llm_calls == 0

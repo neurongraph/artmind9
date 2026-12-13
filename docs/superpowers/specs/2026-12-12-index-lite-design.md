@@ -1,6 +1,6 @@
 # index_lite: folder indexes without a vault
 
-Date: 2026-12-12. Status: **implemented 2026-12-13** (plan `docs/superpowers/plans/2026-12-12-index-lite.md`, amendments A1–A9); the live check on real folders is still open.
+Date: 2026-12-12. Status: **implemented 2026-12-13** (plan `docs/superpowers/plans/2026-12-12-index-lite.md`, amendments A1–A9); live check 2026-12-13 on three files/readme roots and a project-root copy: the second run made no LLM call and no conversion; pdfs are read from their text layer, docling only for scans.
 
 Answers the user's index_lite ask (2026-12-12): many working and personal folders need only a
 name, path, mtime and description to be searchable — not full knowledge extraction. User

@@ -21,6 +21,10 @@ SIDECAR_NAME = "index.sidecar.yaml"
 INDEX_NAME = "index.md"
 
 
+#: `why` of a row whose description call failed; the next run retries it.
+CALL_FAILED = "the description call failed"
+
+
 @dataclass
 class FileRecord:
     path: str
@@ -133,6 +137,9 @@ def classify(walked: list[FileStat], sidecar: Sidecar, *, sha_of: Callable[[str]
         rec = sidecar.files.get(stat.rel)
         if rec is None:
             out.new.append(stat)
+            continue
+        if rec.why == CALL_FAILED:
+            out.changed.append(stat)   # the provider failed last time: ask again
             continue
         if rec.mtime == stat.mtime and rec.size == stat.size:
             out.unchanged.append(rec)

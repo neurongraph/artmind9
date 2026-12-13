@@ -90,7 +90,7 @@ def _describe_file(root: RootConfig, stat, sha: str, describer: Describer, tmp: 
     description = describer.describe(content_sha=sha, name=Path(stat.rel).name, folder=folder, sample=got.text)
     if description is None:
         result.warnings.append(f"{root.name}: {stat.rel}: the description call failed; listed by name")
-        return _name_only(stat, "the description call failed", sha)
+        return _name_only(stat, sc.CALL_FAILED, sha)
     return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, description, "llm")
 
 
