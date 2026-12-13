@@ -600,6 +600,8 @@ async function cpVocabPropose(domain, msg) {
   } catch (err) { msg.textContent = `Preview failed: ${err.message}`; }
 }
 
+let cpVocabFilter = { cls: "", text: "" };
+
 async function cpLoadVocabulary() {
   const body = document.getElementById("curate-vocabulary-body");
   const domain = curDomainEl.value;
@@ -618,6 +620,7 @@ async function cpLoadVocabulary() {
     head.appendChild(hr);
     table.appendChild(head);
     const tbody = el("tbody");
+    const rowEls = [];
     for (const r of d.rows) {
       const tr = el("tr");
       const aliases = [...(r.aliases || []), ...(r.proposed_aliases || [])].join(", ");
@@ -631,11 +634,37 @@ async function cpLoadVocabulary() {
       tr.append(cpTd(r.name), cpTd(r.class), cpTd(r.documents), cpTd(aliases), cpTd(acts));
       tr.title = r.id;
       tbody.appendChild(tr);
+      rowEls.push({ tr, cls: r.class || "", text: `${r.name} ${aliases}`.toLowerCase() });
     }
     table.appendChild(tbody);
+    // Client-side filter: class dropdown + free text over name and aliases. Kept across reloads.
+    const classes = [...new Set(d.rows.map((r) => r.class).filter(Boolean))].sort();
+    const clsSel = el("select");
+    clsSel.appendChild(new Option("All classes", ""));
+    for (const c of classes) clsSel.appendChild(new Option(`${c} (${d.rows.filter((r) => r.class === c).length})`, c));
+    const txt = el("input"); txt.type = "search"; txt.placeholder = "Filter name or alias";
+    const count = el("span", "dash-note");
+    const applyFilter = () => {
+      cpVocabFilter = { cls: clsSel.value, text: txt.value };
+      const q = txt.value.trim().toLowerCase();
+      let shown = 0;
+      for (const x of rowEls) {
+        const ok = (!clsSel.value || x.cls === clsSel.value) && (!q || x.text.includes(q));
+        x.tr.hidden = !ok;
+        if (ok) shown++;
+      }
+      count.textContent = `${shown} of ${rowEls.length} shown`;
+    };
+    if (classes.includes(cpVocabFilter.cls)) clsSel.value = cpVocabFilter.cls;
+    txt.value = cpVocabFilter.text;
+    clsSel.addEventListener("change", applyFilter);
+    txt.addEventListener("input", applyFilter);
+    const filterBar = el("div", "curate-bar");
+    filterBar.append(clsSel, txt, count);
+    applyFilter();
     const list = d.rows.length ? el("div", "curate-scroll") : el("p", "dash-empty", "No pending names.");
     if (d.rows.length) list.appendChild(table);
-    body.replaceChildren(el("p", null, cpVocabStatusLine(d.status)), bar, msg, list);
+    body.replaceChildren(el("p", null, cpVocabStatusLine(d.status)), bar, ...(d.rows.length ? [filterBar] : []), msg, list);
   } catch (err) { body.replaceChildren(el("p", "dash-note", `${err.message}`)); }
 }
 
