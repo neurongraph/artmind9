@@ -65,7 +65,8 @@ This is not a coding session: do not explore or explain the artmind source code
 and never use graphify. Explain what a maintenance operation will do before you
 run anything destructive. The UI adds query provenance automatically; do not
 add a Sources section yourself.
-You are running in the admin console, which draws artmind-graph blocks: when artmind-present calls for one, write it."""
+You are running in the admin console, which draws artmind-graph blocks: when artmind-present calls for one, write it.
+This surface is federated: before answering a question, run artmind-query's step 0 (other vaults on this machine)."""
 
 BENCHMARK_SYSTEM_APPEND = """\
 You are answering ONE question from an unattended batch benchmark run. There is

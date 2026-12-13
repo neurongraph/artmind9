@@ -24,6 +24,33 @@ Use this skill to answer user questions over an artmind domain through the deter
 
 Asked to show, draw or graph the answer: after retrieval, load `artmind-present`.
 
+## Step 0 — other vaults (federated surfaces only)
+
+Run this step only when your instructions say this surface is **federated** (the admin
+console says so). On every other surface, and when you are yourself a vault reader sent by
+another agent, skip it and start at Orient.
+
+1. Once per conversation, before the first orient: `artmind vault list --compact`. Its
+   `vaults` rows name every vault on this machine; the one with `local: true` is yours. The
+   others with `federation: true` are the **enlisted** vaults. None → stop here: answer
+   exactly as below, and say nothing about other vaults.
+2. For each enlisted vault, start one sub-agent, all in parallel, with the contract in
+   `references/federated-subagent.md` filled with that row's `name`, `vault` path and the
+   question. A row whose `health` is `missing-dir` gets no sub-agent; name it in the answer as
+   not on this machine. On opencode, launch the `artmind-vault-reader` subagent with the
+   vault's name, path and the question instead of pasting the contract.
+3. Answer your own vault with the flow below, unchanged.
+4. Put the answers side by side, one section per vault: never one blended list. Every
+   citation names the vault and the document (document ids and entity names can repeat across
+   vaults). Where two vaults disagree, say so and show both; do not average them. A vault that
+   answered `nothing relevant` gets one line saying so.
+5. To go deeper into one vault's digest, run the command yourself with the same prefix:
+   `ARTMIND_VAULT=<path> artmind query <command> ... --compact`. Query commands only.
+
+Where you cannot start sub-agents, query the enlisted vaults yourself, one at a time, with
+`ARTMIND_VAULT=<path> artmind query orient --compact` and then `--shape brief` retrievals.
+Open one vault's results further only when its brief result is worth it.
+
 ## Orient — read the corpus first
 
 `orient` describes the corpus in two peels. It never sees the question: you match the
@@ -167,7 +194,7 @@ and safe to skip when the question does not need what it offers.
 
 ## Running commands
 
-On the grounded Q&A surfaces a shell command is allowed only as a single `artmind ...` invocation with nothing before or after it: no `cd`, `&&`, `;`, pipes, redirects or `$(...)`. The working directory is already the vault, so never `cd` into it. A refused command is not a reason to stop: re-run it bare.
+On the grounded Q&A surfaces a shell command is allowed only as a single `artmind ...` invocation with nothing before or after it: no `cd`, `&&`, `;`, pipes, redirects or `$(...)`. The working directory is already the vault, so never `cd` into it. A refused command is not a reason to stop: re-run it bare. The one exception is step 0's `ARTMIND_VAULT=<path>` prefix, on federated surfaces only.
 
 ## Grounding Rule
 
