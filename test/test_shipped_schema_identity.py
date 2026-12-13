@@ -73,7 +73,10 @@ def test_banking_identities():
 
 def test_contracts_amendment_is_a_name():
     schema = _load(SCHEMAS / "contracts_schema.yaml")
-    assert {sv.class_identity(schema, c) for c in schema["entity_types"]} == {"name"}
+    identities = {c: sv.class_identity(schema, c) for c in schema["entity_types"]}
+    assert identities.pop("TERM") == "part"
+    assert identities["AMENDMENT"] == "name"
+    assert set(identities.values()) == {"name"}
 
 
 @pytest.mark.parametrize("path", PATHS, ids=lambda p: f"{p.parent.name}/{p.stem}")

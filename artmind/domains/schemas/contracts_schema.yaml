@@ -39,7 +39,7 @@ property_aliases:
   amendment_date: effective_date
 guidance:
   entities: >-
-    Be selective: emit only terms, charges and deliverables that carry real content, keep descriptions to one or
+    Be selective: emit only charges and deliverables that carry real content, keep descriptions to one or
     two sentences and context to at most two short quotes, so a chunk's output stays small. Never emit an entity
     for something the text marks "not applicable". Treat each whole amendment document or contract change note as
     ONE AMENDMENT and the contract it varies as a CONTRACT; create an AMENDMENT only when the document itself
@@ -62,8 +62,8 @@ guidance:
     amounts are excluding VAT.
   relationships: |-
     AMENDMENT CHAINS: amendments and change notes form a chronological chain (CCN010 → CCN011 → CCN012). Link each AMENDMENT to the CONTRACT it varies with amends, referencing that contract by its defined name or reference even when it is not itself in the current text, and to the previous amendment in the chain with follows_amendment when the text names it.
-    CHANGES, NOT OVERWRITES: an amendment that replaces or deletes a provision is linked to that TERM or CHARGE with replaces_term, deletes_term, changes_charge or removes_charge, rather than overwriting the provision's properties.
-    RESPONSIBILITY MATRIX ENTRIES: for ORGANIZATION ↔ MILESTONE and ORGANIZATION ↔ DELIVERABLE "responsible_for" relationships arising from a Responsibility/RACI matrix, always include properties.task indicating manage, execute, or support.
+    CHANGES, NOT OVERWRITES: an amendment that changes a charge is linked to that CHARGE with changes_charge or removes_charge, rather than overwriting its properties. Clauses are read from the document's structure, so an amendment's changes to a clause are not extracted as entities.
+    RESPONSIBILITY MATRIX ENTRIES: for ORGANIZATION ↔ MILESTONE and ORGANIZATION ↔ DELIVERABLE relationships arising from a Responsibility/RACI matrix, use manages, executes or supports.
     SYSTEM VS DELIVERABLE: keep the pre-existing/ongoing SYSTEM distinct from the DELIVERABLE that documents or implements a change to it. Link them with "documented_by" or "implemented_by" rather than treating the system itself as a deliverable.
 entity_types:
   ORGANIZATION:
@@ -114,16 +114,15 @@ entity_types:
       - delivers
       - accepts
       - owns_ip_in
-      - 'responsible_for (properties: {task: manage|execute|support})'
+      - manages
+      - executes
+      - supports
       MILESTONE:
-      - 'responsible_for (properties: {task: manage|execute|support})'
+      - manages
+      - executes
+      - supports
       - achieves
       - delays
-      TERM:
-      - bound_by
-      - benefits_from
-      - obligated_under
-      - waives
       CHARGE:
       - pays
       - receives
@@ -163,24 +162,30 @@ entity_types:
       - escalation_contact_for
       - delegate_of
       MILESTONE:
-      - responsible_for
+      - manages
+      - executes
+      - supports
       - signs_off_on
       DELIVERABLE:
+      - manages
+      - executes
+      - supports
       - authors
       - approves
       - accepts
   CONTRACT:
     kind: recurrent
     identity: name
+    admit: always
     description: A framework agreement/MSA, transaction contract, statement of work or side letter. It persists
       and is varied over time by amendments, so its terms are recorded as properties and linked entities. Name
       it by its title plus the customer's reference (e.g., "Testing Services Transaction Contract B01234"). Phrases
       such as "the Agreement", "this Transaction Contract" or "the SoW" are aliases of the one contract being
       described, never new contracts. A document describes one contract (plus the framework it is made under);
       the framework's terms and conditions, and any order form, subscription agreement, service-specific terms,
-      end customer agreement or third-party terms the document incorporates, are one TERM each (category other)
-      or aliases of the framework, never separate CONTRACTs. Schedules, appendices and rate cards are part of the
-      contract that holds them, so extract their content as TERMs and CHARGEs. Include the contract being read and
+      end customer agreement or third-party terms the document incorporates, are named by their title, or
+      are aliases of the framework, never separate CONTRACTs. Schedules, appendices and rate cards are part of the
+      contract that holds them, so extract their charges as CHARGEs; their clauses are read from the document's structure. Include the contract being read and
       any prior or related contract it references, amends or replaces. Use side_letter only when the document
       itself is a side letter. Skip placeholder references such as "B0XXX".
     type_examples:
@@ -237,8 +242,6 @@ entity_types:
       - has_key_personnel
       - signed_by
       - witnessed_by
-      TERM:
-      - contains_term
       CHARGE:
       - has_charge
       DELIVERABLE:
@@ -249,12 +252,13 @@ entity_types:
   AMENDMENT:
     kind: occurrent
     identity: name
+    admit: always
     description: A contract change note (CCN), amendment agreement or variation that changes an existing
       contract from a stated date. One whole document is ONE amendment, so name it with its CCN reference or
       ordinal and its effective date (e.g., "CCN12 Testing Services Indexation Uplift 2026-04-01") and put every
       other label the document uses for itself ("Twelfth Amendment Agreement", "this Amendment",
       "Attachment 1") in aliases. The individual clauses, appendices, annexes, rate tables and milestones it
-      changes are NOT amendments, so link them with replaces_term, changes_charge, changes_deliverable and so on.
+      changes are NOT amendments, so link them with changes_charge, changes_deliverable and so on.
       Never name an amendment after the part it changes ("... Milestones Amendment", "... Charges Amendment")
       -- the document is the one amendment, and its changed milestones and charges are linked from it.
     type_examples:
@@ -303,10 +307,6 @@ entity_types:
       - agreed_between
       PERSON:
       - signed_by
-      TERM:
-      - adds_term
-      - replaces_term
-      - deletes_term
       CHARGE:
       - adds_charge
       - changes_charge
@@ -319,71 +319,64 @@ entity_types:
       - changes_milestone
   TERM:
     kind: recurrent
-    identity: name
-    description: A legal or commercial provision of a contract — termination rights, indexation, volume discount
-      mechanism, liability, service levels, payment terms, intellectual property, confidentiality, change
-      control, governing law. Name it by what it is plus the contract, never by its current values. In a
-      framework agreement/MSA extract the substantive provisions. In a transaction contract, SoW or change note
-      made under a framework, create a TERM only when the document fixes something specific (a date, period,
-      amount, cap, percentage, named choice or deviation from the framework). Do not create one for boilerplate
-      (definitions, counterparts, headings, entire agreement, third-party rights, continuation, amendments
-      provisions), for template clauses that merely incorporate the framework (indemnities, step-in,
-      benchmarking, BCDR, penetration testing, dispute resolution, assignment and novation, intellectual
-      property, order of precedence, change control procedure, governance principles, data protection and
-      customer policies and the like) unless the document changes them, or for a provision the text says is
-      "not applicable". What the customer must provide (access, facilities, equipment, attendance,
-      prerequisites) and routine governance meetings are covered by a single TERM such as "Customer
-      Responsibilities".
-    type_examples:
-    - termination
-    - indexation
-    - volume_discount
-    - liability
-    - service_level
-    - exit
-    - governance
-    - data_protection
-    - insurance
-    - payment_terms
-    - warranty
-    - confidentiality
-    - change_control
-    - force_majeure
+    identity: part
+    identifier: clause_number
+    description: A numbered clause or paragraph of a contract that sets one legal or commercial provision --
+      payment, termination, liability, service levels, confidentiality, intellectual property, change control,
+      governing law. Read from the document's structure; the text stays in the document.
+    types:
+      payment:
+        family: money
+      invoicing:
+        family: money
+      termination:
+        family: exit
+      liability:
+        family: risk
+      indemnity:
+        family: risk
+      confidentiality:
+        family: info
+      data_protection:
+        family: info
+      intellectual_property:
+        family: ip
+      service_level:
+        family: service
+      definitions:
+        family: general
+      governing_law:
+        family: general
+      general:
+        family: general
+      change_control:
+        family: change
     properties:
-      reference_as_written:
-        hint: a change-note number the text attributes this to when it differs from the document's own reference, exactly as written
-      clause_reference:
-        hint: clause or paragraph number as written, e.g., "5.8" or "Appendix 5, 9.14"
-      category:
-        hint: termination | indexation | discount | liability | service_level | exit | governance | payment | liquidated_damages | warranty | confidentiality | other
-      summary:
-        hint: one or two sentences of what the provision requires
-      trigger_condition:
-        hint: what activates it
-      notice_period:
-        hint: duration as written, e.g., "3 months"
+      clause_number:
+        hint: the clause number as written, e.g. 12.3
+      notice_days:
+        hint: a notice period the clause states, in days
+        unit: days
+      payment_days:
+        hint: a payment period the clause states, in days
+        unit: days
       cap_amount:
-        hint: plain number in the document's currency, excluding VAT, e.g., 200000
-      cap_percentage:
-        hint: number without the percent sign, e.g., 2
-      currency:
-        hint: ISO code for cap_amount, e.g., "GBP"
-      applies_from:
-        hint: ISO date (YYYY-MM-DD)
-        temporal: valid_from
-      applies_until:
-        hint: ISO date (YYYY-MM-DD)
-        temporal: valid_to
+        hint: a liability or charge cap as a plain number in the contract currency, excluding VAT
+        unit: contract currency
     relates_to:
-      TERM:
-      - overrides
-      - depends_on
-      - cross_references
-      - defined_in
+      CONTRACT:
+      - part_of
+      ORGANIZATION:
+      - binds
+      AMENDMENT:
+      - introduced_by
       CHARGE:
       - triggers_charge
       - caps_charge
       - governs_charge
+    guidance: A numbered clause is a term when it states one right, obligation or procedure (payment,
+      termination, liability, service levels, confidentiality, intellectual property, change control, governing
+      law). Headings, counterparts, signature blocks and clauses the text says are "not applicable" are not terms.
   CHARGE:
     kind: recurrent
     identity: name
@@ -391,7 +384,7 @@ entity_types:
       investment in the contract. Name it by what it is plus the contract (e.g., "Estimated Time and Material
       Charges"), never by its amount. A rate card is one CHARGE per role and location (e.g., "UK Test Engineer
       Day Rate"); a payment milestone is one CHARGE linked to its DELIVERABLE or MILESTONE with charges_for.
-      Mechanisms (payment terms, indexation, discount rules) are TERMs; the figures they produce are CHARGEs.
+      Mechanisms (payment terms, indexation, discount rules) are clauses of the contract; the figures they produce are CHARGEs.
     guidance: >-
       RATE/CHARGES TABLES: if the text contains a markdown table listing individual roles or line items with a
       rate, charge or price column, extract EVERY data row as its own CHARGE of type rate_card — none collapsed

@@ -27,3 +27,4 @@ contracts pilots run on private vaults, so they report counts.
 | personal_journal | [personal_journal.md](personal_journal.md) | schema done (one HAPPENING class); pilot pending |
 | fiction | [fiction.md](fiction.md) | schema done (STATE_CHANGE is a type); pilot pending |
 | general | [general.md](general.md) | schema done (closed EVENT and CLAIM types, roles); pilot pending |
+| contracts | [contracts.md](contracts.md) | schema done (part: TERM; rel_properties gone); pilot pending |
