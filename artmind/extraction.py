@@ -370,16 +370,6 @@ def entities_list_text(entities: list[dict]) -> str:
     )
 
 
-def build_entities_prompt(text: str, schema: dict, vocabulary: list | None = None, *, meta: dict | None = None) -> str:
-    """`vocabulary` is the retrieved name vocabulary (see
-    `artmind.canonicalize.retrieve_vocabulary`) — omitted, the prompt renders
-    exactly as before. `meta`: an alternative meta.yaml dict (a proposed
-    prompt template, for `artmind review reextract`); None = the run folder's."""
-    from artmind.prompt_builder import assemble_entities_prompt
-
-    return assemble_entities_prompt(schema, meta=meta, vocabulary=vocabulary).replace("{text}", text)
-
-
 def build_properties_prompt(
     text: str,
     entities: list[dict],
@@ -397,18 +387,5 @@ def build_properties_prompt(
     return (
         assemble_properties_prompt(schema, meta=meta, anchor_date=anchor_date, classes=classes)
         .replace("{entities_list}", entities_list_text(entities))
-        .replace("{text}", text)
-    )
-
-
-def build_relationships_prompt(text: str, entities: list[dict], schema: dict, *, meta: dict | None = None) -> str:
-    """`meta`: an alternative meta.yaml dict (a proposed prompt template, for
-    `artmind review reextract`); None = the run folder's."""
-    from artmind.prompt_builder import assemble_relationships_prompt
-
-    ent_list = entities_list_text(entities)
-    return (
-        assemble_relationships_prompt(schema, meta=meta)
-        .replace("{entities_list}", ent_list)
         .replace("{text}", text)
     )

@@ -1,9 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 from artmind.extraction import (
-    build_entities_prompt,
     build_properties_prompt,
-    build_relationships_prompt,
     entities_list_text,
     parse_json_response,
     extract_with_retry,
@@ -34,27 +32,12 @@ SCHEMA = {
 }
 
 
-def test_build_entities_prompt_substitutes_text():
-    result = build_entities_prompt("my text", SCHEMA)
-    assert result.rstrip().endswith("my text")
-    assert "PERSON" in result
-    assert "LOCATION" in result
-
-
 def test_build_properties_prompt_substitutes_entities_and_text():
     entities = [{"id": "e0", "entity_class": "PERSON", "name": "Alice"}]
     result = build_properties_prompt("my text", entities, SCHEMA)
     assert "e0 (PERSON): Alice" in result
     assert "my text" in result
     assert "role" in result
-
-
-def test_build_relationships_prompt_substitutes_entities_and_text():
-    entities = [{"id": "e0", "entity_class": "PERSON", "name": "Alice"}]
-    result = build_relationships_prompt("my text", entities, SCHEMA)
-    assert "e0 (PERSON): Alice" in result
-    assert "my text" in result
-    assert "visited" in result
 
 
 def test_entities_list_text_formats_correctly():

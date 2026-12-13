@@ -5,7 +5,7 @@ import pytest
 from _insights_helpers import ent, make_ctx
 from _neo4j_recorder import Recorder
 
-from artmind import canonicalize, conflicts, identity, refine_graph, sameas
+from artmind import conflicts, identity, identity_classes, refine_graph, sameas
 from artmind.insights.detectors.same_as import SAME_AS_CANDIDATES
 
 SCHEMA = {"entity_types": {"PERSON": {"kind": "recurrent"}, "EMOTION": {"kind": "recurrent", "identity": "category"},
@@ -18,7 +18,7 @@ def schema(monkeypatch):
 
 
 def test_named_classes():
-    assert canonicalize.named_classes(SCHEMA) == {"PERSON", "EMOTION"}
+    assert identity_classes.named_classes(SCHEMA) == {"PERSON", "EMOTION"}
 
 
 # ── sameas.propose: the central guard ───────────────────────────────────────
@@ -320,7 +320,7 @@ def test_sameas_refuses_parts():
 
 
 def test_vocabulary_classes_exclude_parts():
-    assert canonicalize.named_classes(PART_SCHEMA) == {"PERSON"}
+    assert identity_classes.named_classes(PART_SCHEMA) == {"PERSON"}
 
 
 def test_identity_tools_gate_is_the_single_gate(monkeypatch):

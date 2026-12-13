@@ -121,7 +121,7 @@ class TestJsonOutput:
         assert _envelope_of(deleted)["deleted"] is True
         assert f"Domain '{DOMAIN_NAME}' deleted" in deleted.stderr
 
-    @pytest.mark.parametrize("kind", ["entities", "properties", "relationships"])
+    @pytest.mark.parametrize("kind", ["properties"])
     def test_prompts_carry_the_text_in_prompt(self, runner, domain_added, kind):
         result = runner.invoke(cli, ["domains", f"{kind}-prompt", DOMAIN_NAME, "--compact"])
         assert result.exit_code == 0, result.output

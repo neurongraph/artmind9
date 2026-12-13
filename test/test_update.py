@@ -64,8 +64,7 @@ _CALL2 = {"relationships": [{"source": "m1", "target": "m2", "name": "WORKS_AT",
 def _extract(sent, vocab, schema=_UPDATE_SCHEMA, **answers):
     with patch("artmind.update.extract_with_retry", side_effect=_fake_llm(sent, **answers)), \
          patch("artmind.update.resolve_llm_model", return_value="m"), \
-         patch("artmind.vocabulary.model.load_for", return_value=vocab), \
-         patch("artmind.extraction.build_entities_prompt", side_effect=AssertionError("open prompt")):
+         patch("artmind.vocabulary.model.load_for", return_value=vocab):
         return extract_facts(_ALICE, "d", schema)
 
 

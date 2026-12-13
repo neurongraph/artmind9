@@ -114,7 +114,7 @@ def _without_possessive(word: str) -> str:
 
 def candidate_phrases(text: str, known: set[str] = frozenset()) -> dict[str, _Phrase]:
     """`{case-folded phrase: _Phrase(as first written, [offsets])}`: every run of 1-3 capitalised
-    words (the shape `canonicalize.note_phrases` looks names up by), trimmed of punctuation and a
+    words (the shape names are looked up by), trimmed of punctuation and a
     trailing possessive, not crossing punctuation. Dropped: a phrase opening with a common word
     (`Then`, `Today`), one shorter than MIN_PHRASE_CHARS, and one equal to a `known` name or
     alias (case-folded)."""

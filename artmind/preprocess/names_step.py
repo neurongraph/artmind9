@@ -31,7 +31,7 @@ LIMIT $limit
 def known_names(session_factory, *, domain: str, schema: dict) -> list[KnownName] | None:
     """`named_classes(schema)` entities of `domain` and its children, with aliases and
     observation counts; None when the graph cannot be read (never raises)."""
-    from artmind.canonicalize import named_classes
+    from artmind.identity_classes import named_classes
 
     classes = named_classes(schema)
     if not classes:

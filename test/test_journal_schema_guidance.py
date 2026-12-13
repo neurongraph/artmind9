@@ -42,19 +42,15 @@ def test_guidance_names_one_narrator_and_forbids_the_placeholders(schema):
     assert "NEVER as another person named in the" in rule
 
 
-def test_entities_prompt_carries_the_narrator_rule(schema):
-    prompt = extraction.build_entities_prompt(ENTRY, schema)
-    assert "DOMAIN-SPECIFIC GUIDANCE:" in prompt
-    assert 'named exactly "Diarist"' in prompt
-    assert ENTRY in prompt
+def _flat(text):
+    return " ".join(text.split())
 
 
-def test_relationships_prompt_carries_companion_and_return_rules(schema):
-    prompt = extraction.build_relationships_prompt(ENTRY, ENTITIES, schema)
-    assert 'Attribute first-person actions ("I drove", "I went", "I stayed",' in prompt
-    assert "for EVERY\ntraveller" in prompt or "for EVERY traveller" in prompt
-    assert "RETURNS." in prompt
-    assert "p2 (PERSON): Mira" in prompt
+def test_relationships_guidance_carries_companion_and_return_rules(schema):
+    rule = _flat(schema["guidance"]["relationships"])
+    assert 'Attribute first-person actions ("I drove", "I went", "I stayed",' in rule
+    assert "for EVERY traveller" in rule
+    assert "RETURNS." in rule
 
 
 def _vocab(*entries, narrator=None):
@@ -102,47 +98,17 @@ def test_extraction_keeps_both_travellers_and_one_narrator(schema, monkeypatch):
     assert next(p for s, p in prompts if s.endswith("relationships")).count("RELATIONSHIP NAMES") == 1
 
 
-# Invented entries for the beneficiary and independent-travel rules.
-TRIP_ENTRY = "2025-03-15\n\nSarah is travelling to Chicago this morning. I walked her to Union Station."
-TICKET_ENTRY = "2025-06-10\n\nI booked return tickets for Sarah for Friday."
-TRIP_ENTITIES = [
-    {"id": "p1", "name": "Diarist", "entity_class": "PERSON"},
-    {"id": "p2", "name": "Sarah", "entity_class": "PERSON"},
-    {"id": "l1", "name": "Chicago", "entity_class": "LOCATION"},
-]
+def test_entities_guidance_says_for_a_name_is_a_beneficiary_not_a_destination(schema):
+    rule = _flat(schema["guidance"]["entities"])
+    assert "BENEFICIARY vs DESTINATION." in rule
+    assert "PEOPLE ARE NEVER LOCATIONS." in rule
+    assert "A name is a PERSON." in rule
+    assert "I cancelled my own trip to Chicago." in rule
+    assert "Sarah is never a destination" in rule
 
 
-def test_entities_prompt_says_for_a_name_is_a_beneficiary_not_a_destination(schema):
-    prompt = extraction.build_entities_prompt(TICKET_ENTRY, schema)
-    assert "BENEFICIARY vs DESTINATION." in prompt
-    assert "PEOPLE ARE NEVER LOCATIONS." in prompt
-    assert "A name is a\nPERSON." in prompt
-    assert "I cancelled my own trip to Chicago." in prompt
-    assert "Sarah is never a destination" in prompt
-    assert TICKET_ENTRY in prompt
-
-
-def test_relationships_prompt_carries_independent_travel_and_drop_off_rules(schema):
-    prompt = extraction.build_relationships_prompt(TRIP_ENTRY, TRIP_ENTITIES, schema)
-    assert "INDEPENDENT TRAVEL." in prompt
-    assert '"Y is going to X"' in prompt
-    assert "dropped Y at the station for their trip to X" in prompt
-    assert "p2 (PERSON): Sarah" in prompt
-
-
-def test_independent_travel_keeps_the_companion_a_person_with_a_went_to_edge(schema, monkeypatch):
-    from artmind.reviews import reextract
-
-    prompts = []
-    call1 = {"mentions": [
-        {"m": 1, "span": "Sarah", "proposed": {"name": "Sarah", "class": "PERSON"}},
-        {"m": 2, "span": "Chicago", "proposed": {"name": "Chicago", "class": "LOCATION"}}]}
-    call2 = {"relationships": [{"source": "m1", "target": "m2", "name": "went_to", "derivation": "stated",
-                                "context": "Sarah is travelling to Chicago this morning."}]}
-    monkeypatch.setattr(extraction, "extract_with_retry", _linking_fake(prompts, call1, call2))
-    out = reextract.extract_chunk(TRIP_ENTRY, schema, model="test-model", vocab=_vocab())
-    shape = reextract.proposed_side(out["entities"], out["relationships"])
-
-    assert any(name == "sarah" and cls.upper() == "PERSON" for name, cls in shape["nodes"])
-    assert not any(name == "sarah" and cls.upper() == "LOCATION" for name, cls in shape["nodes"])
-    assert ("sarah", "went_to", "chicago") in shape["edges"]
+def test_relationships_guidance_carries_independent_travel_and_drop_off_rules(schema):
+    rule = _flat(schema["guidance"]["relationships"])
+    assert "INDEPENDENT TRAVEL." in rule
+    assert '"Y is going to X"' in rule
+    assert "dropped Y at the station for their trip to X" in rule

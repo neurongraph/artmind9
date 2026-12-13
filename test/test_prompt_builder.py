@@ -2,9 +2,7 @@
 a schema's structured entity_types map (Phase 1)."""
 
 from artmind.prompt_builder import (
-    assemble_entities_prompt,
     assemble_properties_prompt,
-    assemble_relationships_prompt,
     load_meta,
     relationship_pairs,
 )
@@ -40,41 +38,6 @@ SCHEMA = {
 }
 
 
-def test_assemble_entities_prompt_includes_all_classes_and_tokens_filled():
-    result = assemble_entities_prompt(SCHEMA)
-    assert "PERSON" in result and "LOCATION" in result
-    assert "A named individual." in result
-    assert "example type values: author | subject" in result
-    assert "fixture domain analysis" in result  # {{SUBJECT}}
-    assert "a fixture analyst" in result  # {{PERSONA}}
-    assert "PERSON | LOCATION" in result  # {{CLASS_ENUM}}
-    assert "PERSON-SPECIFIC NOTE" in result  # per-class guidance
-    assert "ENTITY GUIDANCE LINE" in result  # schema-level guidance
-    # no unfilled double-brace tokens left behind
-    assert "{{" not in result
-    # single-brace per-chunk placeholders survive for extraction.py to fill
-    assert "{text}" in result
-
-
-def test_assemble_entities_prompt_falls_back_to_default_persona():
-    schema = {k: v for k, v in SCHEMA.items() if k != "persona"}
-    result = assemble_entities_prompt(schema)
-    assert load_meta()["default_persona"] in result
-
-
-def test_assemble_entities_prompt_instructs_singular_naming():
-    """Deliberate scope decision after Finding A's re-analysis: the vast
-    majority of same-class/domain near-duplicates are legitimately distinct
-    entities (rate tiers, severities, regions) that a name-similarity metric
-    over-flags -- only the true singular/plural split ("Mortgage" /
-    "Mortgages", "Standing Order" / "Standing Orders") is a genuine defect
-    worth an extraction-time fix. Mirrors the properties prompt's singular-key
-    rule (Finding B) for entity names."""
-    result = assemble_entities_prompt(SCHEMA)
-    assert "SINGULAR" in result
-    assert "singular sense" in result
-
-
 def test_assemble_properties_prompt_lists_properties_and_hints():
     result = assemble_properties_prompt(SCHEMA)
     assert "For PERSON, extract:" in result
@@ -85,13 +48,6 @@ def test_assemble_properties_prompt_lists_properties_and_hints():
     assert "PROPERTY GUIDANCE LINE" in result
     assert "PERSON-SPECIFIC NOTE" in result  # per-class guidance also rendered here
     assert "{entities_list}" in result and "{text}" in result
-
-
-def test_assemble_relationships_prompt_renders_one_line_per_pair():
-    result = assemble_relationships_prompt(SCHEMA)
-    assert "- PERSON → LOCATION: visited, lives_in" in result
-    assert "RELATIONSHIP GUIDANCE LINE" in result
-    assert "never an entity class name" in result.lower() or "never a class name" in result.lower()
 
 
 def test_relationship_pairs_merges_both_sides_of_a_duplicate_declaration():
@@ -150,55 +106,6 @@ def test_assemble_properties_prompt_anchors_relative_dates_to_the_document_date(
 def test_assemble_properties_prompt_anchor_ignored_when_no_property_is_temporal():
     # Nothing to resolve: SCHEMA declares no `temporal:` property.
     assert "DATES" not in assemble_properties_prompt(SCHEMA, anchor_date="2026-01-07")
-
-
-# ── the naming rule no longer teaches every domain banking (study item 6) ────
-
-
-def _recurrent_schema(**decl):
-    return {
-        "name": "contracts", "subject": "contracts",
-        "entity_types": {"AGREEMENT": {"kind": "recurrent", "description": "A contract.", **decl}},
-    }
-
-
-def test_the_recurrent_naming_rule_carries_no_banking_example():
-    prompt = assemble_entities_prompt(_recurrent_schema())
-
-    assert "naming:" in prompt and "NEVER embed" in prompt
-    assert "SmartSaver" not in prompt and "AER" not in prompt
-
-
-def test_a_class_can_opt_in_to_its_own_naming_example():
-    prompt = assemble_entities_prompt(_recurrent_schema(
-        naming_example={
-            "right": "Master Services Agreement",
-            "wrong": "Master Services Agreement, amended 2026-03-01",
-        },
-    ))
-
-    assert 'RIGHT: "Master Services Agreement"' in prompt
-    assert 'WRONG: "Master Services Agreement, amended 2026-03-01"' in prompt
-    assert prompt.index("NEVER embed") < prompt.index("RIGHT:")  # after the rule it illustrates
-
-
-def test_an_occurrent_class_gets_no_recurrent_example():
-    schema = _recurrent_schema(naming_example={"right": "X", "wrong": "Y"})
-    schema["entity_types"]["AGREEMENT"]["kind"] = "occurrent"
-    assert 'RIGHT: "X"' not in assemble_entities_prompt(schema)
-
-
-def test_the_example_is_shown_under_the_class_that_declares_it_only():
-    schema = _recurrent_schema(naming_example={"right": "Master Services Agreement", "wrong": "MSA v2"})
-    schema["entity_types"]["PARTY"] = {"kind": "recurrent", "description": "A party."}
-    prompt = assemble_entities_prompt(schema)
-
-    assert prompt.count('RIGHT: "Master Services Agreement"') == 1
-
-
-def test_a_half_declared_example_is_ignored_rather_than_rendered_broken():
-    prompt = assemble_entities_prompt(_recurrent_schema(naming_example={"right": "Only the right half"}))
-    assert "Only the right half" not in prompt
 
 
 def test_properties_prompt_is_schema_only():
@@ -268,30 +175,3 @@ def test_every_form_the_section_names_is_one_parse_valid_reads():
     example = re.search(r'e\.g\. "([^"]+)"', text).group(1)
     parsed = parse_valid(example)
     assert (parsed.start, parsed.time_of_day) == ("2026-01-07", "evening")
-
-
-def test_occasion_classes_get_the_no_date_naming_rule():
-    from artmind.prompt_builder import _render_class_block
-
-    meta = {"kind_naming_rules": {"occurrent": "a date ... belongs IN the name."},
-            "identity_naming_rules": {"occasion": "NEVER add a date to the name."}}
-    block = _render_class_block("ACTIVITY", {"kind": "occurrent", "identity": "occasion"}, meta)
-    assert "NEVER add a date" in block and "belongs IN the name" not in block
-    other = _render_class_block("AMENDMENT", {"kind": "occurrent", "identity": "name"}, meta)
-    assert "belongs IN the name" in other and "NEVER add a date" not in other
-
-
-def test_a_meta_without_the_occasion_rule_names_the_migration():
-    import pytest
-    from artmind.prompt_builder import MetaIncomplete, _render_class_block
-
-    with pytest.raises(MetaIncomplete, match="temporal_v1 sunset"):
-        _render_class_block("ACTIVITY", {"kind": "occurrent", "identity": "occasion"}, {"kind_naming_rules": {}})
-
-
-def test_packaged_meta_carries_the_occasion_rule():
-    from pathlib import Path
-    import yaml
-
-    meta = yaml.safe_load((Path(__file__).resolve().parent.parent / "artmind" / "domains" / "meta.yaml").read_text())
-    assert "NEVER add a date" in meta["identity_naming_rules"]["occasion"]

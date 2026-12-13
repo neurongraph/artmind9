@@ -6,7 +6,6 @@ import yaml
 
 from artmind import property_audit as pa
 from artmind import schema_validate as sv
-from artmind.prompt_builder import _render_class_block
 
 ROOT = Path(__file__).resolve().parent.parent
 JOURNAL = yaml.safe_load((ROOT / "artmind" / "domains" / "schemas" / "personal_journal_schema.yaml")
@@ -27,13 +26,6 @@ def test_object_declares_a_closed_type_list():
         assert "not an object" in obj["description"]
     assert JOURNAL["entity_types"]["OBJECT"]["types"] == ASSET["entity_types"]["OBJECT"]["types"]
     assert not any("OBJECT" in e for e in sv.validate_schema(JOURNAL, META))
-
-
-def test_types_render_as_a_closed_choice():
-    block = _render_class_block("OBJECT", {"kind": "recurrent", "types": ["device", "food"]}, {})
-    assert "type: exactly one of: device | food" in block
-    old = _render_class_block("OBJECT", {"kind": "recurrent", "type_examples": ["device"]}, {})
-    assert "example type values: device" in old
 
 
 def test_empty_or_malformed_types_is_an_error():

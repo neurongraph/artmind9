@@ -244,17 +244,9 @@ domains-add file:
 domains-delete domain:
     uv run artmind domains delete {{ domain }}
 
-# show entities extraction prompt for a domain  (usage: just domains-entities-prompt <domain>)
-domains-entities-prompt domain:
-    uv run artmind domains entities-prompt {{ domain }}
-
 # show properties extraction prompt for a domain  (usage: just domains-properties-prompt <domain>)
 domains-properties-prompt domain:
     uv run artmind domains properties-prompt {{ domain }}
-
-# show relationships extraction prompt for a domain  (usage: just domains-relationships-prompt <domain>)
-domains-relationships-prompt domain:
-    uv run artmind domains relationships-prompt {{ domain }}
 
 # propose keep/drop/required per property key from a domain's staging, read-only, no LLM  (usage: just domains-property-audit <domain> [--graph])
 domains-property-audit domain *args:

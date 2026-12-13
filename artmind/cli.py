@@ -727,17 +727,6 @@ def _echo_domain_prompt(domain_name: str, prompt: str, compact: bool) -> None:
     _echo_json({"domain": domain_name, "prompt": prompt}, compact)
 
 
-@domains.command("entities-prompt")
-@compact_option
-@click.argument("domain_name")
-def get_entities(compact: bool, domain_name: str):
-    """The prompt used to extract entities from a document chunk (assembled at runtime)"""
-    from artmind.prompt_builder import assemble_entities_prompt
-
-    data = _load_domain_schema(domain_name)
-    _echo_domain_prompt(domain_name, assemble_entities_prompt(data), compact)
-
-
 @domains.command("properties-prompt")
 @compact_option
 @click.argument("domain_name")
@@ -747,17 +736,6 @@ def get_properties(compact: bool, domain_name: str):
 
     data = _load_domain_schema(domain_name)
     _echo_domain_prompt(domain_name, assemble_properties_prompt(data), compact)
-
-
-@domains.command("relationships-prompt")
-@compact_option
-@click.argument("domain_name")
-def get_relationships(compact: bool, domain_name: str):
-    """The prompt used to extract relationships from a document chunk (assembled at runtime)"""
-    from artmind.prompt_builder import assemble_relationships_prompt
-
-    data = _load_domain_schema(domain_name)
-    _echo_domain_prompt(domain_name, assemble_relationships_prompt(data), compact)
 
 
 def _contract_issues_for(domain: str | None, warnings: dict) -> dict[str, list[dict]]:

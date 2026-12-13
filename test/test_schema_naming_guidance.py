@@ -100,19 +100,3 @@ def test_no_recurrent_RIGHT_example_shows_a_name_carrying_a_number(filename, cls
                 f"name embeds a measurement or a date:\n    {stripped}\n"
                 f"Models copy examples more readily than they follow prose."
             )
-
-
-def test_the_recurrent_rule_still_reaches_the_prompt_ahead_of_class_guidance():
-    """The rule is rendered first so a schema can still say something more
-    specific — which is exactly why the guidance has to agree with it."""
-    from artmind.prompt_builder import assemble_entities_prompt
-
-    schema = yaml.safe_load(
-        (SCHEMA_DIR / "banking.reference_schema.yaml").read_text(encoding="utf-8")
-    )
-    prompt = assemble_entities_prompt(schema)
-    assert "NEVER embed a measurement" in prompt
-
-    rule_at = prompt.index("NEVER embed a measurement")
-    guidance_at = prompt.index("identify the TIER, never its current rate")
-    assert rule_at < guidance_at, "the kind rule must precede the class's own guidance"

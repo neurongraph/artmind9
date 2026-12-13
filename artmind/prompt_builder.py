@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-import click
 import yaml
 
 from paths import DOMAIN_META_PATH
@@ -47,68 +46,6 @@ def _fill(template: str, tokens: dict[str, str]) -> str:
     return out
 
 
-class MetaIncomplete(click.ClickException):
-    """meta.yaml lacks a key core reads; the vault's files predate the model (spec 2026-11-15 §8)."""
-
-
-def _class_enum(entity_types: dict) -> str:
-    return " | ".join(entity_types.keys())
-
-
-def _render_class_block(cls: str, decl: dict, meta: dict | None = None) -> str:
-    """One class's block in the entities prompt.
-
-    The class's declared `kind` is rendered as a naming instruction, from
-    `meta.yaml`'s `kind_naming_rules` -- or, for an `identity: occasion` class,
-    `identity_naming_rules.occasion` (no date in the name; `MetaIncomplete` when
-    the vault's meta.yaml lacks it). Without it the recurrent naming rule
-    existed only as prose for schema authors and never reached the extractor
-    -- which is why names arrived carrying the very measurements and dates the
-    aggregate key then had to strip back off.
-
-    The rule is emitted BEFORE the class's own `guidance`, so a schema whose
-    guidance says something more specific still wins the last word. A recurrent
-    class may follow it with its own worked example (`naming_example`).
-    """
-    lines = [cls]
-    desc = (decl.get("description") or "").strip()
-    if desc:
-        lines.append(f"  {desc}")
-    from artmind.schema_validate import class_identity
-
-    if class_identity({"entity_types": {cls: decl}}, cls) == "occasion":
-        # An occasion's naming rule replaces its kind's: its day is in its key (spec 2026-11-15 §5.2).
-        kind_rule = ((meta or {}).get("identity_naming_rules") or {}).get("occasion")
-        if not kind_rule:
-            raise MetaIncomplete(
-                "meta.yaml has no identity_naming_rules.occasion; this vault's files predate "
-                "the temporal model. Migrate it with an artmind release from before the temporal_v1 sunset."
-            )
-    else:
-        kind_rule = ((meta or {}).get("kind_naming_rules") or {}).get(decl.get("kind"))
-    if kind_rule:
-        lines.append(f"  {kind_rule.strip()}")
-        # A worked example is the class's own, never the meta-schema's: a rule
-        # that carried one showed every domain (contracts, journals, ...) a
-        # banking rate. `naming_example: {right: ..., wrong: ...}` opts in, and
-        # only when both halves are given.
-        example = decl.get("naming_example")
-        if decl.get("kind") == "recurrent" and isinstance(example, dict) and example.get("right") and example.get("wrong"):
-            lines.append(f'  RIGHT: "{example["right"]}". WRONG: "{example["wrong"]}".')
-    guidance = (decl.get("guidance") or "").strip()
-    if guidance:
-        lines.append(f"  {guidance}")
-    from artmind.schema_validate import class_types
-
-    declared_types = class_types(decl)
-    if declared_types:
-        if decl.get("types"):
-            lines.append("  type: exactly one of: " + " | ".join(declared_types))
-        else:
-            lines.append("  example type values: " + " | ".join(declared_types))
-    return "\n".join(lines)
-
-
 def _render_guidance_section(guidance: str | None, heading: str) -> str:
     """Render an optional domain-wide guidance block, or '' if absent.
 
@@ -120,50 +57,6 @@ def _render_guidance_section(guidance: str | None, heading: str) -> str:
     if not text:
         return ""
     return f"\n{heading}\n{text}\n"
-
-
-def _render_vocabulary_section(vocabulary: list | None) -> str:
-    """The retrieved name vocabulary, or '' when there is none.
-
-    Retrieval-gated rather than exhaustive: an ANN over `entity_embedding`
-    supplies the ~25 nearest names in RECURRENT classes only (see
-    `artmind.canonicalize`). Showing the extractor names already in use is
-    what stops a new document coining a fresh one for something the graph
-    already knows -- the cross-document half of the drift problem.
-    """
-    from artmind.canonicalize import render_vocabulary
-
-    rendered = render_vocabulary(vocabulary or [])
-    if not rendered:
-        return ""
-    return (
-        "\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "NAMES ALREADY IN USE — REUSE THESE WHEN THEY FIT:\n"
-        "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
-        "If an entity you find is one of these, use the existing name VERBATIM\n"
-        "rather than coining a new one. If it is genuinely different, name it\n"
-        "freshly — do not force a match.\n\n"
-        f"{rendered}\n"
-    )
-
-
-def assemble_entities_prompt(
-    schema: dict, meta: dict | None = None, vocabulary: list | None = None
-) -> str:
-    meta = meta if meta is not None else load_meta()
-    entity_types = schema.get("entity_types") or {}
-    class_blocks = "\n\n".join(_render_class_block(c, d, meta) for c, d in entity_types.items())
-    tokens = {
-        "SUBJECT": schema.get("subject") or schema.get("description", "")[:120],
-        "PERSONA": schema.get("persona") or meta.get("default_persona", "a subject-matter analyst"),
-        "CLASS_BLOCKS": class_blocks,
-        "CLASS_ENUM": _class_enum(entity_types),
-        "NAME_VOCABULARY": _render_vocabulary_section(vocabulary),
-        "GUIDANCE": _render_guidance_section(
-            (schema.get("guidance") or {}).get("entities"), "DOMAIN-SPECIFIC GUIDANCE:"
-        ),
-    }
-    return _fill(meta["prompt_templates"]["entities"], tokens)
 
 
 def _render_property_block(cls: str, decl: dict) -> str:
@@ -281,22 +174,3 @@ def relationship_pairs(entity_types: dict) -> list[tuple[str, str, list[str]]]:
             else:
                 seen[key] = (cls, target, texts)
     return list(seen.values())
-
-
-def _render_relationship_block(a: str, b: str, rel_types: list[str]) -> str:
-    return f"- {a} → {b}: " + ", ".join(rel_types)
-
-
-def assemble_relationships_prompt(schema: dict, meta: dict | None = None) -> str:
-    meta = meta if meta is not None else load_meta()
-    entity_types = schema.get("entity_types") or {}
-    pairs = relationship_pairs(entity_types)
-    blocks = "\n".join(_render_relationship_block(a, b, types) for a, b, types in pairs)
-    tokens = {
-        "SUBJECT": schema.get("subject") or schema.get("description", "")[:120],
-        "RELATIONSHIP_BLOCKS": blocks,
-        "GUIDANCE": _render_guidance_section(
-            (schema.get("guidance") or {}).get("relationships"), "DOMAIN-SPECIFIC GUIDANCE:"
-        ),
-    }
-    return _fill(meta["prompt_templates"]["relationships"], tokens)

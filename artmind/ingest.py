@@ -4789,8 +4789,7 @@ def extract_kg(
     chunks_only = not graph_extraction_enabled(schema)
     if not chunks_only:
         # Once per file, not once per chunk: a schema that breaks the schema-led contract is
-        # refused before any LLM call or staging write (plan P8c). `assemble_properties_prompt`
-        # never raises `MetaIncomplete`, so no properties preflight is needed.
+        # refused before any LLM call or staging write (plan P8c).
         from artmind.schema_validate import contract_issues
 
         issues = contract_issues(schema, domain)
