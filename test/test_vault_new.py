@@ -432,3 +432,36 @@ def test_child_env_drops_loaded_config_and_anchors_the_vault(tmp_path, monkeypat
     assert "ARTMIND_HOME" not in env
     assert env["UNRELATED_SETTING"] == "kept"
     assert env["ARTMIND_VAULT"] == str(tmp_path / "vault")
+
+
+# ── the machine vault registry (spec 2026-12-12) ─────────────────────────────
+
+
+def test_describe_names_the_registration(world):
+    text = vn.describe(_plan(world), resuming=False)
+
+    assert "registry demo  (serve 8380, admin-ui 8381" in text
+
+
+def test_a_new_vault_is_registered_after_its_scaffold(world):
+    from artmind import vault_registry as vr
+
+    plan = _plan(world)
+    vn.run_plan(plan, echo=_quiet)
+
+    entry = vr.find(plan.dir)
+    assert (entry.name, entry.serve, entry.admin_ui) == ("demo", 8380, 8381)
+    config = (plan.dir / ".artmind" / "config.env").read_text()
+    assert "ARTMIND_KG_NEO4J_URI=bolt://127.0.0.1:7688" in config
+    assert "ARTMIND_SERVE_PORT=8380\n" in config and "ARTMIND_ADMIN_UI_PORT=8381\n" in config
+    assert list(vn.STEPS).index("register") == list(vn.STEPS).index("scaffold") + 1
+
+
+def test_a_taken_name_stops_the_register_step_with_the_fix(world, tmp_path):
+    from artmind import vault_registry as vr
+
+    vr.save([vr.Entry(name="demo", vault=tmp_path / "other", vault_id=None, serve=8380, admin_ui=8381)])
+    plan = _plan(world)
+
+    with pytest.raises(vn.VaultNewError, match="step 'register' failed: 'demo' is already registered"):
+        vn.run_plan(plan, echo=_quiet)

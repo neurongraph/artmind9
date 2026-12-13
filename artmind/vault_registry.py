@@ -58,7 +58,7 @@ class RegistryError(ValueError):
 def registry_file() -> Path:
     """`~/.artmind/vaults.yaml`. A call-time seam (tests repoint it), and always the
     machine home, like the machine `config.env`, never a vault's `.artmind/`."""
-    return Path.home() / ".artmind" / "vaults.yaml"
+    return Path.home() / MARKER / "vaults.yaml"
 
 
 @dataclass(frozen=True)

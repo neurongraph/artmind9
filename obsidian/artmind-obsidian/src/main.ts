@@ -8,7 +8,7 @@ import { GitReader } from "./git";
 import { type Mapping, VAULT_YAML, mappingFor, promptsOnArrival, readMappings } from "./manifest";
 import { NOTHING_PERSISTED, type Persisted, readPersisted, withPersisted } from "./persist";
 import { ServeManager, type ServeState, type ServeStop, serveStatusText, serveText } from "./serve";
-import { realServeDeps } from "./serveDeps";
+import { realServeDeps, registeredServePort } from "./serveDeps";
 import { type ArtmindSettings, mergeSettings } from "./settings";
 import type { PanelTarget } from "./state";
 import { COMMANDS, LABELS, NOTE_COMMANDS } from "./texts";
@@ -63,7 +63,7 @@ export default class ArtmindPlugin extends Plugin {
     const cli = new ArtmindCli({ path: this.artmindSettings.artmindPath || "artmind", cwd: root, extraEnv: () => this.serve?.env() ?? {} });
     this.serve = new ServeManager(realServeDeps(root, () => cli.path), {
       enabled: () => this.artmindSettings.serveEnabled,
-      port: () => this.artmindSettings.servePort,
+      port: () => registeredServePort(cli, root),
       vaultRoot: root,
       startedPid: () => this.artmindSettings.servePid,
       saveStartedPid: (pid) => this.saveServePid(pid),

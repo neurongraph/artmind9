@@ -560,11 +560,36 @@ def serve(host: str, port: int | None) -> None:
 
     from artmind._entry import DEFAULT_PORT
     from artmind.server import create_app
+    from paths import ARTMIND_VAULT_DIR
 
     if port is None:
         port = int(os.environ.get("ARTMIND_SERVE_PORT", DEFAULT_PORT))
+    _serve_registry_check(vault_dir=ARTMIND_VAULT_DIR, port=port)
     click.echo(f"artmind serve listening on http://{host}:{port}")
     uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+
+
+def _serve_registry_check(*, vault_dir: Path | None, port: int) -> None:
+    """Registry spec R6/R7, before serve binds: one warning for a vault with no registry
+    entry (serve still runs, exactly as before), and a loud failure when its port is
+    already taken -- naming the entry, what answers there, and the fix. Never writes."""
+    from artmind import vault_registry as vr
+
+    if vault_dir is None:
+        return
+    entry = vr.find(vault_dir)
+    if entry is None:
+        click.echo(f"artmind: this vault is not in the machine registry; run `artmind init` "
+                   f"in {vault_dir} to register it (and give it its own port).", err=True)
+    if not vr.port_in_use(port):
+        return
+    health = vr.probe_health(port)
+    holder = (f"an artmind serve for {health.get('vault') or 'no vault'}" if health
+              else "an unknown process")
+    who = f"registry entry '{entry.name}'" if entry else "this vault (not registered)"
+    raise click.ClickException(
+        f"port {port} ({who}) is already in use by {holder}. Stop it, or move this vault: "
+        f"`artmind vault register --port N --vault {shlex.quote(str(vault_dir))}`.")
 
 
 @cli.command("chat-ui")
@@ -608,7 +633,9 @@ def chat_ui(
 
 @cli.command("admin-ui")
 @click.option("--host", default="127.0.0.1", show_default=True, help="Interface to bind.")
-@click.option("--port", default=8379, show_default=True, type=int, help="Port to bind.")
+@click.option("--port", default=None, type=int,
+              help="Port to bind. Defaults to $ARTMIND_ADMIN_UI_PORT (the vault's allocated port, "
+                   "written by `artmind init`), else 8379.")
 @aliased_option(
     "--acpCmd", "--acp-cmd",
     param="acp_cmd",
@@ -632,11 +659,18 @@ def chat_ui(
     "$ARTMIND_SDK_BASE_URL is set.",
 )
 def admin_ui(
-    host: str, port: int, acp_cmd: str | None, model: str | None, base_url: str | None
+    host: str, port: int | None, acp_cmd: str | None, model: str | None, base_url: str | None
 ) -> None:
     """Launch the artmind admin web UI (Claude Agent SDK or an ACP agent)."""
+    from artmind.vault_registry import ADMIN_UI_DEFAULT, ADMIN_UI_PORT_ENV
     from artmind.webui.app import run_admin_ui
     from artmind.webui.backends import set_acp_agent_cmd, set_sdk_base_url, set_sdk_model
+
+    if port is None:
+        try:
+            port = int(os.environ.get(ADMIN_UI_PORT_ENV) or ADMIN_UI_DEFAULT)
+        except ValueError:
+            raise click.ClickException(f"{ADMIN_UI_PORT_ENV} is not a port number: {os.environ[ADMIN_UI_PORT_ENV]!r}")
 
     set_acp_agent_cmd(acp_cmd)
     set_sdk_model(model)
@@ -7423,9 +7457,11 @@ def vault_status(compact: bool):
 @click.option("--noPlugins", "no_plugins", is_flag=True, help="Skip the Obsidian plugins: no community plugins, and Web Viewer is not switched on.")
 @click.option("--noOpen", "no_open", is_flag=True, help="Don't open Obsidian at the end.")
 @click.option("--yes", "yes", is_flag=True, help="Don't ask for confirmation.")
+@dry_run_option("Check everything and describe the plan (folder, Neo4j, GitHub, registry ports); "
+                "create nothing", legacy=False)
 @compact_option
 def vault_new_cmd(name, join, directory, github_owner, local_only, neo4j_uri, neo4j_user,
-                  neo4j_password, neo4j_database, no_plugins, no_open, yes, compact):
+                  neo4j_password, neo4j_database, no_plugins, no_open, yes, dry_run, compact):
     """Create a ready-to-open vault NAME, or join an existing one with --join.
 
     NAME is also the GitHub repo (private, owned by the active `gh` account)
@@ -7452,6 +7488,17 @@ def vault_new_cmd(name, join, directory, github_owner, local_only, neo4j_uri, ne
     except vn.VaultNewError as e:
         raise click.ClickException(str(e))
     click.echo(vn.describe(plan, resuming), err=True)
+    if dry_run:
+        click.echo("Dry run: nothing was created.", err=True)
+        _echo_json({
+            "dry_run": True, "name": plan.name, "dir": str(plan.dir), "join": plan.join,
+            "github_repo": plan.repo,
+            "neo4j": "neo4j-manager" if plan.uses_neo4j_manager else "external",
+            "plugins": plan.plugins, "resuming": bool(resuming),
+            "registry": vn.planned_registration(plan),
+            "next": f"artmind vault new {shlex.quote(name)} (same options, without --dryRun)",
+        }, compact)
+        return
     if not yes:
         click.confirm("Proceed?", default=True, abort=True, err=True)
     try:
@@ -7881,8 +7928,10 @@ def vault_migrate_frontmatter_cmd(dry_run, compact):
               "(refused if any has uncommitted changes).")
 @click.option("--schema", "schema_names", multiple=True,
               help="With --force: refresh only this packaged schema (repeatable, comma-splittable; adds it if absent), e.g. personal_journal.")
+@dry_run_option("List every file, link and plugin copy it would write, and the registry entry; "
+                "write nothing (not with --force)", legacy=False)
 @compact_option
-def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bool):
+def init(directory: str, force: bool, schema_names: tuple[str, ...], dry_run: bool, compact: bool):
     """Make DIRECTORY (default: the current one) an artmind vault, or bring an existing one up to date.
 
     The vault is your Obsidian vault, your git repo and your artmind knowledge
@@ -7903,12 +7952,19 @@ def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bo
     Notes already ingested are not re-read under a changed schema (an unchanged
     note takes the metadata-only fast path): re-extract them with
     `artmind ingest async|sync <folder> --reextract`.
+
+    It also registers the vault in this machine's vault registry
+    (~/.artmind/vaults.yaml), allocating its serve and admin-ui ports and writing
+    them into its config.env; re-running it adopts a vault made before the
+    registry existed. `--dryRun` lists all of it and writes nothing.
     """
     from artmind.setup import SOURCE_CHECKOUT_MESSAGE, is_artmind_source, refresh_vault_domains, scaffold_vault
 
     names = [n.strip() for item in schema_names for n in item.split(",") if n.strip()]
     if names and not force:
         raise click.UsageError("--schema only applies together with --force.")
+    if dry_run and force:
+        raise click.UsageError("--dryRun does not cover --force; run `artmind init --dryRun` on its own.")
 
     root = Path(directory).expanduser().resolve()
     if not root.is_dir():
@@ -7916,6 +7972,9 @@ def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bo
     if is_artmind_source(root):
         # Before `git init` / scaffolding: nothing may be written into the repo.
         raise click.ClickException(SOURCE_CHECKOUT_MESSAGE.format(root=root))
+    if dry_run:
+        _init_dry_run(root, compact)
+        return
 
     git_initialised = False
     if not (root / ".git").exists():
@@ -7939,6 +7998,8 @@ def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bo
             refreshed = refresh_vault_domains(root, names or None)
         except ValueError as e:
             raise click.ClickException(str(e))
+
+    registry, registry_warnings = _init_register(root)
 
     click.echo(f"Vault:    {summary['vault']}", err=True)
     if git_initialised:
@@ -7979,6 +8040,12 @@ def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bo
         )
     elif vault_id:
         click.echo(f"Vault id: {vault_id}", err=True)
+    if registry["action"] == "failed":
+        click.echo(f"Registry: not registered -- {registry_warnings[0]}", err=True)
+    else:
+        ports = registry["ports"]
+        click.echo(f"Registry: {registry['name']} ({registry['action']}) -- serve {ports['serve']}, "
+                   f"admin-ui {ports['admin_ui']}", err=True)
 
     machine_config = summary.get("machine_config", {})
     action = machine_config.get("action")
@@ -8010,6 +8077,7 @@ def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bo
         f"plus the Neo4j instance, a private GitHub repo and the Obsidian plugins.", err=True
     )
     _echo_json({
+        "warnings": registry_warnings,
         "vault": str(summary["vault"]),
         "git_initialised": git_initialised,
         "schemas": list(summary["schemas"]),
@@ -8019,8 +8087,72 @@ def init(directory: str, force: bool, schema_names: tuple[str, ...], compact: bo
         "vault_id": vault_id,
         "machine_config": action,
         "manifest": str(root / ".artmind" / "vault.yaml"),
+        "registry": registry,
         "next": "artmind setup",
     }, compact)
+
+
+def _registry_summary(plan) -> dict:
+    return {"action": plan.action, "name": plan.entry.name,
+            "ports": {"serve": plan.entry.serve, "admin_ui": plan.entry.admin_ui},
+            "config_lines": plan.config_lines}
+
+
+def _init_register(root: Path) -> tuple[dict, list[str]]:
+    """Register the vault `init` just scaffolded. A refusal (a name taken by another
+    vault, an adopted port already allocated) is a warning naming the fix, never a
+    failed `init`: the vault is made either way."""
+    from artmind import vault_registry as vr
+
+    try:
+        return _registry_summary(vr.register(root)), []
+    except vr.RegistryError as e:
+        return {"action": "failed"}, [f"{e} (then re-run `artmind init`)"]
+
+
+def _init_dry_run(root: Path, compact: bool) -> None:
+    """`init --dryRun` (registry plan A2): what a real run would write, nothing written."""
+    from artmind import vault as vault_mod
+    from artmind import vault_registry as vr
+    from artmind.setup import plan_scaffold_vault
+
+    try:
+        planned = plan_scaffold_vault(root)
+    except (ValueError, vault_mod.VaultError) as e:
+        raise click.ClickException(str(e))
+    if not (root / ".git").exists():
+        planned.insert(0, f"git init {root}")
+    warnings: list[str] = []
+    if vault_mod.is_vault(root):
+        try:
+            registry = _registry_summary(vr.register(root, dry_run=True))
+        except vr.RegistryError as e:
+            registry, warnings = {"action": "failed"}, [str(e)]
+    else:
+        registry = _planned_new_registration(root)
+    if registry.get("config_lines") and registry["action"] != "unchanged":
+        planned.append(f"write {', '.join(registry['config_lines'])} into {root / '.artmind' / 'config.env'}")
+    for line in planned:
+        click.echo(f"  {line}", err=True)
+    click.echo("Dry run: nothing was written." if planned else "Dry run: nothing would change.", err=True)
+    _echo_json({"warnings": warnings, "dry_run": True, "vault": str(root), "planned": planned,
+                "registry": registry, "next": None if not planned else f"artmind init {shlex.quote(str(root))}"},
+               compact)
+
+
+def _planned_new_registration(root: Path) -> dict:
+    """The entry a not-yet-scaffolded directory would get: the same name and allocation
+    rules as `vault_registry.register`, without the vault it needs to exist."""
+    from artmind import vault_registry as vr
+
+    entries = vr.load()
+    if root.name in {e.name for e in entries}:
+        return {"action": "failed"}
+    used = {p for e in entries for p in (e.serve, e.admin_ui)}
+    serve = vr.allocate_port(base=vr.SERVE_DEFAULT, used=used)
+    admin = vr.allocate_port(base=vr.ADMIN_UI_DEFAULT, used=used | {serve})
+    return {"action": "registered", "name": root.name, "ports": {"serve": serve, "admin_ui": admin},
+            "config_lines": [f"{vr.SERVE_PORT_ENV}={serve}", f"{vr.ADMIN_UI_PORT_ENV}={admin}"]}
 
 
 @cli.command("setup")

@@ -13,7 +13,9 @@ text reviewed against the conventions tests.
 Prerequisite outside this plan: `artmind vault list` (the machine vault registry spec §8,
 `docs/superpowers/specs/2026-12-12-machine-vault-registry-design.md`, plan
 `docs/superpowers/plans/2026-12-12-machine-vault-registry.md` — §0 accepted 2026-12-12) —
-T2's step 0 calls it and the live check needs it.
+T2's step 0 calls it and the live check needs it. **Built 2026-12-13** (`artmind/vault_registry.py`;
+rows carry A2's fields: `name`, `vault`, `vault_id`, `ports`, `tags`, `federation`,
+`registered_at`, plus `local` and `health`).
 
 ---
 

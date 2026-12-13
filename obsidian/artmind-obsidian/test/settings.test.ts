@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SETTINGS, NOTICE_LABELS, mergeSettings, validPort } from "../src/settings";
+import { DEFAULT_SETTINGS, NOTICE_LABELS, mergeSettings } from "../src/settings";
 
 describe("settings (spec §7)", () => {
   it("has no commit offer any more: the footer replaces it (checklist spec §4)", () => {
@@ -38,24 +38,18 @@ describe("settings (spec §7)", () => {
     expect(merged.headPollSeconds).toBe(15);
   });
 
-  it("leaves serve off by default, on an automatic port, with no pid claimed", () => {
+  it("leaves serve off by default, with no pid claimed", () => {
     expect(DEFAULT_SETTINGS.serveEnabled).toBe(false);
-    expect(DEFAULT_SETTINGS.servePort).toBe(0);
     expect(DEFAULT_SETTINGS.servePid).toBe(0);
-    const merged = mergeSettings({ serveEnabled: true, servePort: 8390, servePid: 77 });
-    expect([merged.serveEnabled, merged.servePort, merged.servePid]).toEqual([true, 8390, 77]);
-  });
-
-  it("refuses a serve port that is not a usable TCP port", () => {
-    for (const port of [0, 80, 8377.5, 70000, "8390", -1]) expect(mergeSettings({ servePort: port }).servePort).toBe(0);
-    expect(validPort(1024)).toBe(true);
-    expect(validPort(65535)).toBe(true);
+    const merged = mergeSettings({ serveEnabled: true, servePid: 77 });
+    expect([merged.serveEnabled, merged.servePid]).toEqual([true, 77]);
     expect(mergeSettings({ servePid: -3 }).servePid).toBe(0);
   });
 
-  it("treats the old 8377 default, saved into every vault, as automatic", () => {
-    expect(mergeSettings({ servePort: 8377 }).servePort).toBe(0);
-    expect(mergeSettings({ servePort: 8390 }).servePort).toBe(8390);
+  it("drops a serve port saved by an older version: the registry owns the port now", () => {
+    const merged = mergeSettings({ serveEnabled: true, servePort: 8390 }) as unknown as Record<string, unknown>;
+    expect("servePort" in merged).toBe(false);
+    expect(merged.serveEnabled).toBe(true);
   });
 
   it("ignores malformed data", () => {

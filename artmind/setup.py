@@ -145,6 +145,15 @@ def ensure_machine_config() -> dict:
     return {"action": action, "path": str(MACHINE_CONFIG_ENV), "source": str(source)}
 
 
+def ensure_vault_registry() -> dict:
+    """Make sure the machine vault registry (`~/.artmind/vaults.yaml`) exists (registry
+    spec R1). Never touches an existing file's entries. Called by `artmind setup`."""
+    from artmind import vault_registry
+
+    created = vault_registry.ensure_file()
+    return {"action": "created" if created else "ok", "path": str(vault_registry.registry_file())}
+
+
 def scaffold_run_folder() -> dict:
     """Create the run folder + data dirs and seed machine config, skills and schemas.
 
@@ -220,6 +229,7 @@ def scaffold_run_folder() -> dict:
     data_model.stamp_if_fresh(data_model.MODEL_FILE, data_model.DB_PATH)
 
     machine_config = ensure_machine_config()
+    vault_registry = ensure_vault_registry()
 
     # Package assets: always refreshed — the package is their source of truth.
     # (Skills/opencode skipped entirely when vault-resident, per the docstring.)
@@ -252,6 +262,7 @@ def scaffold_run_folder() -> dict:
         "run_folder": str(ARTMIND_HOME),
         "data_dir": str(ARTMIND_DATA_DIR),
         "machine_config": machine_config,
+        "vault_registry": vault_registry,
         "skills_refreshed": skills_refreshed,
         "schemas_copied": schemas_copied,
         "opencode_refreshed": opencode_refreshed,
@@ -490,6 +501,77 @@ SOURCE_CHECKOUT_MESSAGE = (
     "{root} is artmind's own source checkout, not a vault; refusing to turn it into one.\n"
     "  Pass your vault's path: `artmind init <vault>` (or cd into it first)."
 )
+
+
+def plan_scaffold_vault(root: Path) -> list[str]:
+    """What `scaffold_vault(root)` would write, one line each; writes nothing.
+
+    For `artmind init --dryRun` (registry plan A2). It follows the same seed-only-when-
+    absent rules: a line names a file or directory that would be created, a block that
+    would be added or replaced, a symlink that would be (re)made, or a plugin file that
+    would be copied. An empty list means a re-run would change nothing on disk."""
+    root = Path(root).expanduser().resolve()
+    if is_artmind_source(root):
+        raise ValueError(SOURCE_CHECKOUT_MESSAGE.format(root=root))
+    from artmind import data_model
+    from artmind.manifest import read_vault_id
+    from artmind.vault import gitattributes_would_change, gitignore_would_change
+
+    layout = VaultLayout(root)
+    lines: list[str] = []
+    for directory in (
+        layout.artmind_dir, layout.domains_dir, layout.schemas_dir,
+        layout.data_dir, layout.kg_dir, layout.originals_dir, layout.markdowns_dir,
+        layout.structured_dir, layout.structured_text_dir, layout.graph_snapshot_dir,
+        layout.jobs_dir, layout.refine_dir, layout.logs_dir, layout.skills_dir,
+        layout.opencode_agents_dir, layout.inbox_dir,
+    ):
+        if not directory.exists():
+            lines.append(f"create directory {directory}")
+    for src in sorted(PACKAGE_SCHEMAS_DIR.glob("*_schema.yaml")):
+        if src.name.removesuffix("_schema.yaml") in STARTER_SCHEMAS and not (layout.schemas_dir / src.name).exists():
+            lines.append(f"seed schema {layout.schemas_dir / src.name}")
+    if PACKAGE_META_YAML.is_file() and not layout.meta_yaml.exists():
+        lines.append(f"seed {layout.meta_yaml}")
+    if not layout.data_model.exists() and data_model.is_fresh(
+        layout.data_model, layout.registry_db, kg_dir=layout.kg_dir,
+        same_as=layout.same_as, curation_dir=layout.curation_dir,
+    ):
+        lines.append(f"stamp {layout.data_model} at model {data_model.CURRENT}")
+    if not layout.config_env.exists():
+        lines.append(f"create {layout.config_env} (0600)")
+    if not layout.vault_yaml.exists():
+        lines.append(f"create {layout.vault_yaml}")
+    if not layout.vault_yaml.exists() or read_vault_id(root) is None:
+        lines.append(f"mint a vault_id into {layout.vault_yaml}")
+
+    def _link_needed(target: Path, src: Path) -> bool:
+        return not (target.is_symlink() and target.resolve() == src.resolve())
+
+    skills = [s for s in sorted(PACKAGE_SKILLS_DIR.iterdir()) if s.is_dir()
+              and _link_needed(layout.skills_dir / s.name, s)]
+    if skills:
+        lines.append(f"link {len(skills)} skill(s) into {layout.skills_dir}: {', '.join(s.name for s in skills)}")
+    agent_src = PACKAGE_OPENCODE_DIR / "agent"
+    agents = [a for a in sorted(agent_src.glob("*.md")) if _link_needed(layout.opencode_agents_dir / a.name, a)] \
+        if agent_src.is_dir() else []
+    if agents:
+        lines.append(f"link {len(agents)} opencode agent(s) into {layout.opencode_agents_dir}")
+    if gitignore_would_change(root):
+        lines.append(f"write artmind's block into {root / '.gitignore'}")
+    if gitattributes_would_change(root):
+        lines.append(f"write artmind's block into {root / '.gitattributes'}")
+    if not MACHINE_CONFIG_ENV.exists():
+        lines.append(f"create machine config {MACHINE_CONFIG_ENV}")
+    obsidian = root / ".obsidian"
+    source = Path(PACKAGE_OBSIDIAN_PLUGIN_DIR)
+    if obsidian.is_dir() and all((source / n).is_file() for n in OBSIDIAN_PLUGIN_FILES):
+        dest = obsidian / "plugins" / OBSIDIAN_PLUGIN_ID
+        stale = [n for n in OBSIDIAN_PLUGIN_FILES
+                 if not (dest / n).is_file() or (dest / n).read_bytes() != (source / n).read_bytes()]
+        if stale:
+            lines.append(f"copy the artmind Obsidian plugin into {dest}: {', '.join(stale)}")
+    return lines
 
 
 def scaffold_vault(

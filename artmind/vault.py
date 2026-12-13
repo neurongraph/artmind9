@@ -553,6 +553,16 @@ def _write_block(path: Path, block: str) -> bool:
     splicing only the block's own bytes into the file. Lines outside the
     block -- including their exact line endings -- are the user's and are
     never touched. Returns True when the file changed."""
+    new = _planned_block(path, block)
+    if new is None:
+        return False
+    path.write_bytes(new.encode("utf-8"))
+    return True
+
+
+def _planned_block(path: Path, block: str) -> str | None:
+    """The file text `_write_block` would write, or None when it would change nothing.
+    Reads only; raises the same VaultError for a file it cannot safely edit."""
     raw = _read_raw(path)
     blocks, orphans = _find_blocks(raw)
     if orphans:
@@ -588,14 +598,11 @@ def _write_block(path: Path, block: str) -> bool:
                 "then re-run `artmind init`"
             )
         if raw[start:end].replace("\r\n", "\n") == block:
-            return False
+            return None
         eol = _line_eol(raw, start)
         block_eol = block if eol == "\n" else block.replace("\n", eol)
         new = raw[:start] + block_eol + raw[end:]
-    if new == raw:
-        return False
-    path.write_bytes(new.encode("utf-8"))
-    return True
+    return None if new == raw else new
 
 
 def write_gitignore(root: Path) -> bool:
@@ -613,6 +620,16 @@ def write_gitattributes(root: Path) -> bool:
     """Write artmind's merge rules into the vault's `.gitattributes` (R3),
     same append/replace-in-place contract as `write_gitignore`."""
     return _write_block(Path(root) / ".gitattributes", GITATTRIBUTES_BLOCK)
+
+
+def gitignore_would_change(root: Path) -> bool:
+    """`write_gitignore` would change the file (read-only; for `init --dryRun`)."""
+    return _planned_block(Path(root) / ".gitignore", GITIGNORE_BLOCK) is not None
+
+
+def gitattributes_would_change(root: Path) -> bool:
+    """`write_gitattributes` would change the file (read-only; for `init --dryRun`)."""
+    return _planned_block(Path(root) / ".gitattributes", GITATTRIBUTES_BLOCK) is not None
 
 
 def read_state(layout: VaultLayout) -> dict:
