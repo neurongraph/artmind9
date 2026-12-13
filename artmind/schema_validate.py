@@ -873,41 +873,91 @@ def reserved_relationship_warnings(schema: dict, schema_name: str = "") -> list[
     return warnings
 
 
-def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
-    """WARNs for the schema-led extraction contract (spec 2026-12-10 §11.5) that a schema not
-    yet reworked (plan P8) may break: they become errors only when the rework lands."""
+def _families_read(domain: str) -> set[str]:
+    """Classes whose type families a mart declaration or a saved view of `domain` reads. Any
+    read error gives an empty set: a check never fails validation by itself."""
+    found: set[str] = set()
+    try:
+        from artmind.mart.declaration import load_declaration
+
+        decl = load_declaration(domain)
+        if decl is not None:
+            if decl.type.families or decl.type.families_by_name or any(w.families for w in decl.wholes.values()):
+                found.update(decl.type.classes)
+                found.update(w_cls for w in decl.wholes.values() if w.families for w_cls in decl.happening_classes)
+    except Exception:
+        pass
+    try:
+        from artmind.kg_views.store import list_views
+
+        views, _ = list_views([domain])
+        for loaded in views:
+            cypher = loaded.spec.cypher or ""
+            if "type_family" in cypher or ".family" in cypher:
+                found.update(re.findall(r"\b[A-Z][A-Z0-9_]+\b", cypher))
+    except Exception:
+        pass
+    return found
+
+
+def contract_issues(schema: dict, schema_name: str = "") -> list[tuple[str, str]]:
+    """The schema-led extraction contract's checks (spec 2026-12-10 §11.5) as `(code, text)`.
+    WARNs for now (plan P8a); P8c turns them into errors by code. A chunks-only schema has none.
+
+    Codes: identity, roles, types, family, type_examples, part_free_text, rel_properties, mode."""
     label = schema_name or schema.get("name", "<unnamed>")
     types = schema.get("entity_types")
-    if not isinstance(types, dict):
+    if not isinstance(types, dict) or not graph_extraction_enabled(schema):
         return []
-    out = []
+    out: list[tuple[str, str]] = []
+    if "extraction" in schema:
+        out.append(("mode", f"{label}: `extraction:` is going (linking becomes the only pipeline); "
+                            "leave the key out"))
+    read_families: set[str] | None = None
     for cls, decl in types.items():
         if not isinstance(decl, dict):
             continue
         where = f"{label}.entity_types.{cls}"
         ident = class_identity(schema, cls)
         if "identity" not in decl:
-            out.append(f"{where}: no explicit `identity:` (one of {list(IDENTITIES)}); defaulting to {ident}")
+            out.append(("identity", f"{where}: no explicit `identity:` (one of {list(IDENTITIES)}); "
+                                    f"defaulting to {ident}"))
+        if ident == "part" and extraction_mode(schema) != "linking":
+            out.append(("mode", f"{where}: parts are extracted only with `extraction: linking`; this schema is "
+                                "open, so the class gets no part entities"))
+        if ident in ("occasion", "part") and "type_examples" in decl:
+            tail = ("an {i} class needs a closed `types:` list" if "types" not in decl
+                    else "an {i} class takes its closed `types:` list only").format(i=ident)
+            out.append(("type_examples", f"{where}: uses `type_examples`; {tail}"))
+        if ident in ("occasion", "category", "part") and not decl.get("types"):
+            what = ("a part class needs a closed `types:` (the model picks one)" if ident == "part"
+                    else f"{'an' if ident == 'occasion' else 'a'} {ident} class needs a closed `types:`")
+            out.append(("types", f"{where}: {what}"))
+        if decl.get("types"):
+            if read_families is None:
+                read_families = _families_read(label)
+            if cls in read_families:
+                for t in class_types(decl):
+                    if type_family(decl, t) is None:
+                        out.append(("family", f"{where}.types.{t}: no `family:`, and a mart declaration or "
+                                              "saved view reads this class's families"))
         if ident == "part":
-            if extraction_mode(schema) != "linking":
-                out.append(f"{where}: parts are extracted only with `extraction: linking`; this schema is "
-                           "open, so the class gets no part entities")
-        if ident in ("occasion", "part") and "type_examples" in decl and "types" not in decl:
-            out.append(f"{where}: uses `type_examples`; an {ident} class needs a closed `types:` list")
-        if ident == "part":
-            if not decl.get("types"):
-                out.append(f"{where}: a part class needs a closed `types:` (the model picks one)")
             props = decl.get("properties") if isinstance(decl.get("properties"), dict) else {}
             identifier = class_identifier(schema, cls)
             for prop, pd in props.items():
                 pd = pd if isinstance(pd, dict) else {}
                 if prop == identifier or "unit" in pd or "values" in pd or pd.get("temporal"):
                     continue
-                out.append(f"{where}.properties.{prop}: part text is read from the document; free-text "
-                           "properties are not filled (a part class keeps measures (`unit:`) and closed "
-                           "values (`values:`) only)")
+                out.append(("part_free_text", f"{where}.properties.{prop}: part text is read from the "
+                            "document; free-text properties are not filled (a part class keeps measures "
+                            "(`unit:`) and closed values (`values:`) only)"))
         targets = decl.get("relates_to") if isinstance(decl.get("relates_to"), dict) else {}
         for target, entries in targets.items():
+            for entry in entries if isinstance(entries, list) else []:
+                if isinstance(entry, str) and "(properties" in entry.lower():
+                    out.append(("rel_properties", f"{where}.relates_to.{target}: {entry.strip()!r} carries "
+                                "relationship properties, which are dropped; declare distinct relationship "
+                                "names with the same role instead (e.g. ORGANISED / ATTENDED)"))
             if target not in types:
                 continue  # an undeclared target has no identity to judge
             touches_occasion = ident == "occasion" or class_identity(schema, target) == "occasion"
@@ -915,9 +965,30 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
                 continue
             for entry in relationship_entries(entries):
                 if entry.role is None:
-                    out.append(f"{where}.relates_to.{target}: {entry.name} declares no role "
-                               f"(one of {list(ROLES)}); occasion relationships need one")
+                    out.append(("roles", f"{where}.relates_to.{target}: {entry.name} declares no role "
+                                         f"(one of {list(ROLES)}); occasion relationships need one"))
+    for cls, decl in types.items():
+        if not isinstance(decl, dict) or class_identity(schema, cls) != "occasion":
+            continue
+        roles = set()
+        for src, sdecl in types.items():
+            sdecl_targets = sdecl.get("relates_to") if isinstance(sdecl, dict) else None
+            if not isinstance(sdecl_targets, dict):
+                continue
+            if src == cls:
+                for entries in sdecl_targets.values():
+                    roles.update(e.role for e in relationship_entries(entries))
+            else:
+                roles.update(e.role for e in relationship_entries(sdecl_targets.get(cls)))
+        if not roles & {"who", "where"}:
+            out.append(("roles", f"{label}.entity_types.{cls}: an occasion class declares no `who` or `where` "
+                                 "relationship; nothing would read who or where of it"))
     return out
+
+
+def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
+    """`contract_issues` as text, each opening with its code in brackets (`[types] d.entity_types.X: ...`)."""
+    return [f"[{code}] {text}" for code, text in contract_issues(schema, schema_name)]
 
 
 def schema_warnings(schema: dict, name: str) -> list[str]:

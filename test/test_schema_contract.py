@@ -258,7 +258,9 @@ def test_a_fully_declared_schema_has_no_contract_warnings():
     warnings = sv.contract_warnings(schema, "s")
     assert len(warnings) == 1
     assert "PROVISION: parts are extracted only with `extraction: linking`" in warnings[0]
-    assert sv.contract_warnings(dict(schema, extraction="linking"), "s") == []
+    # `extraction:` itself is going (P8c), so a schema that sets it earns only the [mode] note.
+    linked = sv.contract_warnings(dict(schema, extraction="linking"), "s")
+    assert len(linked) == 1 and linked[0].startswith("[mode] s: `extraction:`")
 
 
 def test_role_rule_skips_undeclared_targets():
@@ -277,3 +279,89 @@ def test_a_part_class_in_an_open_schema_warns_parts_need_linking():
                for w in sv.contract_warnings(schema, "s"))
     other = _schema(PERSON={"kind": "recurrent", "identity": "name"})
     assert not any("P5" in w for w in sv.contract_warnings(other, "s"))
+
+
+# ── P8a Task 1: contract_issues with codes ───────────────────────────────────
+
+from artmind.schema_validate import contract_issues  # noqa: E402
+
+
+def _base():
+    return {"name": "d", "entity_types": {
+        "PERSON": {"identity": "name", "relates_to": {"HAPPENING": [{"name": "ATTENDED", "role": "who"}]}},
+        "HAPPENING": {"identity": "occasion", "types": {"meal": {"family": "social"}}},
+    }}
+
+
+def _codes(schema):
+    return [c for c, _ in contract_issues(schema, "d")]
+
+
+def test_a_contract_schema_has_no_issues():
+    assert _codes(_base()) == []
+
+
+def test_category_class_needs_closed_types():
+    s = _base()
+    s["entity_types"]["MOOD"] = {"identity": "category"}
+    assert _codes(s) == ["types"]
+
+
+def test_type_examples_on_an_occasion_warns_even_with_types():
+    s = _base()
+    s["entity_types"]["HAPPENING"]["type_examples"] = ["dinner"]
+    assert _codes(s) == ["type_examples"]
+
+
+def test_inline_relationship_properties_warn():
+    s = _base()
+    s["entity_types"]["PERSON"]["relates_to"]["HAPPENING"] = ["attended (properties: {role: host})"]
+    assert "rel_properties" in _codes(s)
+
+
+def test_an_occasion_with_no_who_or_where_warns():
+    s = _base()
+    s["entity_types"]["PERSON"]["relates_to"] = {}
+    assert _codes(s) == ["roles"]
+
+
+def test_extraction_key_warns_mode():
+    s = _base()
+    s["extraction"] = "linking"
+    assert _codes(s) == ["mode"]
+
+
+def test_chunks_only_schema_has_no_issues():
+    assert _codes({"name": "d", "graph_extraction": False}) == []
+
+
+def test_family_needed_only_where_a_mart_or_view_reads_it(monkeypatch):
+    s = _base()
+    s["entity_types"]["HAPPENING"]["types"] = {"meal": {}}
+    monkeypatch.setattr("artmind.schema_validate._families_read", lambda name: set())
+    assert _codes(s) == []
+    monkeypatch.setattr("artmind.schema_validate._families_read", lambda name: {"HAPPENING"})
+    assert _codes(s) == ["family"]
+
+
+def test_families_read_never_raises_on_a_bad_store(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("unreadable")
+    monkeypatch.setattr("artmind.mart.declaration.load_declaration", boom)
+    monkeypatch.setattr("artmind.kg_views.store.list_views", boom)
+    assert sv._families_read("d") == set()
+
+
+def test_contract_warnings_text_starts_with_its_code():
+    s = _base()
+    s["entity_types"]["MOOD"] = {"identity": "category"}
+    assert sv.contract_warnings(s, "d")[0].startswith("[types] d.entity_types.MOOD")
+
+
+def test_contract_issues_never_make_validate_schema_fail():
+    s = _base()
+    s["entity_types"]["MOOD"] = {"identity": "category", "kind": "recurrent"}
+    s["extraction"] = "linking"
+    before = sv.validate_schema(_base(), META)
+    assert sv.validate_schema(s, META) == before or all("MOOD" not in e and "contract" not in e
+                                                        for e in sv.validate_schema(s, META))
