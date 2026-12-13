@@ -40,6 +40,11 @@ and refuses writes, naming its v2 vault. P9 ends when brain01 is cut over (user,
    v1 `same_as.yaml` groups are `{canonical, members}` of `name|CLASS|domain` keys (banking_corpus 407,
    brain01 159, all `merge`), so names are read straight from the keys: no id matching.
 6. From P8: v1 vaults keep querying; their schemas are ported in the v2 vault, never in v1.
+7. **Vocabulary review (user, 2026-12-13):** banking_corpus-v2 is benchmarked with the vocabulary as
+   it stands after carry-over, the split of wrong v1 merges (146 aliases moved to pending entries)
+   and `propose` (pending, unreviewed). A second run with the user's reviewed names may follow,
+   depending on the first benchmark. brain01-v2: the user reviews the `propose` output **before**
+   the ingest starts.
 
 ## Privacy
 
