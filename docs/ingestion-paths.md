@@ -127,8 +127,11 @@ ingest the note by path 1. The binary is not versioned, chunked or extracted.
 **Rules**
 
 - **One new note per binary.** Never appended to or merged with another note. If the target
-  name exists and is not this binary's note, nothing is written and the ingest says why; use a
-  `to` template such as `{stem} voice.md`.
+  name holds a file this binary did not write (a daily note you typed beside `2026-12-03.m4a`),
+  that file is left alone and the note is written beside it as `<stem>~1.md` (then `~2`, up to
+  20), with `numbered_from` in the result. A re-run finds the numbered note again by its `_source`
+  stamp and applies the usual rules to it. Fix it by hand, then merge or delete it. A `~N` name is
+  not a date, so a date-pattern filename match (and the Daily Note Navbar) will not see it.
 - **Your edits win.** artmind knows whether you edited the note by hashing its body against
   `_prepared_sha256` (frontmatter changes do not count).
   - The binary changed, the recipe changed, or a name correction was approved, and the note
