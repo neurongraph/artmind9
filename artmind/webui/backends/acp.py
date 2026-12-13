@@ -227,8 +227,14 @@ class ACPBackend:
         without a separate ``opencode auth login``. Only set if not already
         present, so an operator's own ``OPENROUTER_API_KEY`` still wins.
         """
+        from paths import config_keys_marker
+
         env = dict(os.environ)
-        changed = False
+        # The agent's Bash may `cd` into another vault; name the keys that came
+        # from this vault's config files so an artmind run there drops them.
+        marker = config_keys_marker(exclude=self._extra_env or ())
+        env.update(marker)
+        changed = bool(marker)
         if "ARTMIND_OUTPUT_BUDGET" not in env:
             env["ARTMIND_OUTPUT_BUDGET"] = "24000"
             changed = True

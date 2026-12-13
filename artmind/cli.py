@@ -301,9 +301,9 @@ def _ensure_worker_running() -> None:
     # working directory, which is the right vault when you run `ingest async`
     # from inside one and the wrong one when you run it from outside with
     # ARTMIND_VAULT set.
-    from paths import ARTMIND_VAULT_DIR
+    from paths import ARTMIND_VAULT_DIR, child_env
 
-    worker_env = dict(os.environ)
+    worker_env = child_env()
     if ARTMIND_VAULT_DIR is not None:
         worker_env["ARTMIND_VAULT"] = str(ARTMIND_VAULT_DIR)
     subprocess.Popen(

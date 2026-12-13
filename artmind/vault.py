@@ -24,6 +24,24 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+#: Names the inherited keys a parent artmind process loaded from its config
+#: files (paths.config_keys_marker). Config files are loaded into os.environ,
+#: so without it a child would take the parent vault's values for real
+#: environment variables, which beat every config file: an `artmind` run after
+#: a `cd` into another vault would use the first vault's graph.
+CONFIG_KEYS_ENV = "ARTMIND_CONFIG_KEYS"
+
+
+def drop_inherited_config(environ: "dict[str, str] | os._Environ" = os.environ) -> None:
+    """Remove the keys a parent loaded from config files, and the marker.
+
+    Run before anything reads the environment (`_entry` for the serve port,
+    `paths` for everything else); idempotent, since the marker goes too."""
+    for key in environ.pop(CONFIG_KEYS_ENV, "").split(","):
+        if key.strip():
+            environ.pop(key.strip(), None)
+
+
 # The directory artmind keeps everything in, and the manifest inside it that
 # marks the containing directory as a vault. See the module docstring for why
 # the manifest rather than the directory is the marker.

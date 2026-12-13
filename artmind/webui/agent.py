@@ -50,8 +50,15 @@ def _budget_env(env: dict[str, str] | None) -> dict[str, str]:
     """Bounded-output margin (spec 2026-11-05-bounded-output-design.md §8).
 
     Defaults only: an explicit value in ``env`` or the operator's environment wins.
+
+    Also carries the marker naming the keys this process loaded from config
+    files (``paths.config_keys_marker``): the SDK merges ``env`` onto the
+    inherited environment, and an ``artmind`` the agent runs after a ``cd``
+    into another vault must load that vault's config, not inherit this one's.
     """
-    out = dict(env or {})
+    from paths import config_keys_marker
+
+    out = {**config_keys_marker(exclude=env or ()), **(env or {})}
     for key, value in (("BASH_MAX_OUTPUT_LENGTH", "40000"), ("ARTMIND_OUTPUT_BUDGET", "24000")):
         if key not in out and key not in os.environ:
             out[key] = value

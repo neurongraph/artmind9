@@ -20,7 +20,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from artmind.vault import VaultError, resolve_vault
+from artmind.vault import VaultError, drop_inherited_config, resolve_vault
 
 DEFAULT_PORT = 8377
 HEALTH_TIMEOUT = 0.25
@@ -110,6 +110,9 @@ def _proxy(base_url: str, args: list[str]) -> int:
 
 
 def main() -> None:
+    # A port a parent artmind loaded from its own vault's config must not pick
+    # the serve for this one (artmind.vault.CONFIG_KEYS_ENV).
+    drop_inherited_config()
     args = sys.argv[1:]
     if args and args[0] == "query" and not os.environ.get("ARTMIND_NO_PROXY"):
         base_url = _base_url()
