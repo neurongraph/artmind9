@@ -5,7 +5,7 @@ export const VAULT_YAML = ".artmind/vault.yaml";
 
 /** File types whose arrival prompts "N new files … [Ingest now]" (spec §4.3).
  * Notes never prompt: Obsidian saves them every few seconds. */
-export const PROMPTING_EXTENSIONS = [".pdf", ".pptx", ".docx", ".xlsx", ".csv"];
+export const PROMPTING_EXTENSIONS = [".pdf", ".pptx", ".docx", ".html", ".htm", ".xlsx", ".csv"];
 
 export interface Mapping {
   path: string;

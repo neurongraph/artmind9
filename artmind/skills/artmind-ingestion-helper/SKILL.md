@@ -159,7 +159,7 @@ With `--compact`, each file in `job-status`/`job-results` carries `entities` and
 read `null` as "not extracted", never as "extracted nothing". While a file is in `extract_kg`,
 `job-status` also gives its `chunk_progress` (chunks done per step).
 
-**How a converted body looks.** Every converted document (pdf, pptx, docx) has its tables
+**How a converted body looks.** Every converted document (pdf, pptx, docx, html) has its tables
 unpadded, a cell merged across columns written once, empty rows and columns dropped, and each
 table as its own block; a pptx slide's speaker notes follow it under `**Speaker notes:**`.
 This only reaches a document when it is converted again.
