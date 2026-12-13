@@ -83,7 +83,7 @@ def test_a_linking_schema_with_no_part_class_makes_no_parts_call(run_extract):
 
 
 def test_open_mode_makes_no_parts_call(run_extract):
-    schema = {k: v for k, v in SCHEMA.items() if k != "extraction"}
+    schema = {**SCHEMA, "extraction": "open"}
     result = run_extract(POLICY, schema=schema, parts=ANSWER, name="policy", entities=[])
     assert result.parts_calls == 0 and "parts" not in result.file_result
 

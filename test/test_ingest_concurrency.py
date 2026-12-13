@@ -65,7 +65,7 @@ def _setup_extract_env(monkeypatch, tmp_path: Path, n_chunks: int) -> dict:
     # Redirect all path globals extract_kg reads.
     schemas_dir = tmp_path / "schemas"
     schemas_dir.mkdir(parents=True)
-    (schemas_dir / "testdom_schema.yaml").write_text("entities_prompt: p\n", encoding="utf-8")
+    (schemas_dir / "testdom_schema.yaml").write_text("extraction: open\nentities_prompt: p\n", encoding="utf-8")
     monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas_dir)
     monkeypatch.setattr(ing, "KG_DIR", tmp_path / "kg")
     monkeypatch.setattr(ing, "MARKDOWNS_DIR", tmp_path / "markdowns")  # empty → no frontmatter

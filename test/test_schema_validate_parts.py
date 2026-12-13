@@ -55,7 +55,7 @@ def test_part_identifier_and_values_properties_do_not_warn():
 
 
 def test_part_class_in_open_schema_warns():
-    schema = _schema(P=PART)
+    schema = _schema("open", P=PART)
     warnings = sv.contract_warnings(schema, "s")
     assert any("s.entity_types.P" in w and "extraction: linking" in w for w in warnings)
     assert not any("until P5" in w or "plan P5" in w for w in warnings)

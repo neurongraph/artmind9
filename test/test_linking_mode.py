@@ -4,9 +4,15 @@ from _linking import SCHEMA
 META = {"reserved_prefix": "_", "kinds": {"recurrent": "", "occurrent": ""}}
 
 
-def test_default_is_open():
-    assert extraction_mode({"entity_types": {}}) == "open"
-    assert extraction_mode(None) == "open"
+def test_default_is_linking():
+    """Open mode ignores roles, types and parts; linking is the default (user, 2026-12-13, ahead of P8c)."""
+    assert extraction_mode({"entity_types": {}}) == "linking"
+    assert extraction_mode(None) == "linking"
+    assert extraction_mode({"extraction": "bogus"}) == "linking"
+
+
+def test_open_is_still_read_until_p8c():
+    assert extraction_mode({"extraction": "open"}) == "open"
 
 
 def test_linking_is_read():

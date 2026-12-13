@@ -582,15 +582,16 @@ def class_identifier(schema: dict, entity_class: str) -> str | None:
     return str(value) if isinstance(value, str) and value.strip() else None
 
 
-#: How a schema's chunks are extracted (spec 2026-12-10 §6.4): today's open prompts, or
-#: vocabulary linking (two calls per chunk). `linking` becomes the only mode in P8.
+#: How a schema's chunks are extracted (spec 2026-12-10 §6.4): vocabulary linking (two calls per chunk), the
+#: default since 2026-12-13, or the old open prompts, kept only as `extraction: open` until P8c removes them.
 EXTRACTION_MODES = ("open", "linking")
 
 
 def extraction_mode(schema: dict | None) -> str:
-    """The schema's `extraction:` value; `open` when absent or unreadable (validate reports it)."""
+    """`open` only when the schema says `extraction: open`; otherwise `linking` (absent, unreadable or a bad
+    value, which validate reports). Open mode ignores roles, types and parts (user, 2026-12-13)."""
     value = schema.get("extraction") if isinstance(schema, dict) else None
-    return value if value in EXTRACTION_MODES else "open"
+    return value if value in EXTRACTION_MODES else "linking"
 
 
 def class_admit(schema: dict, entity_class: str) -> str:

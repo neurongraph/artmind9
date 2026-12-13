@@ -138,7 +138,7 @@ def test_extract_kg_stages_one_name_for_the_documents_own_entity(ingest_env, mon
     schemas = vault / "schemas"
     schemas.mkdir(exist_ok=True)
     (schemas / "contracts_schema.yaml").write_text(
-        "name: contracts\nsubject: contracts\ndocument_entity:\n  classes: [AMENDMENT]\n"
+        "name: contracts\nextraction: open\nsubject: contracts\ndocument_entity:\n  classes: [AMENDMENT]\n"
         "entity_types:\n  AMENDMENT:\n    kind: occurrent\n    description: A change to a contract.\n"
         "  PARTY:\n    kind: recurrent\n    description: A party.\n"
     )
@@ -272,7 +272,7 @@ def test_extract_kg_dates_the_documents_own_entity_from_the_document(ingest_env,
     schemas = vault / "schemas"
     schemas.mkdir(exist_ok=True)
     (schemas / "contracts_schema.yaml").write_text(
-        "name: contracts\nsubject: contracts\n"
+        "name: contracts\nextraction: open\nsubject: contracts\n"
         "temporal:\n  document:\n    valid_from: [Dated]\n"
         "document_entity:\n  classes: [AMENDMENT]\n  date_labels: [Amendment Date]\n"
         "entity_types:\n  AMENDMENT:\n    kind: occurrent\n    description: A change to a contract.\n"

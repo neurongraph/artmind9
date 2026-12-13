@@ -14,6 +14,7 @@ import artmind.ingest as ing
 
 JOURNAL_SCHEMA = """\
 name: journal
+extraction: open
 subject: a personal journal
 temporal:
   document:

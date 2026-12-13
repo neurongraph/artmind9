@@ -254,11 +254,12 @@ def test_a_fully_declared_schema_has_no_contract_warnings():
                "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}},
         PERSON={"kind": "recurrent", "identity": "name"},
     )
-    # The one thing still flagged is that the schema is open, so parts are not extracted.
-    warnings = sv.contract_warnings(schema, "s")
-    assert len(warnings) == 1
-    assert "PROVISION: parts are extracted only with `extraction: linking`" in warnings[0]
-    # `extraction:` itself is going (P8c), so a schema that sets it earns only the [mode] note.
+    # Linking is the default, so a schema with no `extraction:` key has nothing to flag.
+    assert sv.contract_warnings(schema, "s") == []
+    # Saying `open` is what flags parts: they are extracted only with linking.
+    opened = sv.contract_warnings(dict(schema, extraction="open"), "s")
+    assert any("PROVISION: parts are extracted only with `extraction: linking`" in w for w in opened)
+    # `extraction:` itself is going (P8c), so a schema that sets it earns the [mode] note.
     linked = sv.contract_warnings(dict(schema, extraction="linking"), "s")
     assert len(linked) == 1 and linked[0].startswith("[mode] s: `extraction:`")
 
@@ -274,7 +275,7 @@ def test_role_rule_skips_undeclared_targets():
 
 
 def test_a_part_class_in_an_open_schema_warns_parts_need_linking():
-    schema = _schema(PROVISION={"kind": "recurrent", "identity": "part", "types": ["rule"]})
+    schema = dict(_schema(PROVISION={"kind": "recurrent", "identity": "part", "types": ["rule"]}), extraction="open")
     assert any("extraction: linking" in w and "s.entity_types.PROVISION" in w
                for w in sv.contract_warnings(schema, "s"))
     other = _schema(PERSON={"kind": "recurrent", "identity": "name"})

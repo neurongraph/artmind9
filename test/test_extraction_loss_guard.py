@@ -106,7 +106,7 @@ def _schemas(vault, monkeypatch):
     schemas = vault / "schemas"
     schemas.mkdir(exist_ok=True)
     src = Path(ing.__file__).parent / "domains" / "schemas" / "general_schema.yaml"
-    (schemas / "general_schema.yaml").write_text(src.read_text())
+    (schemas / "general_schema.yaml").write_text("extraction: open\n" + src.read_text())
     monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas)
 
 

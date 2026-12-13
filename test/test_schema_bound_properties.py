@@ -73,6 +73,7 @@ def test_declared_order_can_leave_out_own_keys():
 
 NO_PROPS_SCHEMA = """\
 name: journal
+extraction: open
 subject: a journal
 entity_types:
   EVENT:
