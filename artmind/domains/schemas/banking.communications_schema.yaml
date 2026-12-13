@@ -1,7 +1,7 @@
 name: banking.communications
-description: Staff training materials and customer communication templates for FirstUK Bank — covering
-  mandatory compliance training modules (AML, KYC, GDPR, fraud), product training, branch operations training,
-  email/SMS templates, and call centre scripts.
+description: Staff training materials and customer communication templates for FirstUK Bank — covering mandatory
+  compliance training modules (AML, KYC, GDPR, fraud), product training, branch operations training, email/SMS templates,
+  and call centre scripts.
 subject: banking communications and training document analysis
 persona: a training designer or communications manager
 temporal:
@@ -25,10 +25,9 @@ entity_types:
   COMMUNICATION_TEMPLATE:
     kind: recurrent
     identity: name
-    description: A named, reusable communication template — email, SMS, letter, or call centre script
-      — designed for a specific trigger event or customer interaction. Capture the template's purpose,
-      trigger condition, key structure, tone, and any embedded regulatory disclosures. Each named template
-      is a separate entity.
+    description: A named, reusable communication template — email, SMS, letter, or call centre script — designed
+      for a specific trigger event or customer interaction. Capture the template's purpose, trigger condition, key
+      structure, tone, and any embedded regulatory disclosures. Each named template is a separate entity.
     type_examples:
     - email_template
     - sms_template
@@ -105,18 +104,20 @@ entity_types:
       - promotes
       - confirms_opening_of
       - provides_information_about
-    guidance: |-
-      Each named communication template captured as a COMMUNICATION_TEMPLATE.
+    guidance: 'Each named communication template captured as a COMMUNICATION_TEMPLATE.
+
       COMMUNICATION_TEMPLATE names match template headings exactly.
+
       COMMUNICATION_TEMPLATE entities include trigger_event, channel, variables_used.
-      Naming: use the template title from the document. RIGHT:   { "name": "Account Opening Confirmation Email Template" }
+
+      Naming: use the template title from the document. RIGHT:   { "name": "Account Opening Confirmation Email Template"
+      }'
   TEMPLATE_VARIABLE:
     kind: recurrent
     identity: name
-    description: A named placeholder in a template that is replaced with dynamic data at send time — customer
-      name, account number, balance, rate, date, etc. Extract variable names and what data they represent.
-      Group closely related variables (e.g., all address fields) into one entity only if the document
-      treats them as a unit.
+    description: A named placeholder in a template that is replaced with dynamic data at send time — customer name,
+      account number, balance, rate, date, etc. Extract variable names and what data they represent. Group closely
+      related variables (e.g., all address fields) into one entity only if the document treats them as a unit.
     type_examples:
     - customer_data
     - account_data
@@ -150,9 +151,9 @@ entity_types:
   TRAINING_MODULE:
     kind: recurrent
     identity: name
-    description: A named, self-contained unit of staff training with defined content, learning objectives,
-      and an assessment. Each module covering a distinct topic (AML, KYC, GDPR, Fraud, etc.) is a separate
-      entity. Also extract the overall training program as a top-level entity when described as a whole.
+    description: A named, self-contained unit of staff training with defined content, learning objectives, and an
+      assessment. Each module covering a distinct topic (AML, KYC, GDPR, Fraud, etc.) is a separate entity. Also
+      extract the overall training program as a top-level entity when described as a whole.
     type_examples:
     - aml_module
     - kyc_module
@@ -228,17 +229,19 @@ entity_types:
       PRODUCT:
       - covers_features_of
       - trains_staff_on
-    guidance: |-
-      Each training module captured as a TRAINING_MODULE.
+    guidance: 'Each training module captured as a TRAINING_MODULE.
+
       TRAINING_MODULE entities include module_number, mandatory, pass_threshold, regulatory_basis.
+
       TRAINING_MODULE → TRAINING_MODULE sequence relationships captured.
-      Naming: include the module number and topic. RIGHT:   { "name": "Module 1 — AML & Sanctions Compliance" }
+
+      Naming: include the module number and topic. RIGHT:   { "name": "Module 1 — AML & Sanctions Compliance" }'
   LEARNING_OBJECTIVE:
     kind: recurrent
     identity: name
-    description: A specific skill, knowledge item, understanding, or behaviour that staff must demonstrate
-      or know after completing a training module. Each distinct stated objective is a separate entity.
-      Extract from "by the end of this module you will be able to" or equivalent statements.
+    description: A specific skill, knowledge item, understanding, or behaviour that staff must demonstrate or know
+      after completing a training module. Each distinct stated objective is a separate entity. Extract from "by
+      the end of this module you will be able to" or equivalent statements.
     type_examples:
     - regulatory_knowledge
     - process_skill
@@ -267,14 +270,13 @@ entity_types:
       - covers
       - enables_execution_of
       - tests_understanding_of
-    guidance: Learning objectives are extracted from module descriptions -- one per distinct skill/knowledge
-      item.
+    guidance: Learning objectives are extracted from module descriptions -- one per distinct skill/knowledge item.
   WARNING_SIGN:
     kind: recurrent
     identity: name
-    description: A named red flag, indicator, behavioural pattern, or scenario that staff are trained
-      to recognise as suspicious, risky, or requiring action. These are the specific signals staff must
-      look for. Each named red flag or indicator is a separate entity.
+    description: A named red flag, indicator, behavioural pattern, or scenario that staff are trained to recognise
+      as suspicious, risky, or requiring action. These are the specific signals staff must look for. Each named
+      red flag or indicator is a separate entity.
     type_examples:
     - aml_red_flag
     - fraud_indicator
@@ -326,18 +328,20 @@ entity_types:
       AML_SCREENING:
       - triggers_review_in
       - escalates_to
-    guidance: |-
-      All named red flags and warning signs captured as WARNING_SIGN.
+    guidance: 'All named red flags and warning signs captured as WARNING_SIGN.
+
       WARNING_SIGN names are descriptive enough to distinguish from each other.
+
       WARNING_SIGN entities include risk_domain, required_action, escalation_path.
-      Naming: state the red flag descriptively. RIGHT:   { "name": "Large Cash Deposit Followed by Immediate Transfer Out (AML Red Flag)" } WRONG:   { "name": "Red flag 1" }
+
+      Naming: state the red flag descriptively. RIGHT:   { "name": "Large Cash Deposit Followed by Immediate Transfer
+      Out (AML Red Flag)" } WRONG:   { "name": "Red flag 1" }'
   COMPLIANCE_OBLIGATION:
     kind: recurrent
     identity: name
-    description: A specific compliance requirement, duty, or prohibition explained in training — something
-      staff MUST do, MUST NOT do, MUST report, or MUST document. These are the actionable obligations
-      extracted from training content, distinct from warning signs (which are inputs) and actions (which
-      are responses).
+    description: A specific compliance requirement, duty, or prohibition explained in training — something staff
+      MUST do, MUST NOT do, MUST report, or MUST document. These are the actionable obligations extracted from training
+      content, distinct from warning signs (which are inputs) and actions (which are responses).
     type_examples:
     - reporting_obligation
     - mandatory_action
@@ -381,15 +385,14 @@ entity_types:
       FRAUD_ALERT:
       - requires_response_to
       - mandates_reporting_of
-    guidance: |-
-      All explicit compliance duties ("must report", "must not", "must document") captured as COMPLIANCE_OBLIGATION.
-      COMPLIANCE_OBLIGATION entities include obligation_type, timeframe, consequence_of_failure.
+    guidance: 'All explicit compliance duties ("must report", "must not", "must document") captured as COMPLIANCE_OBLIGATION.
+
+      COMPLIANCE_OBLIGATION entities include obligation_type, timeframe, consequence_of_failure.'
   PRODUCT:
     kind: recurrent
     identity: name
-    description: A banking product referenced in a product training module or customer communication template.
-      Extract when the product is the primary subject of training content or the context for a communication
-      template.
+    description: A banking product referenced in a product training module or customer communication template. Extract
+      when the product is the primary subject of training content or the context for a communication template.
     type_examples:
     - smartsaver_account
     - current_account
@@ -408,9 +411,8 @@ entity_types:
   ACCOUNT:
     kind: recurrent
     identity: name
-    description: A customer account opened, held, modified, or closed under a banking product — savings,
-      current, or joint. Extract when the document defines rules, state, or events that apply to the account
-      itself.
+    description: A customer account opened, held, modified, or closed under a banking product — savings, current,
+      or joint. Extract when the document defines rules, state, or events that apply to the account itself.
     type_examples:
     - savings_account
     - current_account
@@ -425,14 +427,13 @@ entity_types:
       account_state:
         hint: new | active | dormant | frozen | closed
       balance_minimum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 500; the
-          string "none" if the account has no stated minimum
+        hint: numeric, no currency symbol or thousands separators, e.g., 500; the string "none" if the account has
+          no stated minimum
       balance_maximum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the account has no stated maximum
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the account
+          has no stated maximum
       dormancy_threshold:
-        hint: how long with no activity before the account is classified dormant,
-          e.g., "12 months"
+        hint: how long with no activity before the account is classified dormant, e.g., "12 months"
       closure_or_freeze_conditions: {}
     relates_to:
       ACCOUNT_HOLDER:
@@ -445,9 +446,8 @@ entity_types:
       - classified_as
       - structured_as
       TRANSACTION:
-      - records
-      - generates
-      - has_associated
+      - name: ON_ACCOUNT
+        role: where
       KYC_VERIFICATION:
       - gate_for_opening
       - required_before_activating
@@ -466,8 +466,8 @@ entity_types:
   ACCOUNT_HOLDER:
     kind: recurrent
     identity: name
-    description: A person with legal rights and obligations over an account — primary, joint, or secondary
-      holder — including their liability, authority, and due-diligence obligations.
+    description: A person with legal rights and obligations over an account — primary, joint, or secondary holder
+      — including their liability, authority, and due-diligence obligations.
     type_examples:
     - primary_holder
     - joint_holder
@@ -488,8 +488,8 @@ entity_types:
   AML_SCREENING:
     kind: recurrent
     identity: name
-    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring,
-      or ongoing screening — as mandated, executed, or reviewed by the document.
+    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring, or ongoing
+      screening — as mandated, executed, or reviewed by the document.
     type_examples:
     - sanctions_screening
     - pep_screening
@@ -504,16 +504,16 @@ entity_types:
       regulatory_basis: {}
     relates_to:
       TRANSACTION:
-      - monitors
-      - screens_for_patterns_in
+      - name: SCREENS
+        role: about
       SAR:
-      - triggers
-      - leads_to_filing_of
+      - name: TRIGGERS
+        role: why
   CARD:
     kind: recurrent
     identity: name
-    description: A payment card issued to, or referenced in connection with, a customer account — its
-      issuance, use, blocking, or replacement.
+    description: A payment card issued to, or referenced in connection with, a customer account — its issuance,
+      use, blocking, or replacement.
     type_examples:
     - debit_card
     - credit_card
@@ -532,8 +532,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A natural person who holds, applies for, or is otherwise the subject of a banking relationship
-      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever
-      the customer is a defined party in the document, not merely mentioned in passing.
+      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever the customer
+      is a defined party in the document, not merely mentioned in passing.
     type_examples:
     - individual_customer
     - joint_account_holder
@@ -561,17 +561,17 @@ entity_types:
       ACCOUNT_HOLDER:
       - designated_as
       - has_role_as
-      AML_SCREENING:
-      - screened_by
-      - applied_to
-      - required_for
       KYC_VERIFICATION:
       - required_to_complete
       - verified_by
       - subject_to
+      AML_SCREENING:
+      - screened_by
+      - applied_to
+      - required_for
       SAR:
-      - filed_about
-      - concerns
+      - name: SUSPECTED_IN
+        role: who
       JOINT_ACCOUNT:
       - held_jointly_by
       - requires_consent_of_both
@@ -581,11 +581,14 @@ entity_types:
       DIRECT_DEBIT:
       - authorised_by
       - belongs_to
+      TRANSACTION:
+      - name: MAKES
+        role: who
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
-    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee,
-      amendment, cancellation, or dispute.
+    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee, amendment,
+      cancellation, or dispute.
     type_examples:
     - dd_mandate_setup
     - dd_guarantee
@@ -599,8 +602,8 @@ entity_types:
   FRAUD_ALERT:
     kind: recurrent
     identity: name
-    description: A fraud detection alert or fraud response — its generation, investigation, escalation,
-      or the customer-facing action it triggers.
+    description: A fraud detection alert or fraud response — its generation, investigation, escalation, or the customer-facing
+      action it triggers.
     type_examples:
     - fraud_detection_obligation
     - card_fraud_event
@@ -613,17 +616,17 @@ entity_types:
       customer_notification: {}
       reimbursement_obligation: {}
     relates_to:
+      TRANSACTION:
+      - name: RAISED_ON
+        role: about
       CARD:
       - raised_for
       - protects
-      TRANSACTION:
-      - triggered_by
-      - raised_on
   JOINT_ACCOUNT:
     kind: recurrent
     identity: name
-    description: An account arrangement held jointly by two or more customers with shared rights, liabilities,
-      and consent requirements.
+    description: An account arrangement held jointly by two or more customers with shared rights, liabilities, and
+      consent requirements.
     type_examples:
     - joint_and_several
     - tenants_in_common
@@ -637,9 +640,8 @@ entity_types:
   KYC_VERIFICATION:
     kind: recurrent
     identity: name
-    description: The Know Your Customer identity/address verification process — as a compliance obligation,
-      an operational procedure, or an audited control. Extract when the document defines, executes, or
-      evaluates KYC requirements.
+    description: The Know Your Customer identity/address verification process — as a compliance obligation, an operational
+      procedure, or an audited control. Extract when the document defines, executes, or evaluates KYC requirements.
     type_examples:
     - identity_verification
     - address_verification
@@ -659,14 +661,8 @@ entity_types:
   SAR:
     kind: occurrent
     identity: occasion
-    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a
-      SAR to the relevant authority (e.g. the NCA).
-    type_examples:
-    - sar_obligation
-    - sar_filing_deadline
-    - internal_sar
-    - external_sar
-    - sar_confidentiality
+    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a SAR to the
+      relevant authority (e.g. the NCA).
     properties:
       filing_obligation: {}
       filing_deadline: {}
@@ -677,8 +673,14 @@ entity_types:
         temporal: valid_from
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - based_on_evidence_from
+      - name: REPORTS
+        role: about
+    guidance: KYC/AML/SAR/fraud controls captured when the document defines or executes them.
+    types:
+      internal_sar:
+        family: report
+      external_sar:
+        family: report
   STANDING_ORDER:
     kind: recurrent
     identity: name
@@ -697,21 +699,16 @@ entity_types:
   TRANSACTION:
     kind: occurrent
     identity: occasion
-    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or
-      fee charge — referenced because it is monitored, disputed, reported, or otherwise governed by the
-      document.
-    type_examples:
-    - deposit
-    - withdrawal
-    - transfer
-    - fee_charge
-    - suspicious_transaction
-    - high_value_transaction
-    - disputed_transaction
-    - monitored_transaction
+    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or fee charge
+      — referenced because it is monitored, disputed, reported, or otherwise governed by the document.
     properties:
-      transaction_type:
-        hint: deposit | withdrawal | transfer | fee_charge | suspicious | disputed
+      flag:
+        hint: 'any that apply, as the document states them: suspicious | high_value | disputed | monitored'
+        values:
+        - suspicious
+        - high_value
+        - disputed
+        - monitored
       monitoring_or_reporting_obligation: {}
       threshold_value:
         hint: numeric, no currency symbol or thousands separators, e.g., 10000
@@ -719,9 +716,24 @@ entity_types:
       transaction_date:
         hint: date of the transaction, YYYY-MM-DD
         temporal: valid_from
+    types:
+      deposit:
+        family: movement
+      withdrawal:
+        family: movement
+      transfer:
+        family: movement
+      payment:
+        family: movement
+      fee_charge:
+        family: charge
+      reversal:
+        family: correction
 guidance:
-  relationships: |-
-    All COMMUNICATION_TEMPLATE → TEMPLATE_VARIABLE contains links captured.
+  relationships: 'All COMMUNICATION_TEMPLATE → TEMPLATE_VARIABLE contains links captured.
+
     All TRAINING_MODULE → WARNING_SIGN trains_recognition_of links captured.
+
     All WARNING_SIGN → COMPLIANCE_OBLIGATION trigger chains captured.
-    All TRAINING_MODULE → COMPLIANCE_OBLIGATION teaches links captured.
+
+    All TRAINING_MODULE → COMPLIANCE_OBLIGATION teaches links captured.'

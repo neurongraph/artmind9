@@ -1,7 +1,7 @@
 name: banking.sop_guides
-description: Standard Operating Procedures, step-by-step process guides, and escalation matrices for FirstUK
-  Bank operational workflows — covering account opening, KYC verification, AML screening, account closure,
-  standing orders, direct debits, change of address, and exception handling.
+description: Standard Operating Procedures, step-by-step process guides, and escalation matrices for FirstUK Bank
+  operational workflows — covering account opening, KYC verification, AML screening, account closure, standing orders,
+  direct debits, change of address, and exception handling.
 subject: banking operational procedure analysis
 persona: an operations analyst
 temporal:
@@ -24,9 +24,9 @@ entity_types:
   PROCESS:
     kind: recurrent
     identity: name
-    description: A named end-to-end procedure, SOP, or operational workflow — the whole thing as a unit.
-      Extract it once, including its purpose, scope, channel, and timeline. Each distinct named process
-      is a separate entity (e.g., "Account Opening Process" and "KYC Verification Process" are separate).
+    description: A named end-to-end procedure, SOP, or operational workflow — the whole thing as a unit. Extract
+      it once, including its purpose, scope, channel, and timeline. Each distinct named process is a separate entity
+      (e.g., "Account Opening Process" and "KYC Verification Process" are separate).
     type_examples:
     - account_opening
     - kyc_verification
@@ -126,16 +126,17 @@ entity_types:
       - opens
       - modifies
       - closes
-    guidance: |-
-      The overall process captured as a PROCESS entity.
+    guidance: 'The overall process captured as a PROCESS entity.
+
       PROCESS entities include document_id, scope, timeline_sla.
-      Direction is correct (PROCESS contains STEP, not STEP contains PROCESS).
+
+      Direction is correct (PROCESS contains STEP, not STEP contains PROCESS).'
   PROCESS_STEP:
     kind: recurrent
     identity: name
-    description: A discrete, named action or stage within a process — something that gets done by a specific
-      actor at a specific point. Each numbered or bulleted step that represents a distinct action or review
-      stage is a separate entity. Do not collapse multiple distinct steps into one.
+    description: A discrete, named action or stage within a process — something that gets done by a specific actor
+      at a specific point. Each numbered or bulleted step that represents a distinct action or review stage is a
+      separate entity. Do not collapse multiple distinct steps into one.
     type_examples:
     - data_collection
     - document_verification
@@ -248,16 +249,15 @@ entity_types:
       - sets_up_mandate_for
       - cancels
       - processes_dispute_for
-    guidance: |-
-      Each distinct named step captured as a PROCESS_STEP.
-      Name each step descriptively, not just by its step number.
+    guidance: 'Each distinct named step captured as a PROCESS_STEP.
+
+      Name each step descriptively, not just by its step number.'
   ROLE_ACTOR:
     kind: recurrent
     identity: name
-    description: A person, team, or system responsible for executing process steps, making decisions,
-      or receiving notifications. Include both human roles (Branch Staff, Compliance Officer) and automated
-      actors (Fraud Detection Engine, AML System) when they perform process actions. Name the role as
-      stated in the document.
+    description: A person, team, or system responsible for executing process steps, making decisions, or receiving
+      notifications. Include both human roles (Branch Staff, Compliance Officer) and automated actors (Fraud Detection
+      Engine, AML System) when they perform process actions. Name the role as stated in the document.
     type_examples:
     - branch_staff
     - compliance_staff
@@ -283,23 +283,19 @@ entity_types:
         hint: expected response time in this context
       channels:
         hint: how they interact — phone | branch | system | email
-    guidance: |-
-      All roles performing or approving steps captured as ROLE_ACTOR.
-      All STEP → ROLE_ACTOR assignments captured.
-      Naming: when the document does not name a specific role -- e.g. "the responsible role
-      actor must approve..." with no person, team, or system named -- do NOT write the class
-      label itself as the name. Derive a name from the surrounding process context instead (the
-      step, decision, or section it appears in); every chunk that fell back to the bare label
-      aggregated onto one identical entity, merging unrelated facts that had nothing in common
-      except the missing name.
-        RIGHT:   { "name": "Address Verification Approver (KYC Step 3)" }
-        WRONG:   { "name": "Role Actor" }
+    guidance: "All roles performing or approving steps captured as ROLE_ACTOR.\nAll STEP → ROLE_ACTOR assignments\
+      \ captured.\nNaming: when the document does not name a specific role -- e.g. \"the responsible role\nactor\
+      \ must approve...\" with no person, team, or system named -- do NOT write the class\nlabel itself as the name.\
+      \ Derive a name from the surrounding process context instead (the\nstep, decision, or section it appears in);\
+      \ every chunk that fell back to the bare label\naggregated onto one identical entity, merging unrelated facts\
+      \ that had nothing in common\nexcept the missing name.\n  RIGHT:   { \"name\": \"Address Verification Approver\
+      \ (KYC Step 3)\" }\n  WRONG:   { \"name\": \"Role Actor\" }"
   DECISION_POINT:
     kind: recurrent
     identity: name
-    description: A branching condition in a process where different paths are taken depending on the outcome
-      — an approve/reject gate, a risk level split, an escalation trigger, or a pass/fail check. Capture
-      what is being decided and what each outcome path leads to.
+    description: A branching condition in a process where different paths are taken depending on the outcome — an
+      approve/reject gate, a risk level split, an escalation trigger, or a pass/fail check. Capture what is being
+      decided and what each outcome path leads to.
     type_examples:
     - approve_reject
     - escalate_or_resolve
@@ -346,15 +342,16 @@ entity_types:
       CUSTOMER:
       - classifies
       - routes_based_on_risk_of
-    guidance: |-
-      All branch points and approval gates captured as DECISION_POINT.
+    guidance: 'All branch points and approval gates captured as DECISION_POINT.
+
       DECISION_POINT entities include decision_question, path_yes, path_no.
-      All DECISION_POINT → path relationships captured (both pass and fail paths).
+
+      All DECISION_POINT → path relationships captured (both pass and fail paths).'
   ESCALATION_LEVEL:
     kind: recurrent
     identity: name
-    description: A defined tier in an escalation matrix with specific authority, approval limits, response
-      time, and ownership. Each numbered level (Level 1, Level 2, etc.) is a separate entity.
+    description: A defined tier in an escalation matrix with specific authority, approval limits, response time,
+      and ownership. Each numbered level (Level 1, Level 2, etc.) is a separate entity.
     type_examples:
     - frontline
     - supervisor
@@ -387,20 +384,23 @@ entity_types:
       ESCALATION_LEVEL:
       - escalates_to
       - receives_from
-    guidance: |-
-      Each escalation tier captured as a separate ESCALATION_LEVEL.
+    guidance: 'Each escalation tier captured as a separate ESCALATION_LEVEL.
+
       ESCALATION_LEVEL entities include level_number, approval_limit, response_time, escalation_trigger.
+
       All ESCALATION_LEVEL escalates_to chains captured end-to-end.
-      Naming: include the level number and authority in the name. RIGHT:   { "name": "Level 2 — Supervisor/Manager Resolution" }
+
+      Naming: include the level number and authority in the name. RIGHT:   { "name": "Level 2 — Supervisor/Manager
+      Resolution" }'
   COMPLIANCE_CHECKPOINT:
     kind: recurrent
     identity: name
-    description: A mandatory regulatory or policy gate that must be formally passed before a process can
-      proceed — the control point in a workflow where compliance is verified and the outcome recorded.
-      Use this entity for the gate itself (was this obligation satisfied? what was the outcome?), not
-      the underlying entity being checked. KYC_VERIFICATION, AML_SCREENING, SAR, and FRAUD_ALERT are first-class
-      entities that capture what is being executed; COMPLIANCE_CHECKPOINT captures the process gate that
-      verifies their completion before the workflow advances.
+    description: A mandatory regulatory or policy gate that must be formally passed before a process can proceed
+      — the control point in a workflow where compliance is verified and the outcome recorded. Use this entity for
+      the gate itself (was this obligation satisfied? what was the outcome?), not the underlying entity being checked.
+      KYC_VERIFICATION, AML_SCREENING, SAR, and FRAUD_ALERT are first-class entities that capture what is being
+      executed; COMPLIANCE_CHECKPOINT captures the process gate that verifies their completion before the workflow
+      advances.
     type_examples:
     - pep_screening
     - sanctions_check
@@ -454,14 +454,14 @@ entity_types:
       IDENTIFICATION_DOCUMENT:
       - requires_collection_of
       - validates_sufficiency_of
-    guidance: |-
-      All regulatory checks (KYC, AML, sanctions) captured as COMPLIANCE_CHECKPOINT.
-      COMPLIANCE_CHECKPOINT entities include regulatory_basis, mandatory, evidence_required.
+    guidance: 'All regulatory checks (KYC, AML, sanctions) captured as COMPLIANCE_CHECKPOINT.
+
+      COMPLIANCE_CHECKPOINT entities include regulatory_basis, mandatory, evidence_required.'
   PRODUCT:
     kind: recurrent
     identity: name
-    description: A banking product referenced as the context or outcome of a process — the product type
-      that defines which account is being opened or which rules apply throughout the SOP.
+    description: A banking product referenced as the context or outcome of a process — the product type that defines
+      which account is being opened or which rules apply throughout the SOP.
     type_examples:
     - smartsaver_account
     - current_account
@@ -478,9 +478,9 @@ entity_types:
   IDENTIFICATION_DOCUMENT:
     kind: recurrent
     identity: name
-    description: An official identity document collected and verified during a process — the document
-      types accepted, the validation checks required, and the recording obligations. Extract when the
-      SOP specifies document collection or verification steps.
+    description: An official identity document collected and verified during a process — the document types accepted,
+      the validation checks required, and the recording obligations. Extract when the SOP specifies document collection
+      or verification steps.
     type_examples:
     - passport_verification
     - driving_licence_check
@@ -506,8 +506,8 @@ entity_types:
   ADDRESS:
     kind: recurrent
     identity: name
-    description: A customer address collected, verified, or updated during a process — address verification
-      steps, acceptable proof of address documents, or change of address procedures.
+    description: A customer address collected, verified, or updated during a process — address verification steps,
+      acceptable proof of address documents, or change of address procedures.
     type_examples:
     - address_verification_step
     - proof_of_address
@@ -532,9 +532,8 @@ entity_types:
   ACCOUNT:
     kind: recurrent
     identity: name
-    description: A customer account opened, held, modified, or closed under a banking product — savings,
-      current, or joint. Extract when the document defines rules, state, or events that apply to the account
-      itself.
+    description: A customer account opened, held, modified, or closed under a banking product — savings, current,
+      or joint. Extract when the document defines rules, state, or events that apply to the account itself.
     type_examples:
     - savings_account
     - current_account
@@ -549,14 +548,13 @@ entity_types:
       account_state:
         hint: new | active | dormant | frozen | closed
       balance_minimum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 500; the
-          string "none" if the account has no stated minimum
+        hint: numeric, no currency symbol or thousands separators, e.g., 500; the string "none" if the account has
+          no stated minimum
       balance_maximum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the account has no stated maximum
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the account
+          has no stated maximum
       dormancy_threshold:
-        hint: how long with no activity before the account is classified dormant,
-          e.g., "12 months"
+        hint: how long with no activity before the account is classified dormant, e.g., "12 months"
       closure_or_freeze_conditions: {}
     relates_to:
       ACCOUNT_HOLDER:
@@ -569,9 +567,8 @@ entity_types:
       - classified_as
       - structured_as
       TRANSACTION:
-      - records
-      - generates
-      - has_associated
+      - name: ON_ACCOUNT
+        role: where
       KYC_VERIFICATION:
       - gate_for_opening
       - required_before_activating
@@ -590,8 +587,8 @@ entity_types:
   ACCOUNT_HOLDER:
     kind: recurrent
     identity: name
-    description: A person with legal rights and obligations over an account — primary, joint, or secondary
-      holder — including their liability, authority, and due-diligence obligations.
+    description: A person with legal rights and obligations over an account — primary, joint, or secondary holder
+      — including their liability, authority, and due-diligence obligations.
     type_examples:
     - primary_holder
     - joint_holder
@@ -612,8 +609,8 @@ entity_types:
   AML_SCREENING:
     kind: recurrent
     identity: name
-    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring,
-      or ongoing screening — as mandated, executed, or reviewed by the document.
+    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring, or ongoing
+      screening — as mandated, executed, or reviewed by the document.
     type_examples:
     - sanctions_screening
     - pep_screening
@@ -628,16 +625,16 @@ entity_types:
       regulatory_basis: {}
     relates_to:
       TRANSACTION:
-      - monitors
-      - screens_for_patterns_in
+      - name: SCREENS
+        role: about
       SAR:
-      - triggers
-      - leads_to_filing_of
+      - name: TRIGGERS
+        role: why
   CARD:
     kind: recurrent
     identity: name
-    description: A payment card issued to, or referenced in connection with, a customer account — its
-      issuance, use, blocking, or replacement.
+    description: A payment card issued to, or referenced in connection with, a customer account — its issuance,
+      use, blocking, or replacement.
     type_examples:
     - debit_card
     - credit_card
@@ -656,8 +653,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A natural person who holds, applies for, or is otherwise the subject of a banking relationship
-      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever
-      the customer is a defined party in the document, not merely mentioned in passing.
+      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever the customer
+      is a defined party in the document, not merely mentioned in passing.
     type_examples:
     - individual_customer
     - joint_account_holder
@@ -685,17 +682,17 @@ entity_types:
       ACCOUNT_HOLDER:
       - designated_as
       - has_role_as
-      AML_SCREENING:
-      - screened_by
-      - applied_to
-      - required_for
       KYC_VERIFICATION:
       - required_to_complete
       - verified_by
       - subject_to
+      AML_SCREENING:
+      - screened_by
+      - applied_to
+      - required_for
       SAR:
-      - filed_about
-      - concerns
+      - name: SUSPECTED_IN
+        role: who
       JOINT_ACCOUNT:
       - held_jointly_by
       - requires_consent_of_both
@@ -705,11 +702,14 @@ entity_types:
       DIRECT_DEBIT:
       - authorised_by
       - belongs_to
+      TRANSACTION:
+      - name: MAKES
+        role: who
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
-    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee,
-      amendment, cancellation, or dispute.
+    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee, amendment,
+      cancellation, or dispute.
     type_examples:
     - dd_mandate_setup
     - dd_guarantee
@@ -723,8 +723,8 @@ entity_types:
   FRAUD_ALERT:
     kind: recurrent
     identity: name
-    description: A fraud detection alert or fraud response — its generation, investigation, escalation,
-      or the customer-facing action it triggers.
+    description: A fraud detection alert or fraud response — its generation, investigation, escalation, or the customer-facing
+      action it triggers.
     type_examples:
     - fraud_detection_obligation
     - card_fraud_event
@@ -737,17 +737,17 @@ entity_types:
       customer_notification: {}
       reimbursement_obligation: {}
     relates_to:
+      TRANSACTION:
+      - name: RAISED_ON
+        role: about
       CARD:
       - raised_for
       - protects
-      TRANSACTION:
-      - triggered_by
-      - raised_on
   JOINT_ACCOUNT:
     kind: recurrent
     identity: name
-    description: An account arrangement held jointly by two or more customers with shared rights, liabilities,
-      and consent requirements.
+    description: An account arrangement held jointly by two or more customers with shared rights, liabilities, and
+      consent requirements.
     type_examples:
     - joint_and_several
     - tenants_in_common
@@ -761,9 +761,8 @@ entity_types:
   KYC_VERIFICATION:
     kind: recurrent
     identity: name
-    description: The Know Your Customer identity/address verification process — as a compliance obligation,
-      an operational procedure, or an audited control. Extract when the document defines, executes, or
-      evaluates KYC requirements.
+    description: The Know Your Customer identity/address verification process — as a compliance obligation, an operational
+      procedure, or an audited control. Extract when the document defines, executes, or evaluates KYC requirements.
     type_examples:
     - identity_verification
     - address_verification
@@ -777,26 +776,20 @@ entity_types:
       verification_method: {}
       consequence_of_failure: {}
     relates_to:
+      JOINT_ACCOUNT:
+      - required_for_both_holders_of
+      - applied_to
       IDENTIFICATION_DOCUMENT:
       - requires
       - verified_using
       ADDRESS:
       - verifies
       - requires_proof_from
-      JOINT_ACCOUNT:
-      - required_for_both_holders_of
-      - applied_to
   SAR:
     kind: occurrent
     identity: occasion
-    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a
-      SAR to the relevant authority (e.g. the NCA).
-    type_examples:
-    - sar_obligation
-    - sar_filing_deadline
-    - internal_sar
-    - external_sar
-    - sar_confidentiality
+    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a SAR to the
+      relevant authority (e.g. the NCA).
     properties:
       filing_obligation: {}
       filing_deadline: {}
@@ -807,8 +800,14 @@ entity_types:
         temporal: valid_from
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - based_on_evidence_from
+      - name: REPORTS
+        role: about
+    guidance: KYC/AML/SAR/fraud controls captured when the document defines or executes them.
+    types:
+      internal_sar:
+        family: report
+      external_sar:
+        family: report
   STANDING_ORDER:
     kind: recurrent
     identity: name
@@ -827,21 +826,16 @@ entity_types:
   TRANSACTION:
     kind: occurrent
     identity: occasion
-    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or
-      fee charge — referenced because it is monitored, disputed, reported, or otherwise governed by the
-      document.
-    type_examples:
-    - deposit
-    - withdrawal
-    - transfer
-    - fee_charge
-    - suspicious_transaction
-    - high_value_transaction
-    - disputed_transaction
-    - monitored_transaction
+    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or fee charge
+      — referenced because it is monitored, disputed, reported, or otherwise governed by the document.
     properties:
-      transaction_type:
-        hint: deposit | withdrawal | transfer | fee_charge | suspicious | disputed
+      flag:
+        hint: 'any that apply, as the document states them: suspicious | high_value | disputed | monitored'
+        values:
+        - suspicious
+        - high_value
+        - disputed
+        - monitored
       monitoring_or_reporting_obligation: {}
       threshold_value:
         hint: numeric, no currency symbol or thousands separators, e.g., 10000
@@ -849,7 +843,20 @@ entity_types:
       transaction_date:
         hint: date of the transaction, YYYY-MM-DD
         temporal: valid_from
+    types:
+      deposit:
+        family: movement
+      withdrawal:
+        family: movement
+      transfer:
+        family: movement
+      payment:
+        family: movement
+      fee_charge:
+        family: charge
+      reversal:
+        family: correction
 guidance:
-  relationships: |-
-    All COMPLIANCE_CHECKPOINT → DECISION_POINT gate relationships captured.
-    The full process step sequence is captured end-to-end (PROCESS_STEP followed_by PROCESS_STEP).
+  relationships: 'All COMPLIANCE_CHECKPOINT → DECISION_POINT gate relationships captured.
+
+    The full process step sequence is captured end-to-end (PROCESS_STEP followed_by PROCESS_STEP).'

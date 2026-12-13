@@ -1,6 +1,6 @@
 name: banking.cases
-description: Banking incident and customer case records, including investigations, complaints, retention
-  decisions, impact assessments, and remediation.
+description: Banking incident and customer case records, including investigations, complaints, retention decisions,
+  impact assessments, and remediation.
 subject: FirstUK Bank case, incident, and complaint records
 temporal:
   document:
@@ -23,10 +23,10 @@ entity_types:
   CASE:
     kind: recurrent
     identity: name
-    description: A formally opened, named incident, complaint, or investigation record — identified by
-      a case ID (e.g., CASE-2026-041) — that ties together the incident timeline, customer complaint,
-      impact assessment, remediation, and retention decision under one owner and status. Extract the case
-      itself as a top-level entity, distinct from any single event, complaint, or decision within it.
+    description: A formally opened, named incident, complaint, or investigation record — identified by a case ID
+      (e.g., CASE-2026-041) — that ties together the incident timeline, customer complaint, impact assessment, remediation,
+      and retention decision under one owner and status. Extract the case itself as a top-level entity, distinct
+      from any single event, complaint, or decision within it.
     type_examples:
     - data_exposure_case
     - security_incident_case
@@ -74,17 +74,18 @@ entity_types:
       FRAUD_ALERT:
       - relates_to
       - escalated_from
-    guidance: |-
-      The case itself captured as a CASE, separate from its component events, complaint, and decisions.
+    guidance: 'The case itself captured as a CASE, separate from its component events, complaint, and decisions.
+
       CASE entities include status and workstream_owners where stated.
-      Naming: use the case ID as given (e.g. "CASE-2026-041") plus a short descriptive title. RIGHT:   { "name": "CASE-2026-041 — Customer Data Exposure" }
+
+      Naming: use the case ID as given (e.g. "CASE-2026-041") plus a short descriptive title. RIGHT:   { "name":
+      "CASE-2026-041 — Customer Data Exposure" }'
   INCIDENT_EVENT:
     kind: occurrent
     identity: occasion
     description: A discrete, timestamped step in an incident's timeline — a detection, severity classification,
-      containment action, forensic referral, reconciliation finding, or escalation — as recorded in an
-      incident timeline or log. Extract each timeline row or log entry as its own entity, preserving its
-      date/time.
+      containment action, forensic referral, reconciliation finding, or escalation — as recorded in an incident
+      timeline or log. Extract each timeline row or log entry as its own entity, preserving its date/time.
     type_examples:
     - detection
     - severity_classification
@@ -114,16 +115,18 @@ entity_types:
       REMEDIATION_ACTION:
       - leads_to
       - precedes
-    guidance: |-
-      Every timeline row or log entry captured as its own INCIDENT_EVENT with its date/time.
+    guidance: 'Every timeline row or log entry captured as its own INCIDENT_EVENT with its date/time.
+
       INCIDENT_EVENT sequence captured with followed_by/precedes where the timeline shows order.
-      Naming: name it by what happened, not by its timestamp alone. RIGHT:   { "name": "Service Disabled and Logs Preserved" } WRONG:   { "name": "Event at 10:42" }
+
+      Naming: name it by what happened, not by its timestamp alone. RIGHT:   { "name": "Service Disabled and Logs
+      Preserved" } WRONG:   { "name": "Event at 10:42" }'
   CUSTOMER_COMPLAINT:
     kind: recurrent
     identity: name
-    description: A customer's expression of dissatisfaction or a formal request — for an impact explanation,
-      compensation, subject access, or erasure — raised in connection with a case. Extract as an entity
-      distinct from the case itself, capturing what the customer is asking for and how it is being handled.
+    description: A customer's expression of dissatisfaction or a formal request — for an impact explanation, compensation,
+      subject access, or erasure — raised in connection with a case. Extract as an entity distinct from the case
+      itself, capturing what the customer is asking for and how it is being handled.
     type_examples:
     - data_breach_complaint
     - service_complaint
@@ -155,15 +158,15 @@ entity_types:
       RETENTION_DECISION:
       - informs
       - triggers
-    guidance: Every distinct customer request (impact explanation, compensation, subject access, erasure)
-      reflected in the CUSTOMER_COMPLAINT.
+    guidance: Every distinct customer request (impact explanation, compensation, subject access, erasure) reflected
+      in the CUSTOMER_COMPLAINT.
   IMPACT_ASSESSMENT:
     kind: occurrent
     identity: occasion
-    description: A stated finding of how many customers, accounts, or records were affected by an incident,
-      attributed to the team that produced it (e.g., Security's initial count vs. Operations' reconciled
-      count). Extract each distinct assessment as its own entity rather than collapsing conflicting counts
-      into one final number — the conflict and its pending reconciliation are themselves facts to preserve.
+    description: A stated finding of how many customers, accounts, or records were affected by an incident, attributed
+      to the team that produced it (e.g., Security's initial count vs. Operations' reconciled count). Extract each
+      distinct assessment as its own entity rather than collapsing conflicting counts into one final number — the
+      conflict and its pending reconciliation are themselves facts to preserve.
     type_examples:
     - initial_assessment
     - reconciled_assessment
@@ -192,18 +195,22 @@ entity_types:
       - quantifies_impact_on
       ACCOUNT:
       - quantifies_impact_on
-    guidance: |-
-      Both Security's and Operations' counts captured as separate IMPACT_ASSESSMENT entities, neither dropped nor merged.
+    guidance: 'Both Security''s and Operations'' counts captured as separate IMPACT_ASSESSMENT entities, neither
+      dropped nor merged.
+
       IMPACT_ASSESSMENT entities include source_team, count, and reconciliation_status.
+
       Every pair of conflicting IMPACT_ASSESSMENT entities linked by conflicts_with or pending_reconciliation_with.
-      Naming: include the attributing team in the name. RIGHT:   { "name": "Security Initial Assessment — 120 Potentially Affected Customers" }
+
+      Naming: include the attributing team in the name. RIGHT:   { "name": "Security Initial Assessment — 120 Potentially
+      Affected Customers" }'
   REMEDIATION_ACTION:
     kind: recurrent
     identity: name
-    description: A specific corrective or preventive action required before a case can close — a technical
-      fix, a process control, a monitoring period, or a root-cause ownership assignment — distinct from
-      the incident events that preceded it. Extract each named action separately, even when several are
-      listed together in one remediation statement.
+    description: A specific corrective or preventive action required before a case can close — a technical fix,
+      a process control, a monitoring period, or a root-cause ownership assignment — distinct from the incident
+      events that preceded it. Extract each named action separately, even when several are listed together in one
+      remediation statement.
     type_examples:
     - technical_fix
     - process_control
@@ -229,10 +236,10 @@ entity_types:
   RETENTION_DECISION:
     kind: occurrent
     identity: occasion
-    description: A data protection officer's or compliance owner's ruling on whether specific data linked
-      to a case may be suppressed, restricted, retained, or erased — including any active legal or regulatory
-      hold and its scheduled review date. Extract the decision as one entity; the individual data categories
-      it rules on belong in its properties, not as separate entities.
+    description: A data protection officer's or compliance owner's ruling on whether specific data linked to a case
+      may be suppressed, restricted, retained, or erased — including any active legal or regulatory hold and its
+      scheduled review date. Extract the decision as one entity; the individual data categories it rules on belong
+      in its properties, not as separate entities.
     type_examples:
     - legal_hold
     - regulatory_hold
@@ -248,12 +255,12 @@ entity_types:
       hold_status:
         hint: active_legal_hold | active_regulatory_hold | no_hold
       data_category_actions:
-        hint: 'map of data category to action, e.g., "marketing preferences: suppress immediately", "AML/KYC
-          evidence: retain under regulatory obligation"'
+        hint: 'map of data category to action, e.g., "marketing preferences: suppress immediately", "AML/KYC evidence:
+          retain under regulatory obligation"'
       review_date: {}
       erasure_outcome:
-        hint: not_approved_while_hold_active | partially_approved | approved — never record as a permanent
-          denial unless the document says so
+        hint: not_approved_while_hold_active | partially_approved | approved — never record as a permanent denial
+          unless the document says so
     relates_to:
       CUSTOMER:
       - rules_on_request_of
@@ -264,15 +271,14 @@ entity_types:
       - retains_evidence_for
       TRANSACTION:
       - retains_evidence_of
-    guidance: |-
-      RETENTION_DECISION captures the hold status and review date, not just the outcome.
-      RETENTION_DECISION entities include hold_status and review_date.
+    guidance: 'RETENTION_DECISION captures the hold status and review date, not just the outcome.
+
+      RETENTION_DECISION entities include hold_status and review_date.'
   ACCOUNT:
     kind: recurrent
     identity: name
-    description: A customer account opened, held, modified, or closed under a banking product — savings,
-      current, or joint. Extract when the document defines rules, state, or events that apply to the account
-      itself.
+    description: A customer account opened, held, modified, or closed under a banking product — savings, current,
+      or joint. Extract when the document defines rules, state, or events that apply to the account itself.
     type_examples:
     - savings_account
     - current_account
@@ -287,14 +293,13 @@ entity_types:
       account_state:
         hint: new | active | dormant | frozen | closed
       balance_minimum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 500; the
-          string "none" if the account has no stated minimum
+        hint: numeric, no currency symbol or thousands separators, e.g., 500; the string "none" if the account has
+          no stated minimum
       balance_maximum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the account has no stated maximum
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the account
+          has no stated maximum
       dormancy_threshold:
-        hint: how long with no activity before the account is classified dormant,
-          e.g., "12 months"
+        hint: how long with no activity before the account is classified dormant, e.g., "12 months"
       closure_or_freeze_conditions: {}
     relates_to:
       ACCOUNT_HOLDER:
@@ -307,9 +312,8 @@ entity_types:
       - classified_as
       - structured_as
       TRANSACTION:
-      - records
-      - generates
-      - has_associated
+      - name: ON_ACCOUNT
+        role: where
       KYC_VERIFICATION:
       - gate_for_opening
       - required_before_activating
@@ -328,8 +332,8 @@ entity_types:
   ACCOUNT_HOLDER:
     kind: recurrent
     identity: name
-    description: A person with legal rights and obligations over an account — primary, joint, or secondary
-      holder — including their liability, authority, and due-diligence obligations.
+    description: A person with legal rights and obligations over an account — primary, joint, or secondary holder
+      — including their liability, authority, and due-diligence obligations.
     type_examples:
     - primary_holder
     - joint_holder
@@ -350,8 +354,8 @@ entity_types:
   AML_SCREENING:
     kind: recurrent
     identity: name
-    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring,
-      or ongoing screening — as mandated, executed, or reviewed by the document.
+    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring, or ongoing
+      screening — as mandated, executed, or reviewed by the document.
     type_examples:
     - sanctions_screening
     - pep_screening
@@ -366,16 +370,16 @@ entity_types:
       regulatory_basis: {}
     relates_to:
       TRANSACTION:
-      - monitors
-      - screens_for_patterns_in
+      - name: SCREENS
+        role: about
       SAR:
-      - triggers
-      - leads_to_filing_of
+      - name: TRIGGERS
+        role: why
   CARD:
     kind: recurrent
     identity: name
-    description: A payment card issued to, or referenced in connection with, a customer account — its
-      issuance, use, blocking, or replacement.
+    description: A payment card issued to, or referenced in connection with, a customer account — its issuance,
+      use, blocking, or replacement.
     type_examples:
     - debit_card
     - credit_card
@@ -394,8 +398,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A natural person who holds, applies for, or is otherwise the subject of a banking relationship
-      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever
-      the customer is a defined party in the document, not merely mentioned in passing.
+      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever the customer
+      is a defined party in the document, not merely mentioned in passing.
     type_examples:
     - individual_customer
     - joint_account_holder
@@ -432,8 +436,8 @@ entity_types:
       - applied_to
       - required_for
       SAR:
-      - filed_about
-      - concerns
+      - name: SUSPECTED_IN
+        role: who
       JOINT_ACCOUNT:
       - held_jointly_by
       - requires_consent_of_both
@@ -443,11 +447,14 @@ entity_types:
       DIRECT_DEBIT:
       - authorised_by
       - belongs_to
+      TRANSACTION:
+      - name: MAKES
+        role: who
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
-    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee,
-      amendment, cancellation, or dispute.
+    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee, amendment,
+      cancellation, or dispute.
     type_examples:
     - dd_mandate_setup
     - dd_guarantee
@@ -461,8 +468,8 @@ entity_types:
   FRAUD_ALERT:
     kind: recurrent
     identity: name
-    description: A fraud detection alert or fraud response — its generation, investigation, escalation,
-      or the customer-facing action it triggers.
+    description: A fraud detection alert or fraud response — its generation, investigation, escalation, or the customer-facing
+      action it triggers.
     type_examples:
     - fraud_detection_obligation
     - card_fraud_event
@@ -476,16 +483,16 @@ entity_types:
       reimbursement_obligation: {}
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - raised_on
+      - name: RAISED_ON
+        role: about
       CARD:
       - raised_for
       - protects
   JOINT_ACCOUNT:
     kind: recurrent
     identity: name
-    description: An account arrangement held jointly by two or more customers with shared rights, liabilities,
-      and consent requirements.
+    description: An account arrangement held jointly by two or more customers with shared rights, liabilities, and
+      consent requirements.
     type_examples:
     - joint_and_several
     - tenants_in_common
@@ -499,9 +506,8 @@ entity_types:
   KYC_VERIFICATION:
     kind: recurrent
     identity: name
-    description: The Know Your Customer identity/address verification process — as a compliance obligation,
-      an operational procedure, or an audited control. Extract when the document defines, executes, or
-      evaluates KYC requirements.
+    description: The Know Your Customer identity/address verification process — as a compliance obligation, an operational
+      procedure, or an audited control. Extract when the document defines, executes, or evaluates KYC requirements.
     type_examples:
     - identity_verification
     - address_verification
@@ -521,14 +527,8 @@ entity_types:
   SAR:
     kind: occurrent
     identity: occasion
-    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a
-      SAR to the relevant authority (e.g. the NCA).
-    type_examples:
-    - sar_obligation
-    - sar_filing_deadline
-    - internal_sar
-    - external_sar
-    - sar_confidentiality
+    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a SAR to the
+      relevant authority (e.g. the NCA).
     properties:
       filing_obligation: {}
       filing_deadline: {}
@@ -539,8 +539,14 @@ entity_types:
         temporal: valid_from
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - based_on_evidence_from
+      - name: REPORTS
+        role: about
+    guidance: KYC/AML/SAR/fraud controls captured when the document defines or executes them.
+    types:
+      internal_sar:
+        family: report
+      external_sar:
+        family: report
   STANDING_ORDER:
     kind: recurrent
     identity: name
@@ -559,21 +565,16 @@ entity_types:
   TRANSACTION:
     kind: occurrent
     identity: occasion
-    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or
-      fee charge — referenced because it is monitored, disputed, reported, or otherwise governed by the
-      document.
-    type_examples:
-    - deposit
-    - withdrawal
-    - transfer
-    - fee_charge
-    - suspicious_transaction
-    - high_value_transaction
-    - disputed_transaction
-    - monitored_transaction
+    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or fee charge
+      — referenced because it is monitored, disputed, reported, or otherwise governed by the document.
     properties:
-      transaction_type:
-        hint: deposit | withdrawal | transfer | fee_charge | suspicious | disputed
+      flag:
+        hint: 'any that apply, as the document states them: suspicious | high_value | disputed | monitored'
+        values:
+        - suspicious
+        - high_value
+        - disputed
+        - monitored
       monitoring_or_reporting_obligation: {}
       threshold_value:
         hint: numeric, no currency symbol or thousands separators, e.g., 10000
@@ -581,7 +582,21 @@ entity_types:
       transaction_date:
         hint: date of the transaction, YYYY-MM-DD
         temporal: valid_from
+    types:
+      deposit:
+        family: movement
+      withdrawal:
+        family: movement
+      transfer:
+        family: movement
+      payment:
+        family: movement
+      fee_charge:
+        family: charge
+      reversal:
+        family: correction
 guidance:
-  relationships: |-
-    All CASE → INCIDENT_EVENT, CASE → CUSTOMER_COMPLAINT, CASE → IMPACT_ASSESSMENT, CASE → REMEDIATION_ACTION, and CASE → RETENTION_DECISION links captured.
-    RETENTION_DECISION linked to the evidence classes it retains (AML_SCREENING, SAR, TRANSACTION) when named.
+  relationships: 'All CASE → INCIDENT_EVENT, CASE → CUSTOMER_COMPLAINT, CASE → IMPACT_ASSESSMENT, CASE → REMEDIATION_ACTION,
+    and CASE → RETENTION_DECISION links captured.
+
+    RETENTION_DECISION linked to the evidence classes it retains (AML_SCREENING, SAR, TRANSACTION) when named.'

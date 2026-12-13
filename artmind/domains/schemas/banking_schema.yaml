@@ -1,10 +1,9 @@
 name: banking
-description: Abstract parent domain for FirstUK Bank's banking corpus. Defines the common, cross-domain
-  retail-banking ontology (Customer, Account, Transaction, Card, KYC/AML/SAR/Fraud controls, joint accounts,
-  standing orders, direct debits) and the shared temporal defaults that every `banking.<x>` child domain
-  inherits. No documents are ingested directly under this domain — it exists purely as the hierarchy root
-  for cross-banking queries (`--domain banking`) and for `artmind domains harmonize` to materialize common
-  blocks down into its children.
+description: Abstract parent domain for FirstUK Bank's banking corpus. Defines the common, cross-domain retail-banking
+  ontology (Customer, Account, Transaction, Card, KYC/AML/SAR/Fraud controls, joint accounts, standing orders, direct
+  debits) and the shared temporal defaults that every `banking.<x>` child domain inherits. No documents are ingested
+  directly under this domain — it exists purely as the hierarchy root for cross-banking queries (`--domain banking`)
+  and for `artmind domains harmonize` to materialize common blocks down into its children.
 subject: FirstUK Bank's common retail-banking ontology
 temporal:
   document:
@@ -25,8 +24,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A natural person who holds, applies for, or is otherwise the subject of a banking relationship
-      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever
-      the customer is a defined party in the document, not merely mentioned in passing.
+      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever the customer
+      is a defined party in the document, not merely mentioned in passing.
     type_examples:
     - individual_customer
     - joint_account_holder
@@ -63,8 +62,8 @@ entity_types:
       - applied_to
       - required_for
       SAR:
-      - filed_about
-      - concerns
+      - name: SUSPECTED_IN
+        role: who
       JOINT_ACCOUNT:
       - held_jointly_by
       - requires_consent_of_both
@@ -74,12 +73,14 @@ entity_types:
       DIRECT_DEBIT:
       - authorised_by
       - belongs_to
+      TRANSACTION:
+      - name: MAKES
+        role: who
   ACCOUNT:
     kind: recurrent
     identity: name
-    description: A customer account opened, held, modified, or closed under a banking product — savings,
-      current, or joint. Extract when the document defines rules, state, or events that apply to the account
-      itself.
+    description: A customer account opened, held, modified, or closed under a banking product — savings, current,
+      or joint. Extract when the document defines rules, state, or events that apply to the account itself.
     type_examples:
     - savings_account
     - current_account
@@ -94,14 +95,13 @@ entity_types:
       account_state:
         hint: new | active | dormant | frozen | closed
       balance_minimum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 500; the
-          string "none" if the account has no stated minimum
+        hint: numeric, no currency symbol or thousands separators, e.g., 500; the string "none" if the account has
+          no stated minimum
       balance_maximum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the account has no stated maximum
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the account
+          has no stated maximum
       dormancy_threshold:
-        hint: how long with no activity before the account is classified dormant,
-          e.g., "12 months"
+        hint: how long with no activity before the account is classified dormant, e.g., "12 months"
       closure_or_freeze_conditions: {}
     relates_to:
       ACCOUNT_HOLDER:
@@ -114,9 +114,8 @@ entity_types:
       - classified_as
       - structured_as
       TRANSACTION:
-      - records
-      - generates
-      - has_associated
+      - name: ON_ACCOUNT
+        role: where
       KYC_VERIFICATION:
       - gate_for_opening
       - required_before_activating
@@ -135,21 +134,16 @@ entity_types:
   TRANSACTION:
     kind: occurrent
     identity: occasion
-    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or
-      fee charge — referenced because it is monitored, disputed, reported, or otherwise governed by the
-      document.
-    type_examples:
-    - deposit
-    - withdrawal
-    - transfer
-    - fee_charge
-    - suspicious_transaction
-    - high_value_transaction
-    - disputed_transaction
-    - monitored_transaction
+    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or fee charge
+      — referenced because it is monitored, disputed, reported, or otherwise governed by the document.
     properties:
-      transaction_type:
-        hint: deposit | withdrawal | transfer | fee_charge | suspicious | disputed
+      flag:
+        hint: 'any that apply, as the document states them: suspicious | high_value | disputed | monitored'
+        values:
+        - suspicious
+        - high_value
+        - disputed
+        - monitored
       monitoring_or_reporting_obligation: {}
       threshold_value:
         hint: numeric, no currency symbol or thousands separators, e.g., 10000
@@ -157,11 +151,24 @@ entity_types:
       transaction_date:
         hint: date of the transaction, YYYY-MM-DD
         temporal: valid_from
+    types:
+      deposit:
+        family: movement
+      withdrawal:
+        family: movement
+      transfer:
+        family: movement
+      payment:
+        family: movement
+      fee_charge:
+        family: charge
+      reversal:
+        family: correction
   CARD:
     kind: recurrent
     identity: name
-    description: A payment card issued to, or referenced in connection with, a customer account — its
-      issuance, use, blocking, or replacement.
+    description: A payment card issued to, or referenced in connection with, a customer account — its issuance,
+      use, blocking, or replacement.
     type_examples:
     - debit_card
     - credit_card
@@ -179,9 +186,8 @@ entity_types:
   KYC_VERIFICATION:
     kind: recurrent
     identity: name
-    description: The Know Your Customer identity/address verification process — as a compliance obligation,
-      an operational procedure, or an audited control. Extract when the document defines, executes, or
-      evaluates KYC requirements.
+    description: The Know Your Customer identity/address verification process — as a compliance obligation, an operational
+      procedure, or an audited control. Extract when the document defines, executes, or evaluates KYC requirements.
     type_examples:
     - identity_verification
     - address_verification
@@ -201,8 +207,8 @@ entity_types:
   AML_SCREENING:
     kind: recurrent
     identity: name
-    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring,
-      or ongoing screening — as mandated, executed, or reviewed by the document.
+    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring, or ongoing
+      screening — as mandated, executed, or reviewed by the document.
     type_examples:
     - sanctions_screening
     - pep_screening
@@ -217,22 +223,16 @@ entity_types:
       regulatory_basis: {}
     relates_to:
       TRANSACTION:
-      - monitors
-      - screens_for_patterns_in
+      - name: SCREENS
+        role: about
       SAR:
-      - triggers
-      - leads_to_filing_of
+      - name: TRIGGERS
+        role: why
   SAR:
     kind: occurrent
     identity: occasion
-    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a
-      SAR to the relevant authority (e.g. the NCA).
-    type_examples:
-    - sar_obligation
-    - sar_filing_deadline
-    - internal_sar
-    - external_sar
-    - sar_confidentiality
+    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a SAR to the
+      relevant authority (e.g. the NCA).
     properties:
       filing_obligation: {}
       filing_deadline: {}
@@ -243,14 +243,19 @@ entity_types:
         temporal: valid_from
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - based_on_evidence_from
+      - name: REPORTS
+        role: about
     guidance: KYC/AML/SAR/fraud controls captured when the document defines or executes them.
+    types:
+      internal_sar:
+        family: report
+      external_sar:
+        family: report
   FRAUD_ALERT:
     kind: recurrent
     identity: name
-    description: A fraud detection alert or fraud response — its generation, investigation, escalation,
-      or the customer-facing action it triggers.
+    description: A fraud detection alert or fraud response — its generation, investigation, escalation, or the customer-facing
+      action it triggers.
     type_examples:
     - fraud_detection_obligation
     - card_fraud_event
@@ -264,16 +269,16 @@ entity_types:
       reimbursement_obligation: {}
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - raised_on
+      - name: RAISED_ON
+        role: about
       CARD:
       - raised_for
       - protects
   ACCOUNT_HOLDER:
     kind: recurrent
     identity: name
-    description: A person with legal rights and obligations over an account — primary, joint, or secondary
-      holder — including their liability, authority, and due-diligence obligations.
+    description: A person with legal rights and obligations over an account — primary, joint, or secondary holder
+      — including their liability, authority, and due-diligence obligations.
     type_examples:
     - primary_holder
     - joint_holder
@@ -294,8 +299,8 @@ entity_types:
   JOINT_ACCOUNT:
     kind: recurrent
     identity: name
-    description: An account arrangement held jointly by two or more customers with shared rights, liabilities,
-      and consent requirements.
+    description: An account arrangement held jointly by two or more customers with shared rights, liabilities, and
+      consent requirements.
     type_examples:
     - joint_and_several
     - tenants_in_common
@@ -324,8 +329,8 @@ entity_types:
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
-    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee,
-      amendment, cancellation, or dispute.
+    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee, amendment,
+      cancellation, or dispute.
     type_examples:
     - dd_mandate_setup
     - dd_guarantee

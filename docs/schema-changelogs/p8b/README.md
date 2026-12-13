@@ -15,3 +15,4 @@ contracts pilots run on private vaults, so they report counts.
 | Schema | File | Status |
 |---|---|---|
 | research_papers | [research_papers.md](research_papers.md) | no change (chunks-only) |
+| banking (base classes) | [banking.md](banking.md) | root done; children keep own-class issues |

@@ -1,7 +1,7 @@
 name: banking.reference
-description: Operational reference materials for FirstUK Bank — covering live interest rate schedules,
-  incident response plans, technology production runbooks, application landscape documents, and customer
-  welcome packs. Documents that staff and customers consult for quick, authoritative lookups.
+description: Operational reference materials for FirstUK Bank — covering live interest rate schedules, incident
+  response plans, technology production runbooks, application landscape documents, and customer welcome packs. Documents
+  that staff and customers consult for quick, authoritative lookups.
 subject: banking operational reference document analysis
 persona: an operations manager
 temporal:
@@ -25,10 +25,10 @@ entity_types:
     naming_example:
       right: SmartSaver Account Tier 2 Rate
       wrong: SmartSaver Account Tier 2 Rate - 4.60% AER, effective 2026-02-01
-    description: A specific published interest rate, overdraft rate, or fee as recorded in the live rate
-      schedule — the authoritative, date-stamped version. Include the product, balance tier (if applicable),
-      rate value, effective date, and rate basis as a single entity. Also capture calculation examples
-      as part of the entity description.
+    description: A specific published interest rate, overdraft rate, or fee as recorded in the live rate schedule
+      — the authoritative, date-stamped version. Include the product, balance tier (if applicable), rate value,
+      effective date, and rate basis as a single entity. Also capture calculation examples as part of the entity
+      description.
     type_examples:
     - savings_rate_tier
     - overdraft_rate
@@ -49,21 +49,21 @@ entity_types:
       balance_min:
         hint: numeric, no currency symbol or thousands separators, e.g., 10001
       balance_max:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the tier has no upper bound
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the tier
+          has no upper bound
       effective_date:
         hint: when this rate applies from
         temporal: valid_from
       next_review_date:
         hint: when rate is next reviewed
       rate_basis:
-        hint: the variation formula only, e.g., "BoE Base Rate + 2.50% margin". Not the
-          rate type ("Variable") and not the quoting basis ("AER") -- those are rate_format.
+        hint: the variation formula only, e.g., "BoE Base Rate + 2.50% margin". Not the rate type ("Variable") and
+          not the quoting basis ("AER") -- those are rate_format.
       current_boe_rate:
         hint: Bank of England base rate at time of publication
       calculation_example:
-        hint: the worked example for THIS tier, verbatim. Omit it when the document's
-          example is for a different tier -- do not borrow another tier's example.
+        hint: the worked example for THIS tier, verbatim. Omit it when the document's example is for a different
+          tier -- do not borrow another tier's example.
       accrual_method:
         hint: daily | monthly
       payment_frequency:
@@ -88,24 +88,22 @@ entity_types:
       CUSTOMER:
       - applicable_to
       - earned_by
-    guidance: |-
-      Each interest rate tier captured as a separate RATE_ENTRY with product and rate value.
-      RATE_ENTRY entities include rate_value, balance range, effective_date, rate_basis.
-      RATE_ENTRY tier ordering captured (higher_tier_than between all adjacent tiers).
-      Naming: identify the TIER, never its current rate. The rate and the effective date go
-      in properties -- they are precisely what changes each month, and a name carrying them
-      cannot be recognised as the same tier in next month's schedule.
-        RIGHT:   { "name": "SmartSaver Account Tier 1 Rate", "rate_value": 4.50, "effective_date": "2026-01-15" }
-        WRONG:   { "name": "SmartSaver Account Tier 1 Rate -- 4.50% AER (£0-£10,000), effective 2026-01-15" }
+    guidance: "Each interest rate tier captured as a separate RATE_ENTRY with product and rate value.\nRATE_ENTRY\
+      \ entities include rate_value, balance range, effective_date, rate_basis.\nRATE_ENTRY tier ordering captured\
+      \ (higher_tier_than between all adjacent tiers).\nNaming: identify the TIER, never its current rate. The rate\
+      \ and the effective date go\nin properties -- they are precisely what changes each month, and a name carrying\
+      \ them\ncannot be recognised as the same tier in next month's schedule.\n  RIGHT:   { \"name\": \"SmartSaver\
+      \ Account Tier 1 Rate\", \"rate_value\": 4.50, \"effective_date\": \"2026-01-15\" }\n  WRONG:   { \"name\"\
+      : \"SmartSaver Account Tier 1 Rate -- 4.50% AER (£0-£10,000), effective 2026-01-15\" }"
   INCIDENT_TYPE:
     kind: recurrent
     identity: name
-    description: 'A named category or scenario of operational incident, security event, or system failure
-      with defining characteristics and examples. Each top-level incident category (Cybersecurity Incident,
-      Data Breach, System Incident, etc.) is a separate entity. Also extract specific subtypes (e.g.,
-      Ransomware Attack, Customer Data Breach) when they have distinct response requirements. Note: fraud
-      events that generate detection alerts are captured as FRAUD_ALERT entities; use INCIDENT_TYPE for
-      system, security, data, and operational failures, not for fraud alert events.'
+    description: 'A named category or scenario of operational incident, security event, or system failure with defining
+      characteristics and examples. Each top-level incident category (Cybersecurity Incident, Data Breach, System
+      Incident, etc.) is a separate entity. Also extract specific subtypes (e.g., Ransomware Attack, Customer Data
+      Breach) when they have distinct response requirements. Note: fraud events that generate detection alerts are
+      captured as FRAUD_ALERT entities; use INCIDENT_TYPE for system, security, data, and operational failures,
+      not for fraud alert events.'
     type_examples:
     - cybersecurity_incident
     - data_breach
@@ -171,17 +169,20 @@ entity_types:
       - triggers
       - classified_as
       - corresponds_to
-    guidance: |-
-      Each incident category captured as a separate INCIDENT_TYPE.
+    guidance: 'Each incident category captured as a separate INCIDENT_TYPE.
+
       INCIDENT_TYPE entities include subtypes, indicators, primary_response_team.
+
       INCIDENT_TYPE → INCIDENT_TYPE subtype relationships captured.
-      Naming: use the exact category name from the document. RIGHT:   { "name": "Cybersecurity Incident", "aliases": ["Malware", "Ransomware Attack"] }
+
+      Naming: use the exact category name from the document. RIGHT:   { "name": "Cybersecurity Incident", "aliases":
+      ["Malware", "Ransomware Attack"] }'
   SEVERITY_LEVEL:
     kind: recurrent
     identity: name
-    description: A defined incident severity tier with quantified impact thresholds (financial, customer
-      scope, system downtime), specific response time targets, and mandatory escalation requirements.
-      Each severity level is a separate entity.
+    description: A defined incident severity tier with quantified impact thresholds (financial, customer scope,
+      system downtime), specific response time targets, and mandatory escalation requirements. Each severity level
+      is a separate entity.
     type_examples:
     - critical_p1
     - high_p2
@@ -221,21 +222,18 @@ entity_types:
       CUSTOMER:
       - determines_notification_obligation_toward
       - triggers_communication_to
-    guidance: |-
-      Each severity level captured as a separate SEVERITY_LEVEL with impact threshold.
-      SEVERITY_LEVEL entities include level_number, impact thresholds, response_time_target.
-      Naming: identify the LEVEL, never its current thresholds. The severity number and its
-      label are identity and belong in the name; the impact and outage thresholds are values
-      that get revised, and belong in properties.
-        RIGHT:   { "name": "Severity 1 (Critical)", "financial_impact_threshold": ">£100,000", "response_time_target": "4 hours" }
-        WRONG:   { "name": "Severity 1 (Critical) -- >£100,000 impact or >4-hour system outage" }
+    guidance: "Each severity level captured as a separate SEVERITY_LEVEL with impact threshold.\nSEVERITY_LEVEL\
+      \ entities include level_number, impact thresholds, response_time_target.\nNaming: identify the LEVEL, never\
+      \ its current thresholds. The severity number and its\nlabel are identity and belong in the name; the impact\
+      \ and outage thresholds are values\nthat get revised, and belong in properties.\n  RIGHT:   { \"name\": \"\
+      Severity 1 (Critical)\", \"financial_impact_threshold\": \">£100,000\", \"response_time_target\": \"4 hours\"\
+      \ }\n  WRONG:   { \"name\": \"Severity 1 (Critical) -- >£100,000 impact or >4-hour system outage\" }"
   RESPONSE_ACTION:
     kind: recurrent
     identity: name
-    description: A specific action, procedure, or step required during incident response, business continuity,
-      or production operations. Includes detection steps, containment actions, notifications to send,
-      recovery procedures, and post-incident reviews. Each distinct named action or phase is a separate
-      entity.
+    description: A specific action, procedure, or step required during incident response, business continuity, or
+      production operations. Includes detection steps, containment actions, notifications to send, recovery procedures,
+      and post-incident reviews. Each distinct named action or phase is a separate entity.
     type_examples:
     - detection
     - containment
@@ -291,15 +289,15 @@ entity_types:
       - responds_to
       - investigates
       - closes
-    guidance: |-
-      Each named response phase captured as a RESPONSE_ACTION.
-      RESPONSE_ACTION entities include actor, timeline, mandatory_for_severities.
+    guidance: 'Each named response phase captured as a RESPONSE_ACTION.
+
+      RESPONSE_ACTION entities include actor, timeline, mandatory_for_severities.'
   NOTIFICATION_CONTACT:
     kind: recurrent
     identity: name
-    description: A named contact, team, regulator, or external party that must be notified under specific
-      conditions — with contact details, trigger conditions, and required timeframes when stated. Extract
-      from escalation lists, emergency contacts, and regulatory notification requirements.
+    description: A named contact, team, regulator, or external party that must be notified under specific conditions
+      — with contact details, trigger conditions, and required timeframes when stated. Extract from escalation lists,
+      emergency contacts, and regulatory notification requirements.
     type_examples:
     - internal_team
     - executive
@@ -334,9 +332,9 @@ entity_types:
   CUSTOMER_GUIDE_ITEM:
     kind: recurrent
     identity: name
-    description: A piece of customer-facing guidance from the welcome pack or customer reference materials
-      — explaining how to use an account feature, how to contact the bank, what to expect during onboarding,
-      or how a product works. Each distinct guidance point or section is a separate entity.
+    description: A piece of customer-facing guidance from the welcome pack or customer reference materials — explaining
+      how to use an account feature, how to contact the bank, what to expect during onboarding, or how a product
+      works. Each distinct guidance point or section is a separate entity.
     type_examples:
     - getting_started
     - account_management
@@ -394,8 +392,8 @@ entity_types:
   PRODUCT:
     kind: recurrent
     identity: name
-    description: A banking product referenced in a rate schedule, incident scope, or welcome pack. Extract
-      when the product is the primary subject or the governing context of a reference document entry.
+    description: A banking product referenced in a rate schedule, incident scope, or welcome pack. Extract when
+      the product is the primary subject or the governing context of a reference document entry.
     type_examples:
     - smartsaver_account
     - current_account
@@ -411,9 +409,8 @@ entity_types:
   ACCOUNT:
     kind: recurrent
     identity: name
-    description: A customer account opened, held, modified, or closed under a banking product — savings,
-      current, or joint. Extract when the document defines rules, state, or events that apply to the account
-      itself.
+    description: A customer account opened, held, modified, or closed under a banking product — savings, current,
+      or joint. Extract when the document defines rules, state, or events that apply to the account itself.
     type_examples:
     - savings_account
     - current_account
@@ -428,14 +425,13 @@ entity_types:
       account_state:
         hint: new | active | dormant | frozen | closed
       balance_minimum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 500; the
-          string "none" if the account has no stated minimum
+        hint: numeric, no currency symbol or thousands separators, e.g., 500; the string "none" if the account has
+          no stated minimum
       balance_maximum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the account has no stated maximum
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the account
+          has no stated maximum
       dormancy_threshold:
-        hint: how long with no activity before the account is classified dormant,
-          e.g., "12 months"
+        hint: how long with no activity before the account is classified dormant, e.g., "12 months"
       closure_or_freeze_conditions: {}
     relates_to:
       ACCOUNT_HOLDER:
@@ -448,9 +444,8 @@ entity_types:
       - classified_as
       - structured_as
       TRANSACTION:
-      - records
-      - generates
-      - has_associated
+      - name: ON_ACCOUNT
+        role: where
       KYC_VERIFICATION:
       - gate_for_opening
       - required_before_activating
@@ -469,8 +464,8 @@ entity_types:
   ACCOUNT_HOLDER:
     kind: recurrent
     identity: name
-    description: A person with legal rights and obligations over an account — primary, joint, or secondary
-      holder — including their liability, authority, and due-diligence obligations.
+    description: A person with legal rights and obligations over an account — primary, joint, or secondary holder
+      — including their liability, authority, and due-diligence obligations.
     type_examples:
     - primary_holder
     - joint_holder
@@ -491,8 +486,8 @@ entity_types:
   AML_SCREENING:
     kind: recurrent
     identity: name
-    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring,
-      or ongoing screening — as mandated, executed, or reviewed by the document.
+    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring, or ongoing
+      screening — as mandated, executed, or reviewed by the document.
     type_examples:
     - sanctions_screening
     - pep_screening
@@ -507,16 +502,16 @@ entity_types:
       regulatory_basis: {}
     relates_to:
       TRANSACTION:
-      - monitors
-      - screens_for_patterns_in
+      - name: SCREENS
+        role: about
       SAR:
-      - triggers
-      - leads_to_filing_of
+      - name: TRIGGERS
+        role: why
   CARD:
     kind: recurrent
     identity: name
-    description: A payment card issued to, or referenced in connection with, a customer account — its
-      issuance, use, blocking, or replacement.
+    description: A payment card issued to, or referenced in connection with, a customer account — its issuance,
+      use, blocking, or replacement.
     type_examples:
     - debit_card
     - credit_card
@@ -535,8 +530,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A natural person who holds, applies for, or is otherwise the subject of a banking relationship
-      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever
-      the customer is a defined party in the document, not merely mentioned in passing.
+      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever the customer
+      is a defined party in the document, not merely mentioned in passing.
     type_examples:
     - individual_customer
     - joint_account_holder
@@ -564,17 +559,17 @@ entity_types:
       ACCOUNT_HOLDER:
       - designated_as
       - has_role_as
-      AML_SCREENING:
-      - screened_by
-      - applied_to
-      - required_for
       KYC_VERIFICATION:
       - required_to_complete
       - verified_by
       - subject_to
+      AML_SCREENING:
+      - screened_by
+      - applied_to
+      - required_for
       SAR:
-      - filed_about
-      - concerns
+      - name: SUSPECTED_IN
+        role: who
       JOINT_ACCOUNT:
       - held_jointly_by
       - requires_consent_of_both
@@ -584,11 +579,14 @@ entity_types:
       DIRECT_DEBIT:
       - authorised_by
       - belongs_to
+      TRANSACTION:
+      - name: MAKES
+        role: who
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
-    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee,
-      amendment, cancellation, or dispute.
+    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee, amendment,
+      cancellation, or dispute.
     type_examples:
     - dd_mandate_setup
     - dd_guarantee
@@ -602,8 +600,8 @@ entity_types:
   FRAUD_ALERT:
     kind: recurrent
     identity: name
-    description: A fraud detection alert or fraud response — its generation, investigation, escalation,
-      or the customer-facing action it triggers.
+    description: A fraud detection alert or fraud response — its generation, investigation, escalation, or the customer-facing
+      action it triggers.
     type_examples:
     - fraud_detection_obligation
     - card_fraud_event
@@ -616,17 +614,17 @@ entity_types:
       customer_notification: {}
       reimbursement_obligation: {}
     relates_to:
+      TRANSACTION:
+      - name: RAISED_ON
+        role: about
       CARD:
       - raised_for
       - protects
-      TRANSACTION:
-      - triggered_by
-      - raised_on
   JOINT_ACCOUNT:
     kind: recurrent
     identity: name
-    description: An account arrangement held jointly by two or more customers with shared rights, liabilities,
-      and consent requirements.
+    description: An account arrangement held jointly by two or more customers with shared rights, liabilities, and
+      consent requirements.
     type_examples:
     - joint_and_several
     - tenants_in_common
@@ -640,9 +638,8 @@ entity_types:
   KYC_VERIFICATION:
     kind: recurrent
     identity: name
-    description: The Know Your Customer identity/address verification process — as a compliance obligation,
-      an operational procedure, or an audited control. Extract when the document defines, executes, or
-      evaluates KYC requirements.
+    description: The Know Your Customer identity/address verification process — as a compliance obligation, an operational
+      procedure, or an audited control. Extract when the document defines, executes, or evaluates KYC requirements.
     type_examples:
     - identity_verification
     - address_verification
@@ -662,14 +659,8 @@ entity_types:
   SAR:
     kind: occurrent
     identity: occasion
-    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a
-      SAR to the relevant authority (e.g. the NCA).
-    type_examples:
-    - sar_obligation
-    - sar_filing_deadline
-    - internal_sar
-    - external_sar
-    - sar_confidentiality
+    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a SAR to the
+      relevant authority (e.g. the NCA).
     properties:
       filing_obligation: {}
       filing_deadline: {}
@@ -680,8 +671,14 @@ entity_types:
         temporal: valid_from
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - based_on_evidence_from
+      - name: REPORTS
+        role: about
+    guidance: KYC/AML/SAR/fraud controls captured when the document defines or executes them.
+    types:
+      internal_sar:
+        family: report
+      external_sar:
+        family: report
   STANDING_ORDER:
     kind: recurrent
     identity: name
@@ -700,21 +697,16 @@ entity_types:
   TRANSACTION:
     kind: occurrent
     identity: occasion
-    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or
-      fee charge — referenced because it is monitored, disputed, reported, or otherwise governed by the
-      document.
-    type_examples:
-    - deposit
-    - withdrawal
-    - transfer
-    - fee_charge
-    - suspicious_transaction
-    - high_value_transaction
-    - disputed_transaction
-    - monitored_transaction
+    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or fee charge
+      — referenced because it is monitored, disputed, reported, or otherwise governed by the document.
     properties:
-      transaction_type:
-        hint: deposit | withdrawal | transfer | fee_charge | suspicious | disputed
+      flag:
+        hint: 'any that apply, as the document states them: suspicious | high_value | disputed | monitored'
+        values:
+        - suspicious
+        - high_value
+        - disputed
+        - monitored
       monitoring_or_reporting_obligation: {}
       threshold_value:
         hint: numeric, no currency symbol or thousands separators, e.g., 10000
@@ -722,8 +714,23 @@ entity_types:
       transaction_date:
         hint: date of the transaction, YYYY-MM-DD
         temporal: valid_from
+    types:
+      deposit:
+        family: movement
+      withdrawal:
+        family: movement
+      transfer:
+        family: movement
+      payment:
+        family: movement
+      fee_charge:
+        family: charge
+      reversal:
+        family: correction
 guidance:
-  relationships: |-
-    All SEVERITY_LEVEL → RESPONSE_ACTION mandatory actions captured.
+  relationships: 'All SEVERITY_LEVEL → RESPONSE_ACTION mandatory actions captured.
+
     All RESPONSE_ACTION → NOTIFICATION_CONTACT notification links captured.
-    Full incident response chain captured end-to-end: INCIDENT_TYPE classified_at SEVERITY_LEVEL, SEVERITY_LEVEL requires RESPONSE_ACTION, RESPONSE_ACTION notifies NOTIFICATION_CONTACT.
+
+    Full incident response chain captured end-to-end: INCIDENT_TYPE classified_at SEVERITY_LEVEL, SEVERITY_LEVEL
+    requires RESPONSE_ACTION, RESPONSE_ACTION notifies NOTIFICATION_CONTACT.'

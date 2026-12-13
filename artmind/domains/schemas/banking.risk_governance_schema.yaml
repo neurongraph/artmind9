@@ -1,7 +1,7 @@
 name: banking.risk_governance
-description: Risk management, internal audit, board governance, and regulatory compliance tracking documents
-  for FirstUK Bank — covering audit reports, risk appetite statements, board committee minutes, governance
-  frameworks, compliance bulletins, and regulatory circulars.
+description: Risk management, internal audit, board governance, and regulatory compliance tracking documents for
+  FirstUK Bank — covering audit reports, risk appetite statements, board committee minutes, governance frameworks,
+  compliance bulletins, and regulatory circulars.
 subject: banking risk and governance document analysis
 persona: a risk manager or board secretary
 temporal:
@@ -26,10 +26,9 @@ entity_types:
   AUDIT_FINDING:
     kind: occurrent
     identity: occasion
-    description: A specific observation, issue, gap, strength, or recommendation identified in an internal
-      audit — a finding with severity, affected process or area, evidence, and resolution status. Each
-      finding is a separate entity. Include both weaknesses (issues requiring remediation) and strengths
-      (confirmed effective controls).
+    description: A specific observation, issue, gap, strength, or recommendation identified in an internal audit
+      — a finding with severity, affected process or area, evidence, and resolution status. Each finding is a separate
+      entity. Include both weaknesses (issues requiring remediation) and strengths (confirmed effective controls).
     type_examples:
     - critical
     - high_priority
@@ -123,16 +122,17 @@ entity_types:
       - implicates
       - assigns_remediation_to
       - owned_by
-    guidance: |-
-      Each distinct audit finding captured as a separate AUDIT_FINDING.
+    guidance: 'Each distinct audit finding captured as a separate AUDIT_FINDING.
+
       AUDIT_FINDING names describe the finding, not just the section reference.
-      AUDIT_FINDING entities include severity, affected_area, resolution_status.
+
+      AUDIT_FINDING entities include severity, affected_area, resolution_status.'
   RISK:
     kind: recurrent
     identity: name
-    description: A named risk category with a defined appetite, tolerance threshold, or stated management
-      approach. Also extract specific risk scenarios or risk events when described. Each distinct risk
-      type or scenario is a separate entity.
+    description: A named risk category with a defined appetite, tolerance threshold, or stated management approach.
+      Also extract specific risk scenarios or risk events when described. Each distinct risk type or scenario is
+      a separate entity.
     type_examples:
     - credit_risk
     - operational_risk
@@ -205,15 +205,15 @@ entity_types:
       DEPARTMENT:
       - owned_by
       - managed_by
-    guidance: |-
-      Each risk category with a stated appetite or tolerance captured as RISK.
-      RISK entities include appetite_level, tolerance_thresholds.
+    guidance: 'Each risk category with a stated appetite or tolerance captured as RISK.
+
+      RISK entities include appetite_level, tolerance_thresholds.'
   GOVERNANCE_DECISION:
     kind: occurrent
     identity: occasion
-    description: A formal decision, approval, rejection, or resolution made by a board committee, audit
-      committee, or governance body — documented in meeting minutes or governance reports. Each distinct
-      decision or resolution is a separate entity.
+    description: A formal decision, approval, rejection, or resolution made by a board committee, audit committee,
+      or governance body — documented in meeting minutes or governance reports. Each distinct decision or resolution
+      is a separate entity.
     type_examples:
     - approval
     - rejection
@@ -272,16 +272,17 @@ entity_types:
       - holds_accountable
       EMPLOYEE:
       - assigns_accountability_to
-    guidance: |-
-      Each formal committee decision or resolution captured as GOVERNANCE_DECISION.
+    guidance: 'Each formal committee decision or resolution captured as GOVERNANCE_DECISION.
+
       GOVERNANCE_DECISION entities include decision_outcome, deciding_body, decision_date.
-      Naming: include the decision outcome and topic. RIGHT:   { "name": "Board Approval of 2026 Risk Appetite Statement" }
+
+      Naming: include the decision outcome and topic. RIGHT:   { "name": "Board Approval of 2026 Risk Appetite Statement"
+      }'
   ACTION_ITEM:
     kind: recurrent
     identity: name
-    description: A specific task assigned to a named role or team with a defined deadline, arising from
-      a governance meeting, audit report, or regulatory update. Each action item with an owner and deadline
-      is a separate entity.
+    description: A specific task assigned to a named role or team with a defined deadline, arising from a governance
+      meeting, audit report, or regulatory update. Each action item with an owner and deadline is a separate entity.
     type_examples:
     - remediation
     - policy_update
@@ -336,15 +337,15 @@ entity_types:
       - targets_remediation_of
       SAR:
       - aims_to_improve_compliance_of
-    guidance: |-
-      Each assigned action item with owner and deadline captured as ACTION_ITEM.
-      ACTION_ITEM entities include action_description, owner, deadline.
+    guidance: 'Each assigned action item with owner and deadline captured as ACTION_ITEM.
+
+      ACTION_ITEM entities include action_description, owner, deadline.'
   RISK_METRIC:
     kind: recurrent
     identity: name
-    description: A quantitative risk indicator, appetite threshold, tolerance level, KRI value, capital
-      ratio, or performance metric stated in a risk management or governance document. Capture both the
-      threshold/target and the actual value when both are stated.
+    description: A quantitative risk indicator, appetite threshold, tolerance level, KRI value, capital ratio, or
+      performance metric stated in a risk management or governance document. Capture both the threshold/target and
+      the actual value when both are stated.
     type_examples:
     - risk_appetite_threshold
     - kri
@@ -391,20 +392,18 @@ entity_types:
       FRAUD_ALERT:
       - measures_detection_rate_of
       - tracks_false_positive_rate_of
-    guidance: |-
-      Each quantitative metric or KRI threshold captured as RISK_METRIC.
-      RISK_METRIC entities include target_threshold AND actual_value when both stated.
-      Naming: identify the METRIC, never its current reading. Target and actual values go in
-      properties -- they are what changes between reports, and a name carrying them cannot be
-      matched to the same metric in the next one.
-        RIGHT:   { "name": "Capital Ratio", "target_threshold": ">15%", "actual_value": "18.2%" }
-        WRONG:   { "name": "Capital Ratio -- Target >15%, Actual 18.2%" }
+    guidance: "Each quantitative metric or KRI threshold captured as RISK_METRIC.\nRISK_METRIC entities include\
+      \ target_threshold AND actual_value when both stated.\nNaming: identify the METRIC, never its current reading.\
+      \ Target and actual values go in\nproperties -- they are what changes between reports, and a name carrying\
+      \ them cannot be\nmatched to the same metric in the next one.\n  RIGHT:   { \"name\": \"Capital Ratio\", \"\
+      target_threshold\": \">15%\", \"actual_value\": \"18.2%\" }\n  WRONG:   { \"name\": \"Capital Ratio -- Target\
+      \ >15%, Actual 18.2%\" }"
   REGULATORY_UPDATE:
     kind: recurrent
     identity: name
-    description: A new regulation, amended regulation, FCA/PRA circular, compliance bulletin, enforcement
-      action, or regulatory deadline that requires the bank to take action. Each distinct regulatory change
-      or circular is a separate entity.
+    description: A new regulation, amended regulation, FCA/PRA circular, compliance bulletin, enforcement action,
+      or regulatory deadline that requires the bank to take action. Each distinct regulatory change or circular
+      is a separate entity.
     type_examples:
     - new_regulation
     - amended_regulation
@@ -450,8 +449,8 @@ entity_types:
   PRODUCT:
     kind: recurrent
     identity: name
-    description: A banking product referenced in risk assessments, audit scope definitions, or governance
-      decisions. Extract when a product's risk profile or controls are under review.
+    description: A banking product referenced in risk assessments, audit scope definitions, or governance decisions.
+      Extract when a product's risk profile or controls are under review.
     type_examples:
     - savings_product
     - current_account_product
@@ -467,8 +466,8 @@ entity_types:
   EMPLOYEE:
     kind: recurrent
     identity: name
-    description: A bank employee or staff category referenced in governance findings — training gaps,
-      misconduct, or accountability concerns.
+    description: A bank employee or staff category referenced in governance findings — training gaps, misconduct,
+      or accountability concerns.
     type_examples:
     - frontline_staff
     - compliance_officer
@@ -485,8 +484,8 @@ entity_types:
   DEPARTMENT:
     kind: recurrent
     identity: name
-    description: An organisational department referenced as responsible for, or implicated in, a finding,
-      risk, or governance decision.
+    description: An organisational department referenced as responsible for, or implicated in, a finding, risk,
+      or governance decision.
     type_examples:
     - financial_crime
     - compliance
@@ -505,9 +504,8 @@ entity_types:
   ACCOUNT:
     kind: recurrent
     identity: name
-    description: A customer account opened, held, modified, or closed under a banking product — savings,
-      current, or joint. Extract when the document defines rules, state, or events that apply to the account
-      itself.
+    description: A customer account opened, held, modified, or closed under a banking product — savings, current,
+      or joint. Extract when the document defines rules, state, or events that apply to the account itself.
     type_examples:
     - savings_account
     - current_account
@@ -522,14 +520,13 @@ entity_types:
       account_state:
         hint: new | active | dormant | frozen | closed
       balance_minimum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 500; the
-          string "none" if the account has no stated minimum
+        hint: numeric, no currency symbol or thousands separators, e.g., 500; the string "none" if the account has
+          no stated minimum
       balance_maximum:
-        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the
-          string "unlimited" if the account has no stated maximum
+        hint: numeric, no currency symbol or thousands separators, e.g., 50000; the string "unlimited" if the account
+          has no stated maximum
       dormancy_threshold:
-        hint: how long with no activity before the account is classified dormant,
-          e.g., "12 months"
+        hint: how long with no activity before the account is classified dormant, e.g., "12 months"
       closure_or_freeze_conditions: {}
     relates_to:
       ACCOUNT_HOLDER:
@@ -542,9 +539,8 @@ entity_types:
       - classified_as
       - structured_as
       TRANSACTION:
-      - records
-      - generates
-      - has_associated
+      - name: ON_ACCOUNT
+        role: where
       KYC_VERIFICATION:
       - gate_for_opening
       - required_before_activating
@@ -563,8 +559,8 @@ entity_types:
   ACCOUNT_HOLDER:
     kind: recurrent
     identity: name
-    description: A person with legal rights and obligations over an account — primary, joint, or secondary
-      holder — including their liability, authority, and due-diligence obligations.
+    description: A person with legal rights and obligations over an account — primary, joint, or secondary holder
+      — including their liability, authority, and due-diligence obligations.
     type_examples:
     - primary_holder
     - joint_holder
@@ -585,8 +581,8 @@ entity_types:
   AML_SCREENING:
     kind: recurrent
     identity: name
-    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring,
-      or ongoing screening — as mandated, executed, or reviewed by the document.
+    description: Anti-Money Laundering screening — sanctions/PEP list checks, transaction monitoring, or ongoing
+      screening — as mandated, executed, or reviewed by the document.
     type_examples:
     - sanctions_screening
     - pep_screening
@@ -601,16 +597,16 @@ entity_types:
       regulatory_basis: {}
     relates_to:
       TRANSACTION:
-      - monitors
-      - screens_for_patterns_in
+      - name: SCREENS
+        role: about
       SAR:
-      - triggers
-      - leads_to_filing_of
+      - name: TRIGGERS
+        role: why
   CARD:
     kind: recurrent
     identity: name
-    description: A payment card issued to, or referenced in connection with, a customer account — its
-      issuance, use, blocking, or replacement.
+    description: A payment card issued to, or referenced in connection with, a customer account — its issuance,
+      use, blocking, or replacement.
     type_examples:
     - debit_card
     - credit_card
@@ -629,8 +625,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A natural person who holds, applies for, or is otherwise the subject of a banking relationship
-      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever
-      the customer is a defined party in the document, not merely mentioned in passing.
+      — an account, product, transaction, or compliance process. Extract as a first-class entity whenever the customer
+      is a defined party in the document, not merely mentioned in passing.
     type_examples:
     - individual_customer
     - joint_account_holder
@@ -658,17 +654,17 @@ entity_types:
       ACCOUNT_HOLDER:
       - designated_as
       - has_role_as
-      AML_SCREENING:
-      - screened_by
-      - applied_to
-      - required_for
       KYC_VERIFICATION:
       - required_to_complete
       - verified_by
       - subject_to
+      AML_SCREENING:
+      - screened_by
+      - applied_to
+      - required_for
       SAR:
-      - filed_about
-      - concerns
+      - name: SUSPECTED_IN
+        role: who
       JOINT_ACCOUNT:
       - held_jointly_by
       - requires_consent_of_both
@@ -678,11 +674,14 @@ entity_types:
       DIRECT_DEBIT:
       - authorised_by
       - belongs_to
+      TRANSACTION:
+      - name: MAKES
+        role: who
   DIRECT_DEBIT:
     kind: recurrent
     identity: name
-    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee,
-      amendment, cancellation, or dispute.
+    description: A direct debit mandate on a customer account — its setup, the Direct Debit Guarantee, amendment,
+      cancellation, or dispute.
     type_examples:
     - dd_mandate_setup
     - dd_guarantee
@@ -696,8 +695,8 @@ entity_types:
   FRAUD_ALERT:
     kind: recurrent
     identity: name
-    description: A fraud detection alert or fraud response — its generation, investigation, escalation,
-      or the customer-facing action it triggers.
+    description: A fraud detection alert or fraud response — its generation, investigation, escalation, or the customer-facing
+      action it triggers.
     type_examples:
     - fraud_detection_obligation
     - card_fraud_event
@@ -710,17 +709,17 @@ entity_types:
       customer_notification: {}
       reimbursement_obligation: {}
     relates_to:
+      TRANSACTION:
+      - name: RAISED_ON
+        role: about
       CARD:
       - raised_for
       - protects
-      TRANSACTION:
-      - triggered_by
-      - raised_on
   JOINT_ACCOUNT:
     kind: recurrent
     identity: name
-    description: An account arrangement held jointly by two or more customers with shared rights, liabilities,
-      and consent requirements.
+    description: An account arrangement held jointly by two or more customers with shared rights, liabilities, and
+      consent requirements.
     type_examples:
     - joint_and_several
     - tenants_in_common
@@ -734,9 +733,8 @@ entity_types:
   KYC_VERIFICATION:
     kind: recurrent
     identity: name
-    description: The Know Your Customer identity/address verification process — as a compliance obligation,
-      an operational procedure, or an audited control. Extract when the document defines, executes, or
-      evaluates KYC requirements.
+    description: The Know Your Customer identity/address verification process — as a compliance obligation, an operational
+      procedure, or an audited control. Extract when the document defines, executes, or evaluates KYC requirements.
     type_examples:
     - identity_verification
     - address_verification
@@ -756,14 +754,8 @@ entity_types:
   SAR:
     kind: occurrent
     identity: occasion
-    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a
-      SAR to the relevant authority (e.g. the NCA).
-    type_examples:
-    - sar_obligation
-    - sar_filing_deadline
-    - internal_sar
-    - external_sar
-    - sar_confidentiality
+    description: A Suspicious Activity Report — the obligation, preparation, filing, or tracking of a SAR to the
+      relevant authority (e.g. the NCA).
     properties:
       filing_obligation: {}
       filing_deadline: {}
@@ -774,8 +766,14 @@ entity_types:
         temporal: valid_from
     relates_to:
       TRANSACTION:
-      - triggered_by
-      - based_on_evidence_from
+      - name: REPORTS
+        role: about
+    guidance: KYC/AML/SAR/fraud controls captured when the document defines or executes them.
+    types:
+      internal_sar:
+        family: report
+      external_sar:
+        family: report
   STANDING_ORDER:
     kind: recurrent
     identity: name
@@ -794,21 +792,16 @@ entity_types:
   TRANSACTION:
     kind: occurrent
     identity: occasion
-    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or
-      fee charge — referenced because it is monitored, disputed, reported, or otherwise governed by the
-      document.
-    type_examples:
-    - deposit
-    - withdrawal
-    - transfer
-    - fee_charge
-    - suspicious_transaction
-    - high_value_transaction
-    - disputed_transaction
-    - monitored_transaction
+    description: A financial event on a customer account — a deposit, withdrawal, transfer, payment, or fee charge
+      — referenced because it is monitored, disputed, reported, or otherwise governed by the document.
     properties:
-      transaction_type:
-        hint: deposit | withdrawal | transfer | fee_charge | suspicious | disputed
+      flag:
+        hint: 'any that apply, as the document states them: suspicious | high_value | disputed | monitored'
+        values:
+        - suspicious
+        - high_value
+        - disputed
+        - monitored
       monitoring_or_reporting_obligation: {}
       threshold_value:
         hint: numeric, no currency symbol or thousands separators, e.g., 10000
@@ -816,10 +809,26 @@ entity_types:
       transaction_date:
         hint: date of the transaction, YYYY-MM-DD
         temporal: valid_from
+    types:
+      deposit:
+        family: movement
+      withdrawal:
+        family: movement
+      transfer:
+        family: movement
+      payment:
+        family: movement
+      fee_charge:
+        family: charge
+      reversal:
+        family: correction
 guidance:
-  relationships: |-
-    All AUDIT_FINDING → ACTION_ITEM remediation links captured.
+  relationships: 'All AUDIT_FINDING → ACTION_ITEM remediation links captured.
+
     All RISK → RISK_METRIC appetite quantification links captured.
+
     All GOVERNANCE_DECISION → RISK_METRIC approval links captured.
+
     All REGULATORY_UPDATE → ACTION_ITEM implementation links captured.
-    All GOVERNANCE_DECISION → AUDIT_FINDING review links captured.
+
+    All GOVERNANCE_DECISION → AUDIT_FINDING review links captured.'
