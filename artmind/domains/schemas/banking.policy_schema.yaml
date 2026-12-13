@@ -67,12 +67,6 @@ entity_types:
       - derived_from
       - references
       - supersedes_prior_guidance
-      POLICY_PROVISION:
-      - contains
-      - establishes
-      - mandates
-      - prohibits
-      - reviews
       RISK_CATEGORY:
       - addresses
       - mitigates
@@ -97,9 +91,8 @@ entity_types:
       - mandates_controls_on
       - governs_closure_of
       TRANSACTION:
-      - mandates_monitoring_of
-      - requires_reporting_of
-      - governs
+      - name: GOVERNS
+        role: about
       PRODUCT:
       - applies_to
       - governs_risk_of
@@ -112,116 +105,85 @@ entity_types:
       - defines_requirements_for
       - governs
       SAR:
-      - mandates_filing_of
-      - defines_obligations_for
+      - name: MANDATES_FILING_OF
+        role: about
       FRAUD_ALERT:
       - mandates_generation_of
       - defines_response_to
-    guidance: 'The policy itself captured as a POLICY entity.
+    guidance: 'The policy itself captured as a POLICY entity: a mention is the governing instrument, not one of
+      its provisions (those are read from the document''s sections).
 
       POLICY entities include document_id, regulatory_basis, core_policy_statement.
 
       Direction is correct (POLICY mandated_by REGULATION, not reverse).'
+    admit: always
   POLICY_PROVISION:
-    kind: recurrent
-    identity: name
-    description: A specific rule, requirement, obligation, prohibition, or standard stated within a policy. Extract
-      provisions that represent discrete, actionable mandates — things that staff must do, must not do, or must
-      ensure. Each distinct provision is a separate entity. Do not collapse a set of requirements into one vague
-      provision.
-    type_examples:
-    - mandatory_requirement
-    - prohibition
-    - obligation
-    - reporting_obligation
-    - record_retention_rule
-    - training_requirement
-    - review_schedule
-    - notification_rule
-    - response_timeframe
-    - approval_requirement
+    kind: occurrent
+    identity: part
+    identifier: section
+    description: A numbered section, clause or list item of a policy that states one requirement, prohibition, limit,
+      exception, responsibility, definition or procedure. Read from the document's structure; the text stays in
+      the document.
+    types:
+      requirement:
+        family: obligation
+      prohibition:
+        family: obligation
+      threshold:
+        family: limit
+      exception:
+        family: limit
+      responsibility:
+        family: authority
+      definition:
+        family: general
+      procedure:
+        family: obligation
+      retention:
+        family: limit
     properties:
-      provision_type:
-        hint: mandatory | prohibited | conditional | periodic
-      applies_to:
-        hint: roles, channels, products, or customer types it applies to
-      timeframe:
-        hint: any deadline, frequency, or retention period stated
-      consequence_of_breach:
-        hint: what happens if not met
-      verification_method:
-        hint: how compliance is checked
-      regulatory_source:
-        hint: the regulation requiring this provision
-      exceptions:
-        hint: any stated exceptions or waiver process
-      linked_control:
-        hint: which control measure implements this
+      section:
+        hint: the provision's number as written, e.g. 4.2
+      threshold_amount:
+        hint: a money limit the provision states, as written
+        unit: GBP
+      deadline_days:
+        hint: a deadline or response time the provision states, in days
+        unit: days
+      retention_years:
+        hint: a record retention period the provision states, in years
+        unit: years
     relates_to:
       REGULATORY_REFERENCE:
       - implements
-      - derived_from
-      - satisfies
       RISK_CATEGORY:
       - addresses
-      - triggered_by
-      - targets
       CONTROL_MEASURE:
       - implemented_by
-      - enforced_through
-      - requires
       ROLE_RESPONSIBILITY:
       - applies_to
       - enforced_by
-      - reported_to
-      POLICY_PROVISION:
-      - exception_to
-      - overrides
-      - related_to
-      - strengthened_by
       CUSTOMER:
       - applies_to
-      - governs_treatment_of
-      - protects
       ACCOUNT:
       - applies_to
-      - mandates_control_on
-      TRANSACTION:
-      - governs
-      - requires_monitoring_of
-      - triggers_reporting_for
-      KYC_VERIFICATION:
-      - implements
-      - mandates
-      - defines_requirement_for
-      AML_SCREENING:
-      - implements
-      - mandates
-      - defines_requirement_for
-      SAR:
-      - mandates_filing_of
-      - defines_deadline_for
-      FRAUD_ALERT:
-      - mandates_response_to
-      - defines_reimbursement_for
-      IDENTIFICATION_DOCUMENT:
-      - specifies_acceptable
-      - mandates_retention_of
       ACCOUNT_HOLDER:
       - applies_to
-      - defines_obligations_for
       JOINT_ACCOUNT:
       - governs
-      - applies_to
-      - defines_due_diligence_for
-    guidance: 'Each distinct mandatory requirement extracted as a POLICY_PROVISION.
-
-      POLICY_PROVISION names are descriptive (not just section numbers).
-
-      POLICY_PROVISION entities include provision_type, applies_to, consequence_of_breach.
-
-      Naming: name it by what it requires, not just "Section 3.1". RIGHT:   { "name": "Mandatory AML Screening at
-      Account Opening" } WRONG:   { "name": "Section 3.1 — Core Requirements" }'
+      KYC_VERIFICATION:
+      - mandates
+      AML_SCREENING:
+      - mandates
+      FRAUD_ALERT:
+      - mandates_response_to
+      IDENTIFICATION_DOCUMENT:
+      - specifies_acceptable
+      POLICY:
+      - part_of
+    guidance: A section or list item is a provision when it states one thing staff must do, must not do, may not
+      exceed, may do only in an exception, who is responsible, what a term means, or the steps of a procedure. Headings,
+      introductions, tables of contents, revision history and sign-off blocks are not provisions.
   REGULATORY_REFERENCE:
     kind: recurrent
     identity: name
@@ -787,7 +749,5 @@ guidance:
   relationships: 'All POLICY → REGULATORY_REFERENCE mandated_by links captured.
 
     All POLICY → RISK_CATEGORY addresses links captured.
-
-    All POLICY_PROVISION → CONTROL_MEASURE implementation links captured.
 
     All RISK_CATEGORY → CONTROL_MEASURE mitigation links captured.'

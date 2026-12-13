@@ -18,3 +18,6 @@ contracts pilots run on private vaults, so they report counts.
 | banking (base classes) | [banking.md](banking.md) | root done; children keep own-class issues |
 | banking.cases | [banking.cases.md](banking.cases.md) | schema done; pilot pending |
 | banking.risk_governance | [banking.risk_governance.md](banking.risk_governance.md) | schema done; pilot and parts trial pending |
+| banking.policy | [banking.policy.md](banking.policy.md) | schema done (part: POLICY_PROVISION); pilot pending |
+| banking.sop_guides | [banking.sop_guides.md](banking.sop_guides.md) | schema done (parts: PROCESS_STEP, ESCALATION_LEVEL); pilot pending |
+| banking.products | [banking.products.md](banking.products.md) | schema done (parts: TERMS_CLAUSE, FEE); pilot pending |

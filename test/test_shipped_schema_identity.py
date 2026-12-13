@@ -13,6 +13,7 @@ PATHS = sorted(SCHEMAS.glob("*_schema.yaml")) + sorted(
 JOURNAL = {"PERSON": "name", "LOCATION": "name", "ORGANIZATION": "name", "IDEA": "name", "OBJECT": "name",
            "EVENT": "occasion", "ACTIVITY": "occasion", "STATE_CHANGE": "occasion", "PLAN": "occasion",
            "EMOTION": "category"}
+BANKING_PARTS = {"POLICY_PROVISION", "PROCESS_STEP", "ESCALATION_LEVEL", "TERMS_CLAUSE", "FEE"}
 BANKING_OCCASIONS = {"TRANSACTION", "SAR", "INCIDENT_EVENT", "GOVERNANCE_DECISION", "AUDIT_FINDING",
                      "IMPACT_ASSESSMENT", "RETENTION_DECISION", "ACCESS_REQUEST"}
 
@@ -54,7 +55,7 @@ def test_banking_identities():
     for path in sorted(SCHEMAS.glob("banking*_schema.yaml")):
         schema = _load(path)
         for cls in schema["entity_types"]:
-            expected = "occasion" if cls in BANKING_OCCASIONS else "name"
+            expected = ("occasion" if cls in BANKING_OCCASIONS else "part" if cls in BANKING_PARTS else "name")
             assert sv.class_identity(schema, cls) == expected, (path.stem, cls)
 
 

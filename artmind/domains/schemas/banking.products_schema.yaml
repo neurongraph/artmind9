@@ -22,18 +22,16 @@ temporal:
     valid_from_inferred: true
 guidance:
   relationships: 'PRODUCT → RATE TIER IS CORE: for pricing documents, the most important structure is PRODUCT has_rate_tier
-    INTEREST_RATE_TIER, PRODUCT charges_fee FEE. Always capture the full set of tier and fee relationships for each
-    product.
+    INTEREST_RATE_TIER. Always capture the full set of tier relationships for each product.
 
     All PRODUCT → INTEREST_RATE_TIER rate tier relationships captured (one per tier).
 
-    All PRODUCT → FEE relationships captured.
-
     All PRODUCT → ELIGIBILITY_RULE requirements captured.
 
-    All PRODUCT → TERMS_CLAUSE governing provisions captured.
+    FAQ_ITEM → INTEREST_RATE_TIER explanation links captured.
 
-    FAQ_ITEM → INTEREST_RATE_TIER or FEE explanation links captured.'
+    Fees and terms clauses link to their product, and a clause to the account, holder or card it governs, when the
+    text says so.'
 entity_types:
   PRODUCT:
     kind: recurrent
@@ -93,18 +91,10 @@ entity_types:
       - has_rate_tier
       - earns_at_rate
       - charges_rate (for overdraft/mortgage)
-      FEE:
-      - charges_fee
-      - waives_fee
-      - applies_fee_for
       ELIGIBILITY_RULE:
       - requires
       - governs_via
       - restricts_to
-      TERMS_CLAUSE:
-      - governed_by
-      - includes_term
-      - subject_to
       FAQ_ITEM:
       - addressed_by
       - explained_in
@@ -176,9 +166,6 @@ entity_types:
       INTEREST_RATE_TIER:
       - higher_balance_than
       - adjacent_tier_to
-      TERMS_CLAUSE:
-      - governed_by (rate change mechanism)
-      - calculated_per (interest calculation rule)
     guidance: "INTEREST_RATE_TIER entities include rate_value, balance_min, balance_max, rate_basis.\nEach tier\
       \ is its own entity -- never a single entity per product covering all tiers.\nNaming: identify the TIER, never\
       \ its current rate. The rate and the balance range go in\nproperties -- the rate is revised every month, and\
@@ -187,40 +174,45 @@ entity_types:
       £0\", \"balance_max\": \"£10,000\" }\n  WRONG:   { \"name\": \"SmartSaver Tier 1 Rate -- 4.50% AER (£0-£10,000)\"\
       \ }"
   FEE:
-    kind: recurrent
-    identity: name
-    description: A specific charge levied on the customer for a transaction type, service, or event. Capture the
-      fee name, amount, and the triggering condition as a single entity. Include £0 fees only when they are explicitly
-      called out as a feature (e.g., "no monthly fee").
-    type_examples:
-    - transaction_fee
-    - card_fee
-    - service_fee
-    - penalty_fee
-    - overdraft_fee
-    - maintenance_fee
-    - closure_fee
+    kind: occurrent
+    identity: part
+    description: 'A charge stated as a row of a fee table or as one fee line: what the customer pays, how much and
+      how often. Read from the document''s structure; the text stays in the document.'
+    types:
+      account_fee:
+        family: account
+      transaction_fee:
+        family: payment
+      card_fee:
+        family: card
+      service_fee:
+        family: service
+      penalty_fee:
+        family: penalty
+      overdraft_fee:
+        family: credit
     properties:
-      fee_amount:
-        hint: £ value or "free"
-      trigger_event:
-        hint: what causes this fee
+      amount:
+        hint: the fee amount as written; 0 for a free service
+        unit: GBP
       frequency:
-        hint: one-time | per_transaction | monthly | annual
-      applies_to_products:
-        hint: list
-      conditions:
-        hint: any conditions that apply or waive the fee
-      comparison_note:
-        hint: if document compares to competitors
+        hint: how often the fee is charged
+        values:
+        - one_off
+        - monthly
+        - annual
+        - per_transaction
     relates_to:
+      PRODUCT:
+      - charged_on
+      CARD:
+      - charged_on
       PRODUCT_FEATURE:
       - charged_for
-      - waived_for
-      - enables
-    guidance: 'FEE entities include fee_amount and trigger_event.
-
-      Capture £0 fees too when explicitly called out as a feature (e.g. "no monthly fee").'
+      FAQ_ITEM:
+      - explained_by
+    guidance: A table row or line is a fee when it names a service or event and the charge for it, including a row
+      that shows no charge. Interest rates and balance tiers are not fees.
   ELIGIBILITY_RULE:
     kind: recurrent
     identity: name
@@ -250,50 +242,55 @@ entity_types:
       PRODUCT_FEATURE:
       - gates_access_to
       - verified_via
-      TERMS_CLAUSE:
-      - enforced_by
-      - referenced_in
   TERMS_CLAUSE:
-    kind: recurrent
-    identity: name
-    description: A specific contractual provision that governs the rights, obligations, or procedures between the
-      customer and the bank under the product. This includes liability rules, dispute resolution, fraud protections,
-      dormancy policies, data rights, and change-of-terms provisions. Each distinct clause is a separate entity.
-    type_examples:
-    - liability_clause
-    - fraud_protection
-    - closure_rule
-    - joint_account_provision
-    - data_protection_right
-    - dormancy_policy
-    - change_of_terms
-    - interest_calculation_rule
-    - direct_debit_guarantee
-    - regulatory_protection
+    kind: occurrent
+    identity: part
+    identifier: clause
+    description: A numbered clause of a product's terms and conditions that sets one right, obligation or procedure
+      between the customer and the bank. Read from the document's structure; the text stays in the document.
+    types:
+      fees:
+        family: money
+      interest:
+        family: money
+      withdrawal:
+        family: operation
+      closure:
+        family: operation
+      eligibility:
+        family: access
+      liability:
+        family: risk
+      dispute:
+        family: risk
+      general:
+        family: general
     properties:
-      clause_summary:
-        hint: the provision in plain language
-      customer_rights:
-        hint: what the customer is entitled to
-      bank_obligations:
-        hint: what the bank must do
-      customer_obligations:
-        hint: what the customer must do
-      time_limits:
-        hint: any deadlines stated, e.g., "within 10 business days"
-      applies_to_products:
-        hint: list
-      regulatory_basis:
-        hint: which regulation drives this, if stated
-      exception_or_caveat:
-        hint: any stated exceptions
+      clause:
+        hint: the clause's number as written, e.g. 3.1
+      time_limit_days:
+        hint: a deadline or notice period the clause states, in days
+        unit: days
     relates_to:
-      TERMS_CLAUSE:
-      - supersedes
-      - relates_to
-      - modifies
-      - exception_to
-    guidance: TERMS_CLAUSE entities include time_limits when stated.
+      PRODUCT:
+      - applies_to
+      ACCOUNT:
+      - applies_to
+      ACCOUNT_HOLDER:
+      - applies_to
+      JOINT_ACCOUNT:
+      - applies_to
+      CARD:
+      - applies_to
+      INTEREST_RATE_TIER:
+      - governs
+      ELIGIBILITY_RULE:
+      - sets
+      FAQ_ITEM:
+      - clarified_by
+    guidance: A numbered clause is a terms clause when it states one contractual right, obligation or procedure
+      (deposits, withdrawals, interest, fees, closure, liability, disputes). Definitions lists, headings, contact
+      details and sign-off text are not clauses.
   FAQ_ITEM:
     kind: recurrent
     identity: name
@@ -327,12 +324,6 @@ entity_types:
       - explains
       - references
       - clarifies
-      FEE:
-      - explains
-      - references
-      TERMS_CLAUSE:
-      - clarifies
-      - summarises
       ELIGIBILITY_RULE:
       - explains
       - clarifies
@@ -398,9 +389,6 @@ entity_types:
       - opened_under
       - governed_by
       - linked_to
-      TERMS_CLAUSE:
-      - subject_to
-      - governed_by
       INTEREST_RATE_TIER:
       - earns_at
       - subject_to
@@ -426,9 +414,6 @@ entity_types:
       - party_to
       - has_rights_in
       - liable_under
-      TERMS_CLAUSE:
-      - governed_by
-      - subject_to
   AML_SCREENING:
     kind: recurrent
     identity: name
@@ -476,10 +461,6 @@ entity_types:
       PRODUCT:
       - issued_with
       - linked_to
-      FEE:
-      - incurs_fee_for (replacement, foreign transaction)
-      TERMS_CLAUSE:
-      - governed_by
   CUSTOMER:
     kind: recurrent
     identity: name
@@ -599,9 +580,6 @@ entity_types:
       dual_kyc_or_aml_requirement: {}
       closure_consent: {}
     relates_to:
-      TERMS_CLAUSE:
-      - governed_by
-      - subject_to
       ELIGIBILITY_RULE:
       - subject_to
       - both_holders_must_satisfy
@@ -704,16 +682,3 @@ entity_types:
         family: charge
       reversal:
         family: correction
-    relates_to:
-      FEE:
-      - name: TRIGGERS
-        role: about
-      - name: INCURS
-        role: about
-      - name: SUBJECT_TO
-        role: about
-      TERMS_CLAUSE:
-      - name: GOVERNED_BY
-        role: about
-      - name: SUBJECT_TO
-        role: about

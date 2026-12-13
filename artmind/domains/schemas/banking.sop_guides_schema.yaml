@@ -68,12 +68,6 @@ entity_types:
       version:
         hint: document version, if stated
     relates_to:
-      PROCESS_STEP:
-      - contains
-      - starts_with
-      - ends_with
-      - triggers
-      - includes_optional
       ROLE_ACTOR:
       - owned_by
       - executed_by
@@ -87,9 +81,6 @@ entity_types:
       - requires
       - mandated_to_include
       - triggered_by
-      ESCALATION_LEVEL:
-      - routes_to
-      - defined_in
       CUSTOMER:
       - processes_application_of
       - operates_on
@@ -112,8 +103,8 @@ entity_types:
       - requires
       - includes_step_for
       SAR:
-      - may_result_in_filing_of
-      - includes_step_for
+      - name: MAY_RESULT_IN_FILING_OF
+        role: about
       STANDING_ORDER:
       - sets_up
       - amends
@@ -126,132 +117,59 @@ entity_types:
       - opens
       - modifies
       - closes
-    guidance: 'The overall process captured as a PROCESS entity.
+    guidance: 'The overall process captured as a PROCESS entity: a mention is the whole procedure, not one of its
+      steps or escalation levels (those are read from the document''s structure).
 
-      PROCESS entities include document_id, scope, timeline_sla.
-
-      Direction is correct (PROCESS contains STEP, not STEP contains PROCESS).'
+      PROCESS entities include document_id, scope, timeline_sla.'
+    admit: always
   PROCESS_STEP:
-    kind: recurrent
-    identity: name
-    description: A discrete, named action or stage within a process — something that gets done by a specific actor
-      at a specific point. Each numbered or bulleted step that represents a distinct action or review stage is a
-      separate entity. Do not collapse multiple distinct steps into one.
-    type_examples:
-    - data_collection
-    - document_verification
-    - identity_check
-    - address_verification
-    - system_recording
-    - risk_assessment
-    - approval_decision
-    - notification
-    - quality_check
-    - card_issuance
-    - account_activation
-    - investigation
-    - reporting
+    kind: occurrent
+    identity: part
+    identifier: step
+    description: 'A numbered step or stage of a procedure: one action, check, approval, handoff, record or escalation
+      done at a point in the process. Read from the document''s structure; the text stays in the document.'
+    types:
+      check:
+        family: control
+      action:
+        family: execution
+      approval:
+        family: control
+      handoff:
+        family: execution
+      record:
+        family: documentation
+      escalation:
+        family: escalation
     properties:
-      step_number:
-        hint: ordinal position in the process
-      actor:
-        hint: who performs this step
-      input:
-        hint: what information or artifact is needed
-      output:
-        hint: what is produced
-      estimated_duration:
-        hint: time for this step
+      step:
+        hint: the step's number as written, e.g. 3 or 2.1
+      duration_hours:
+        hint: time the step is allowed to take, in hours
+        unit: hours
+      necessity:
+        hint: whether the step is required
+        values:
+        - mandatory
+        - optional
       channel:
-        hint: branch | online | system | manual
-      mandatory:
-        hint: yes/no
-      tools_or_systems:
-        hint: systems used in this step
-      failure_path:
-        hint: what happens if this step fails
+        hint: where the step is done
+        values:
+        - branch
+        - online
+        - system
+        - manual
     relates_to:
-      PROCESS_STEP:
-      - followed_by
-      - preceded_by
-      - triggered_by
-      - parallel_to
-      - alternative_to
       ROLE_ACTOR:
       - performed_by
-      - reviewed_by
-      - approved_by
-      - notifies
-      - escalated_to
-      DECISION_POINT:
-      - leads_to
-      - precedes
-      - results_in
       COMPLIANCE_CHECKPOINT:
       - satisfies
-      - triggers
-      - records_result_of
-      - required_before
-      ESCALATION_LEVEL:
-      - routes_to (on failure)
-      CUSTOMER:
-      - collects_data_from
-      - notifies
-      - verifies_identity_of
-      ACCOUNT:
-      - creates
-      - activates
-      - updates
-      - closes
-      - freezes
-      CARD:
-      - issues
-      - activates
-      - blocks
-      - replaces
-      KYC_VERIFICATION:
-      - executes
-      - records_outcome_of
-      - triggers
-      AML_SCREENING:
-      - executes
-      - reviews_result_of
-      - escalates_based_on
-      SAR:
-      - prepares
-      - submits
-      - records
-      FRAUD_ALERT:
-      - generates
-      - reviews
-      - escalates
-      - closes
-      IDENTIFICATION_DOCUMENT:
-      - collects
-      - verifies
-      - records
-      ADDRESS:
-      - collects
-      - verifies
-      - records
-      - updates
-      ACCOUNT_HOLDER:
-      - adds
-      - verifies
-      - removes
-      - records
-      STANDING_ORDER:
-      - creates
-      - validates
-      - amends
-      - cancels
-      DIRECT_DEBIT:
-      - sets_up_mandate_for
-      - cancels
-      - processes_dispute_for
-    guidance: 'Each distinct named step captured as a PROCESS_STEP.
-
-      Name each step descriptively, not just by its step number.'
+      DECISION_POINT:
+      - leads_to
+      PROCESS:
+      - part_of
+    guidance: A numbered or headed step is a process step when it names one thing done by someone at a point in
+      the process. Background, purpose and scope text, examples and scenario descriptions are not steps.
   ROLE_ACTOR:
     kind: recurrent
     identity: name
@@ -322,17 +240,10 @@ entity_types:
       time_limit:
         hint: how long before escalation
     relates_to:
-      PROCESS_STEP:
-      - routes_to_on_pass
-      - routes_to_on_fail
-      - triggers
       ROLE_ACTOR:
       - decided_by
       - escalated_to
       - overridden_by
-      ESCALATION_LEVEL:
-      - routes_to
-      - triggers
       KYC_VERIFICATION:
       - gated_by
       - outcome_determined_by
@@ -348,50 +259,47 @@ entity_types:
 
       All DECISION_POINT → path relationships captured (both pass and fail paths).'
   ESCALATION_LEVEL:
-    kind: recurrent
-    identity: name
-    description: A defined tier in an escalation matrix with specific authority, approval limits, response time,
-      and ownership. Each numbered level (Level 1, Level 2, etc.) is a separate entity.
-    type_examples:
-    - frontline
-    - supervisor
-    - department_head
-    - executive
-    - board
-    - regulator
-    - financial_ombudsman
-    - law_enforcement
+    kind: occurrent
+    identity: part
+    identifier: level
+    description: A numbered tier of an escalation matrix with its own authority, approval ceiling and response time.
+      Read from the document's structure; the text stays in the document.
+    types:
+      frontline:
+        family: internal
+      supervisor:
+        family: internal
+      department_head:
+        family: internal
+      executive:
+        family: internal
+      board:
+        family: internal
+      regulator:
+        family: external
+      financial_ombudsman:
+        family: external
+      law_enforcement:
+        family: external
     properties:
-      level_number:
-        hint: 1, 2, 3, 4, etc.
-      authority:
-        hint: role with authority at this level
+      level:
+        hint: the level as written, e.g. Level 2
+      tier:
+        hint: the level's number, 1 for the lowest
+        unit: level
       approval_limit:
-        hint: financial ceiling, e.g., "£500–£5,000"
-      response_time:
-        hint: SLA for resolution at this level
-      examples:
-        hint: types of issues handled at this level
-      escalation_trigger:
-        hint: condition that causes escalation to NEXT level
-      escalates_to:
-        hint: the next level up
+        hint: the level's upper approval ceiling, as written
+        unit: GBP
+      response_hours:
+        hint: the response time stated for the level, in hours
+        unit: hours
     relates_to:
       ROLE_ACTOR:
       - handled_by
-      - authorized_by
-      - chaired_by
-      ESCALATION_LEVEL:
-      - escalates_to
-      - receives_from
-    guidance: 'Each escalation tier captured as a separate ESCALATION_LEVEL.
-
-      ESCALATION_LEVEL entities include level_number, approval_limit, response_time, escalation_trigger.
-
-      All ESCALATION_LEVEL escalates_to chains captured end-to-end.
-
-      Naming: include the level number and authority in the name. RIGHT:   { "name": "Level 2 — Supervisor/Manager
-      Resolution" }'
+      PROCESS:
+      - part_of
+    guidance: A section is an escalation level when it sets out one tier of who handles an issue, up to what limit
+      and how fast. Escalation conditions and examples inside a tier belong to that tier, not to a separate level.
   COMPLIANCE_CHECKPOINT:
     kind: recurrent
     identity: name
@@ -859,4 +767,5 @@ entity_types:
 guidance:
   relationships: 'All COMPLIANCE_CHECKPOINT → DECISION_POINT gate relationships captured.
 
-    The full process step sequence is captured end-to-end (PROCESS_STEP followed_by PROCESS_STEP).'
+    Each process step links to the role that performs it, the checkpoint it satisfies and the decision it leads
+    to; step order is read from the document.'
