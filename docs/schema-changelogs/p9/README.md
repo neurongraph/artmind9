@@ -21,41 +21,83 @@ brain01 is private: counts only.
 
 ## banking_corpus → banking_corpus-v2
 
-Status: not run.
+Status: run 2026-12-13. Vocabulary as decided (plan decision 7): 285 carried-over entries accepted,
+146 aliases of wrong v1 merges split out as pending, 639 `propose` names pending, unreviewed.
+v1 baseline runs: the stored classic runs of 2026-11-12 (`R1-banking-find2`), 11-14 and 11-21. All
+runs graded by `traces compare --grade` with the same grader.
 
 ### Old benchmark (36 questions)
 
+Correct answers per section; medians of the 3 runs on each side (per-run counts in brackets).
+
 | Section | Questions | v1 correct | v2 correct (median of 3) | Δ | Pass |
 |---|---|---|---|---|---|
+| A. Baseline service and operations | 6 | 0 [0,0,0] | 2 [3,1,2] | +2 | yes |
+| B. Time, authority, and supersession | 9 | 3 [3,2,3] | 5 [5,6,5] | +2 | yes |
+| C. Conflicts, constraints, and evidence reconciliation | 6 | 2 [2,2,2] | 3 [3,2,3] | +1 | yes |
+| D. Cross-cutting investigation, ownership, and governance | 10 | 2 [2,2,2] | 3 [5,3,3] | +1 | yes |
+| E. Structured store + graph (hybrid) | 5 | 0 [0,1,0] | 1 [1,0,1] | +1 | yes |
+| **All** | 36 | 7 [7,7,7] | 14 [17,12,14] | +7 | yes |
+
+Must criteria met over the whole set: v1 164 / 158 / 156 of 214; v2 187 / 180 / 183 of 214. Wrong
+answers: v1 0 / 0 / 1; v2 0 / 0 / 0.
 
 ### Acceptance (Q201-Q216)
 
+No v1 run (the set was written for the v2 design). v2, 3 runs:
+
 | Musts | Answered in ≥ 2 of 3 | Must-nots hit | Pass |
 |---|---|---|---|
+| 75 per run (75 / 73 / 75 met) | 16 of 16 questions correct in ≥ 2 runs (Q216 partial once) | 0 | yes |
 
 ### Extraction recall
 
+`extraction check --sample 30`, seed 0. `--sampleFrom` matched no chunk: v1 and v2 cut the text
+differently (see Findings), so each side scored its own sample.
+
 | Domain | Sample | v1 claims | v2 claims | v1 roles | v2 roles | v1 dates | v2 dates | Pass |
 |---|---|---|---|---|---|---|---|---|
+| banking (family) | 30 chunks each (v1 288 claims, v2 1277) | 0.84 | 0.57 | 0.85 | 0.60 | 0.90 | 0.47 | **no** (not like for like) |
 
 ### Drop log
 
+10,144 items; 127 dropped, 26 adjusted. No reason above 5 %.
+
 | Reason | Items | Share | Documents | Explanation |
 |---|---|---|---|---|
+| bad_link | 87 | 0.86 % | 39 | under threshold |
+| undeclared_relationship | 27 | 0.27 % | 15 | under threshold |
+| downgraded | 24 | 0.24 % | 8 | adjusted, kept |
+| span_missing | 5 | 0.05 % | 3 | under threshold |
+| bad_class | 3 | 0.03 % | 2 | under threshold |
+| unlinked_endpoint | 3 | 0.03 % | 1 | under threshold |
+| not_admitted | 2 | 0.02 % | 2 | under threshold |
+| undeclared_type | 2 | 0.02 % | 1 | adjusted, kept |
 
 ### Cost and time
 
 | | Documents | Wall time | LLM calls | Est. cost (USD) |
 |---|---|---|---|---|
-| v1 | | | | |
-| v2 | | | | |
+| v1 | 63 + 5 tables | not measured (no ingest jobs left in the registry) | not measured | not measured |
+| v2 | 63 + 5 tables | 84 min (`ingest sync`, 68 files, 0 failed) | 645 chat + 6,515 embedding; plus 114 `propose` | not measured |
 
 ### Views
 
-| View | v1 rows | v2 rows | Pass |
-|---|---|---|---|
+v1 has no saved views; nothing to compare.
 
 ### Findings and fixes
+
+- **Chunking differs.** v1: 1,530 chunks, median 337 characters. v2: 122 chunks, median 6,711
+  characters. Not caused by this branch: v1 was chunked before section packing (master 1095d2a8,
+  2026-10-25), and the machine config sets `ARTMIND_KG_CHUNK_SIZE=7500`. So the benchmark measures
+  the new extraction and larger chunks together, and the recall check compares different chunks.
+  The recall drop is open: a like-for-like run (a few documents at v1-like chunk sizes) separates
+  the two causes.
+- **v1 same-as merges were often wrong.** 146 of the 285 carried groups joined different things
+  (e.g. two rate tiers, a role and a person's name); those aliases were split out to pending
+  entries before ingest.
+- **Carry-over refused every `vault new` vault** (an empty registry counted as used). Fixed in
+  a34c2714.
 
 ## brain01 → brain01-v2
 
