@@ -30,7 +30,7 @@ Every schema must satisfy `domains/meta.yaml`'s contract, enforced by
 `artmind domains validate` (run automatically by `artmind init`, and you
 should run it yourself before considering a schema done):
 
-- **`entity_types` is a map**, `CLASS_NAME: {kind, description, type_examples,
+- **`entity_types` is a map**, `CLASS_NAME: {kind, identity, description, types,
   properties, relates_to, guidance}` — never a list. A list is the
   pre-redesign format and is rejected outright.
 - **`kind` is mandatory on every class**, and must be `recurrent` or
@@ -50,23 +50,32 @@ should run it yourself before considering a schema done):
   `replaces_agreement` (for a contract that supersedes another), `amends`,
   `associated_with`. `part_of` is fine.
 
+- **The extraction contract.** Documents are extracted by vocabulary linking, the
+  only pipeline. A schema follows its contract: an explicit `identity:` on every
+  class; a `role` on every occasion relationship; a closed `types:` list on every
+  occasion, category and part class; no `type_examples` on an occasion or part
+  class; no relationship properties; no `extraction:` key. `artmind domains
+  validate` reports every break as `contract_warnings`, one `{code, text}` each
+  (codes: `identity`, `roles`, `types`, `family`, `type_examples`,
+  `part_free_text`, `rel_properties`, `mode`). **A new schema must have zero.**
+
 ## Reference Assets
 
-This skill ships with two worked examples in `assets/` — **live copies of
-the real, currently-shipping schemas**, not illustrative fakes:
+This skill ships with two worked examples in `assets/`. Both follow the contract
+(`contract_warnings` empty; a test holds them to it), and their text is invented:
 
 | File | Purpose |
 |---|---|
-| `assets/fiction_schema.yaml` | Gold-standard template — study its `entity_types` map structure: how `kind`, `properties`, and `relates_to` are declared per class |
+| `assets/fiction_schema.yaml` | Template for a narrative domain — study how `kind`, `identity`, closed `types` with families, `properties`, and role-bearing `relates_to` are declared per class |
 | `assets/fiction_extract.md` | The kind of document that produced the fiction schema |
-| `assets/personal_journal_schema.yaml` | Second example — same structure applied to a very different domain, including a `temporal:` block |
+| `assets/personal_journal_schema.yaml` | Second example — a journal: one `HAPPENING` occasion class, `PLAN` apart, `IDEA` a name class, a `temporal:` block |
 | `assets/personal_journal_extract.md` | The kind of journal entry that produced the personal_journal schema |
 | `references/table_mapping.md` | The table-mapping format for `ingest table2graph`: every key, transform and rule, with a worked example |
 
 Read at least `fiction_schema.yaml` and one extract before writing. The two
 schemas together show how the same structure adapts across very different
-content — and since they're real files, `artmind domains entities-prompt
-fiction` (etc.) shows you exactly what each one assembles into.
+content. `artmind domains properties-prompt <domain>` prints the properties
+prompt a schema assembles into.
 
 ## Process
 
@@ -75,25 +84,26 @@ fiction` (etc.) shows you exactly what each one assembles into.
 Read `assets/fiction_schema.yaml` end to end. Internalise:
 
 - `entity_types` is a map: each key is a class name, each value declares
-  `kind`, `description`, `type_examples`, `properties`, `relates_to`, and an
-  optional `guidance`.
+  `kind`, `identity`, `description`, `types` (or `type_examples` on a name
+  class), `properties`, `relates_to`, and a `guidance`.
 - A property is `name: {hint: "...", temporal: valid_from}` — `hint` is
   optional free text guiding the extractor, `temporal` is present only on
   the one or two properties that carry the entity's own date (see Step 7).
 - `relates_to` is `OtherClass: [rel_type, rel_type, ...]`, declared from one
   side of the pair only (fiction's `PERSON.relates_to.LOCATION` covers
-  `PERSON ↔ LOCATION`; `LOCATION` doesn't repeat it back).
-- A `relates_to` entry can carry an inline properties hint as part of the
-  string itself when one rel_type needs it — see `PERSON.relates_to.EVENT`'s
-  `'participates_in (properties: {role: investigator|victim|...})'`.
+  `PERSON ↔ LOCATION`; `LOCATION` doesn't repeat it back). An entry that
+  touches an occasion class is a map, `{name: REL, role: who|where|about|why}`
+  (see fiction's `PERSON.relates_to.EVENT`).
+- A relationship carries **no properties**. Where two ways of taking part differ,
+  declare two relationship names with the same role (`ORGANISED` and `ATTENDED`,
+  both `role: who`). A `(properties: ...)` hint is a `rel_properties` warning.
 - Top-level `guidance: {entities: "...", properties: "...", relationships:
   "..."}` (see fiction's bottom section) is for a judgment call that applies
   across the whole domain, not to one class — used sparingly.
 
-There is no `entities_prompt`/`properties_prompt`/`relationships_prompt`
-field anywhere, and no `{text}`/`{entities_list}` placeholder for you to
-manage — those are runtime concerns `prompt_builder.py` and `extraction.py`
-own entirely.
+There is no prompt field anywhere, and no `{text}`/`{entities_list}`
+placeholder for you to manage — those are runtime concerns artmind owns
+entirely.
 
 Also read `assets/personal_journal_schema.yaml` to see the same structure
 applied to a personal/narrative domain, plus a worked `temporal:` block.
@@ -137,8 +147,9 @@ time, or is it a completed point event?
   property is always a conflict — a finished event's attributes don't drift.
 
 **Declare `identity` on every class too** (on the line after `kind:`; `meta.yaml`'s
-`identities:` describes the values). It decides what makes two same-name mentions
-one entity:
+`identities:` describes the values). It is explicit on every class, even where it
+matches the default (`identity` warning otherwise). It decides what makes two
+same-name mentions one entity, and how the class is found:
 
 - **`name`** — same name is one entity (people, places, products, policies). The
   default for `kind: recurrent`.
@@ -148,7 +159,21 @@ one entity:
   tennis on 1 March (`~2024-03-01`); an undated mention keys on its name alone.
   The default for `kind: occurrent`. Give such a class a `temporal: valid_from`
   property.
-- **`category`** — one shared label many occasions carry (an emotion).
+- **`category`** — one shared label many occasions carry (an emotion). The label
+  is a `type` from a closed `types:` list.
+- **`part`** — a section of the document itself (Step 8b3).
+
+Closed `types:` lists: an `occasion`, `category` or `part` class declares
+`types:` (a `types` warning otherwise), a list or a map `type: {family: F}`. Give
+each type its `family` when a mart or a saved view groups by it (a `family`
+warning otherwise). Never put `type_examples` on an occasion or part class: it
+is an illustrative list and those classes need a closed one. A `name` class may
+keep `type_examples`.
+
+**What a class guidance says.** Write each class's `guidance` as *what a mention
+of this class is* (and what it is not, naming the neighbouring class). The model
+links mentions to the domain vocabulary and reads this to decide whether a phrase
+is one. A part class gets no naming guidance: the model never names a part.
 
 `domains validate` errors on any other value and warns on `occasion` with
 `kind: recurrent`, or on a dated `kind: occurrent` class declared `identity: name`
@@ -232,10 +257,29 @@ on every chunk's observation of the document's own entity, to the first label's 
 date ("'Amendment Date' means 1 August 2025") or, when the definition holds none ("means
 the date of this Amendment"), to the document's own header date.
 
+**Journal-style domains** (diaries, daily notes, logs). Do not make one class per
+kind of happening, and do not split the same thing across `EVENT` and `ACTIVITY`:
+the two overlap and the model files the same text under either. Declare:
+
+- **one `HAPPENING` occasion class** with a closed `types:` list, each type naming
+  its `family` (`conversation: {family: social}`); a change in someone's state is
+  the type `state_change`, never a class;
+- **`PLAN` as its own occasion class** (an intention, not something that happened),
+  dated by its `timeframe`;
+- **`IDEA` as a name class** (a specific idea the writer returns to; a happening
+  is `about` it);
+- **a person's relation to the narrator as a relationship** (`spouse_of`,
+  `parent_of`) to the narrator's PERSON entity, not a `relationship_to_diarist`
+  property.
+
+`assets/personal_journal_schema.yaml` is this shape. Two runs over the same text
+should put it in the same class and type; if two types overlap, merge them.
+
 **Common mistakes:**
 - Classes that are too abstract (`THING`) — each class must be specific enough to have distinct relationship patterns
 - Classes that are really subtypes of another class (`VILLAIN` when `PERSON` with type `antagonist` would do)
 - Missing the "implicit" important class — e.g. in fiction, CONCEPT (themes, mysteries) is easy to forget but valuable; in governance docs, DECISION is easy to overlook
+- An occasion class with no `who` or `where` relationship (nothing reads who or where of it; a `roles` warning)
 - Getting `kind` backwards — a class whose instances are individually dated events (`AUDIT_FINDING`, `TRANSACTION`) is occurrent even if the *class* sounds ongoing; a class that sounds like an event but actually persists and gets updated (`RISK_METRIC`, tracked over time) is recurrent
 
 ### Step 4 — Declare each class
@@ -246,15 +290,18 @@ One map entry per class in `entity_types`:
 entity_types:
   CLASS_NAME:
     kind: recurrent | occurrent
+    identity: name | category | occasion | part
     description: One or two sentences — who/what is included, important edge cases.
-    type_examples:
-    - subtype_a
-    - subtype_b
+    guidance: A mention is ... (what a mention of this class is; not for a part)
+    types:                      # closed; required on occasion, category, part
+      subtype_a: {family: group_one}
+      subtype_b: {family: group_two}
 ```
 
-`type_examples` are fine-grained subcategories within the class. They need
-not be exhaustive — `meta.yaml`'s shared prompt tells the extractor it may
-add more.
+`types:` is the closed list of values the class's `type` takes; the extractor
+picks exactly one. A `name` class that wants only illustrative subcategories uses
+`type_examples:` (a plain list; the extractor may add more). An occasion, category
+or part class never uses `type_examples`.
 
 ### Step 5 — Declare properties per class
 
@@ -315,12 +362,20 @@ percentages, dates, ranges), name the exact format with a worked example.
 
 ```yaml
     relates_to:
-      OtherClass:
+      OtherClass:                # a name or category class: plain names
       - rel_type_one
       - rel_type_two
+      HAPPENING:                 # an occasion on either side: name + role
+      - {name: PARTICIPATES_IN, role: who}
+      - {name: OCCURS_AT, role: where}
 ```
 
-Declare each meaningful cross-class pairing from **one side only** — don't
+Every relationship that touches an occasion class carries a `role`, so readers
+can find who, where, about and why without knowing the relationship's name:
+`who` (took part, was there), `where` (a place), `about` (what it concerned: an
+entity or another occasion), `why` (what prompted it, usually another occasion).
+The narrator is the `who` of a first-person occasion without a relationship in
+the text. Declare each meaningful cross-class pairing from **one side only** — don't
 repeat `OtherClass.relates_to.CLASS_NAME` back the other way (`prompt_builder.
 relationship_pairs` already treats the pair as undirected for the prompt's
 COMMON rel_type VALUES listing; direction in the actual extracted edge comes
@@ -328,9 +383,10 @@ from the text, not from which side declared it).
 
 - Use domain-native verb phrases: `resides_at` not `is_at`; `trained_on` not `uses`.
 - Offer 6–12 rel_types per class-pair — specific enough to be meaningful, not so many they overlap.
-- Where one rel_type needs its own properties, say so inline in the string
-  itself: `'participates_in (properties: {role: investigator|victim|...})'`
-  — see fiction's `PERSON.relates_to.EVENT` for the real example.
+- **No relationship properties.** Where the difference matters, declare distinct
+  names with the same role: `ORGANISED` and `ATTENDED` (both `who`), fiction's
+  `VICTIM_OF` / `PERPETRATES` / `WITNESSES`, contracts `MANAGES` / `EXECUTES`.
+  Do not write `(properties: ...)` in an entry.
 - A same-class self-relation (`RATE_ENTRY.relates_to.RATE_ENTRY`) is
   legitimate — banking.reference uses it for `higher_tier_than` between
   adjacent rate tiers.
@@ -500,6 +556,31 @@ rendered into its matching prompt, after the universal rules and after every
 class's own guidance — reach for it only when the instruction doesn't
 belong to a single class.
 
+### Dense, narrative and promotional text
+
+There is no prose mode: the same contract serves every kind of text, and what
+changes is how you write identity, roles and guidance.
+
+- **Dense text** (policies, contracts, specifications, tables): the units a
+  reader looks up by number are *parts* (Step 8b3) with a closed `types:`; the
+  things they mention are name classes. Declare an `identifier:` on any class
+  the documents number (a control code, a contract reference). Put measures in
+  `unit:` properties and closed choices in `values:`.
+- **Narrative text** (fiction, journals, case notes): people, places and things
+  recur, so they are name classes; what happens is one occasion class with
+  closed `types:` and roles. Described people matter as much as named ones:
+  say so in the PERSON guidance. Dates are relative ("the next morning"): tag
+  the occasion's date property `temporal: valid_from` and set the
+  `relative_anchor`.
+- **Promotional text** (sales collateral, brochures): a claim is the vendor's,
+  not a fact. Say so in the guidance of the classes that carry claims ("a
+  mention is what the vendor says the offering does; do not state it as
+  established"), keep claims as properties or parts, and give offerings and
+  clients their own name classes.
+
+In all three, per-class `guidance` says what a mention of the class is and where
+it stops, never how to phrase a name.
+
 ### Step 8b — A search-only domain (`graph_extraction: false`)
 
 When the user wants a domain's documents searchable but no graph built from
@@ -517,15 +598,16 @@ a schema; `domains validate` warns about `entity_types`, `document_entity` or
 `property_aliases` declared beside it (they are ignored). The flag is not
 inherited: a dotted child (`papers.archive`) must set it in its own file.
 
-### Step 8b2 — Linking extraction (`extraction: linking`)
+### Step 8b2 — Linking is the only pipeline (no `extraction:`)
 
-`extraction: open | linking` (default `open`) chooses how a domain's documents are
-extracted. `linking` links each chunk's mentions to the domain vocabulary instead of
-free-naming entities, so the schema must give it: an `identity:` on every class, roles
-(`{name: REL, role: who|where|about|why}`) on occasion relationships, closed `types:` on
-occasion and category classes, and a populated domain vocabulary
-(`artmind vocabulary propose --domain D`). Leave it unset for new schemas until P8 makes
-linking the default.
+Every domain's documents are extracted by vocabulary linking: each chunk's
+mentions are linked to the domain vocabulary (`artmind vocabulary propose
+--domain D` fills it) instead of free-named. **A new schema does not write
+`extraction:`.** The key still loads (`open` | `linking`) but is going: a schema
+that writes it gets a `mode` warning, and it will be refused later. What linking
+needs from a schema is the contract above: an `identity:` on every class, a
+`role` on occasion relationships, closed `types:` on occasion, category and part
+classes.
 
 Two optional keys tune the variant fold within one document (no LLM):
 - `name_titles: [mr, dr, ...]` replaces the default title words stripped before comparing names
@@ -539,8 +621,8 @@ Two optional keys tune the variant fold within one document (no LLM):
 
 A part is a section of the document itself: a numbered clause, a schedule, an appendix.
 artmind finds the candidates from the document's structure, a classification call picks
-each one's class, type and values, and code keys it. A part class needs
-`extraction: linking` (an open schema gets no part entities; `domains validate` warns).
+each one's class, type and values, and code keys it. A part class needs no
+switch: linking is the only pipeline.
 
 ```yaml
 entity_types:
@@ -563,7 +645,9 @@ entity_types:
 - A part class keeps only its `identifier:` property, measures (`unit:`) and closed values
   (`values:`). Do not declare free-text properties on it: the text is read from the document,
   not filled into a property, and `domains validate` warns.
-- Declare `types:` as a closed list. A part class with `type_examples:` and no `types:` warns.
+- Declare `types:` as a closed list, each type with its `family` where a mart or view
+  groups by it. A part class with `type_examples:` warns (`type_examples`), and so does
+  one with no `types:` (`types`). A part class has no `guidance` that names parts.
 - Do not declare `HAS_MEMBER` on a part class; artmind writes it from a titled list
   (`1. Parties` with its items) to the members it finds.
 - Without an identifier value, a numbered part is keyed by its number and keeps that key in a
@@ -605,16 +689,28 @@ undeclared `CLASS.key` is an error, a saved view reading one a warning (JSON
 `property_references`); `meta_warnings` flags a run folder still on the old
 open-schema properties template.
 
+`domains validate` also reports `contract_warnings` (per schema, a list of
+`{code, text}`, and a `contract_count`). **A new schema must have zero.** Fix
+each by its code:
+
+| Code | Fix |
+|---|---|
+| `identity` | add `identity:` to the class |
+| `roles` | give the occasion relationship `{name, role}`; give an occasion class a `who` or `where` relationship |
+| `types` | add a closed `types:` to the occasion, category or part class |
+| `family` | add `family:` to each type a mart or view groups by |
+| `type_examples` | replace it with a closed `types:` on an occasion or part class |
+| `part_free_text` | keep only the identifier, `unit:` and `values:` properties on a part class |
+| `rel_properties` | remove `(properties: ...)`; declare distinct names with the same role |
+| `mode` | delete the `extraction:` key |
+
 ```bash
-artmind domains entities-prompt {domain_name}
 artmind domains properties-prompt {domain_name}
-artmind domains relationships-prompt {domain_name}
 ```
-These print the **exact prompt text** extraction will use, assembled at
-runtime from what you just wrote — read all three and confirm each class,
-property hint, and rel_type list appears where you expect. This is the real
-verification step: if something reads wrong here, it will read wrong to the
-extractor too.
+This prints the **exact properties prompt** extraction will use, assembled at
+runtime from what you just wrote: confirm each class's declared keys and hints
+appear where you expect. A class that declares no properties gets no properties
+call, so no entry is expected for it.
 
 If this is a child schema in an existing family and you want it to inherit
 classes it didn't declare:
@@ -749,10 +845,13 @@ temporal:                              # optional — only if documents carry th
 entity_types:
   CLASS_NAME:
     kind: recurrent | occurrent        # mandatory
+    identity: name | category | occasion | part   # explicit on every class
     description: One or two sentences.
-    type_examples:
-    - subtype_a
-    - subtype_b
+    guidance: A mention is ...         # what a mention of this class is (none for a part)
+    types:                             # closed; required on occasion, category, part
+      subtype_a: {family: group_one}
+      subtype_b: {family: group_two}
+    # type_examples: [...]             # name classes only, instead of types
     properties:
       property_name:
         hint: what this should contain, and its expected format
@@ -761,8 +860,8 @@ entity_types:
     relates_to:
       OtherClass:
       - rel_type_one
+      - {name: REL_WITH_ROLE, role: who}   # a role is required where an occasion is involved
       - rel_type_two
-    guidance: Optional class-specific instruction, rendered after the naming rule.
 
 guidance:                              # optional — schema-wide, not per-class
   entities: ...
@@ -776,10 +875,16 @@ guidance:                              # optional — schema-wide, not per-class
 □ name and description fields at the top of the YAML
 □ entity_types is a MAP (CLASS: {...}), never a list
 □ every class declares kind: recurrent or occurrent — no exceptions
+□ every class declares identity: name | category | occasion | part
+□ every occasion, category and part class has a closed `types:` (families where counted), never `type_examples` on occasion/part
+□ every relationship touching an occasion has a role (who | where | about | why); every occasion class has a who or where
+□ no relationship properties, no `extraction:` key
+□ each class's guidance says what a mention of the class is; parts get none
+□ part classes keep only the identifier, `unit:` and `values:` properties
 □ no class/property/relates_to name starts with an underscore
 □ recurrent class names carry no measurement, amount, percentage, or date
-□ occurrent class names DO carry a distinguishing date/identifier
-□ 5–8 entity classes total, POOLE+ base types included
+□ an occasion class is named without its date; its date is in `temporal: valid_from`
+□ 5–8 entity classes total, POOLE+ base types included (a journal: one HAPPENING class, not EVENT + ACTIVITY)
 □ every non-obvious property's hint pins a FORMAT when the value could be
   written more than one way (currency, dates, ranges, percentages)
 □ at most one or two properties per class tagged temporal: valid_from/valid_to;
@@ -789,7 +894,6 @@ guidance:                              # optional — schema-wide, not per-class
 □ domain-specific vocabulary used throughout (no generic placeholders left in)
 □ property names are singular, and one idea has one name across classes
   (`property_aliases` maps the variants already in use)
-□ `artmind domains validate --domain {name}` reports no violations
-□ `artmind domains entities-prompt/properties-prompt/relationships-prompt {name}`
-  read correctly end to end
+□ `artmind domains validate --domain {name}` reports no violations and no `contract_warnings`
+□ `artmind domains properties-prompt {name}` reads correctly end to end
 ```

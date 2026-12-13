@@ -27,15 +27,26 @@ def test_every_class_declares_identity(path):
     assert [c for c, d in types.items() if "identity" not in (d or {})] == []
 
 
-@pytest.mark.parametrize("path", [SCHEMAS / "personal_journal_schema.yaml",
-                                  ROOT / "skills" / "artmind-create-schema" / "assets" / "personal_journal_schema.yaml"],
-                         ids=["shipped", "skill-asset"])
-def test_journal_identities(path):
-    schema = _load(path)
+def test_journal_identities():
+    schema = _load(SCHEMAS / "personal_journal_schema.yaml")
     types = schema["entity_types"]
     assert {c: sv.class_identity(schema, c) for c in types} == {c: JOURNAL[c] for c in types}
     assert types["ACTIVITY"]["kind"] == "occurrent" and types["PLAN"]["kind"] == "occurrent"
     assert "recurring or single" not in types["ACTIVITY"]["description"]
+    assert types["PLAN"]["properties"]["timeframe"]["temporal"] == "valid_from"
+
+
+def test_journal_asset_follows_the_happening_rework():
+    """Decision 2 (roadmap, 2026-12-13): one HAPPENING occasion with typed families, PLAN apart,
+    STATE_CHANGE a type, IDEA a name class."""
+    schema = _load(ROOT / "skills" / "artmind-create-schema" / "assets" / "personal_journal_schema.yaml")
+    types = schema["entity_types"]
+    assert {c: sv.class_identity(schema, c) for c in types} == {
+        "PERSON": "name", "LOCATION": "name", "HAPPENING": "occasion", "EMOTION": "category",
+        "PLAN": "occasion", "IDEA": "name", "OBJECT": "name", "ORGANIZATION": "name"}
+    assert "state_change" in types["HAPPENING"]["types"]
+    assert all(sv.type_family(types["HAPPENING"], t) for t in types["HAPPENING"]["types"])
+    assert not {"EVENT", "ACTIVITY", "STATE_CHANGE"} & set(types)
     assert types["PLAN"]["properties"]["timeframe"]["temporal"] == "valid_from"
 
 
@@ -62,3 +73,15 @@ def test_no_identity_warning_or_error_in_shipped_schemas(path):
 @pytest.mark.parametrize("path", PATHS, ids=lambda p: f"{p.parent.name}/{p.stem}")
 def test_shipped_schemas_validate(path):
     assert sv.validate_schema(_load(path), sv.load_meta(), path.stem) == []
+
+
+ASSETS = sorted((ROOT / "skills" / "artmind-create-schema" / "assets").glob("*_schema.yaml"))
+
+
+@pytest.mark.parametrize("path", ASSETS, ids=lambda p: p.stem)
+def test_skill_assets_meet_the_contract(path):
+    """The schemas the artmind-create-schema skill copies follow the schema-led contract (spec 2026-12-10 §11)."""
+    schema = _load(path)
+    name = schema.get("name", path.stem)
+    assert sv.contract_issues(schema, name) == []
+    assert sv.validate_schema(schema, sv.load_meta(), schema_name=name) == []

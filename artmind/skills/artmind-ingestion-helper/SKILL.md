@@ -568,7 +568,7 @@ tail -50 logs/artmind_ingestion.log | grep -i "propose_table_semantics"
 ```
 
 Common causes:
-- **`mapping` fails with "no schema file (or no entities_prompt)"** — the domain has no schema
+- **`mapping` fails with "no schema file (or no entity types)"** — the domain has no schema
   YAML, or it's a dotted sub-domain that hasn't been harmonized. Run `artmind domains list` to
   check; use `/artmind-create-schema` to create one, or `artmind domains harmonize`.
 - **All three `failed`** — the LLM was unreachable at the time. The ingest hook is best-effort

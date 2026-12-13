@@ -25,7 +25,7 @@ The locked room, when at last they forced the door, revealed Miss Alice Rucastle
 - **CHARACTERS:** Holmes, Watson, Violet Hunter, Jephro Rucastle, Alice Rucastle, Edward Rucastle, Toller, Mrs. Toller, Mr. Fowler
 - **LOCATIONS:** Baker Street, Copper Beeches, Winchester, the locked room, the west corridor
 - **OBJECTS:** the photograph, Miss Hunter's cut hair, the governess dress, the iron gate, the key
-- **EVENTS:** Holmes and Watson's arrival, the staged window scenes, Alice's imprisonment, the revelation
+- **EVENTS** (one occasion class; the type says what kind): Holmes and Watson's arrival (`journey`), the staged window scenes (`deception`), Alice's imprisonment (`crime`), the revelation (`revelation`)
 - **CONCEPT:** the deception, the inheritance scheme, Holmes's axiom about small details
 - **ORGANIZATION:** not prominent here, but a criminal syndicate or household staff could appear in other stories
 
