@@ -1,0 +1,30 @@
+# personal_journal (P8b)
+
+Ported from the skill asset (`artmind/skills/artmind-create-schema/assets/personal_journal_schema.yaml`),
+which already met the contract. Before: 10 classes, 61 contract issues. After: 8 classes, 0 issues.
+Pilot on a private vault: pending (counts only).
+
+| change | before | after | why |
+|---|---|---|---|
+| EVENT removed | occasion class, 12 `type_examples` | merged into HAPPENING | one occasion class (roadmap P8 decision 2) |
+| ACTIVITY removed | occasion class, 10 `type_examples` | merged into HAPPENING | same |
+| STATE_CHANGE removed | occasion class, 5 `type_examples` | HAPPENING type `state_change` (family `change`) | a change is a kind of happening |
+| HAPPENING added | - | `identity: occasion`, 21 closed `types`, each with a family (social, leisure, home, work, health, milestone, change) | typed occasion |
+| EVENT types to HAPPENING | celebration, conflict, achievement, appointment, visit, outing, work_event, social_gathering, routine_disruption, health_incident, conversation, milestone | same names | kept |
+| ACTIVITY types to HAPPENING | domestic, exercise, work, study, creative, social, care, leisure, commute, errand | domestic, exercise, work_task, study, care, leisure, commute, errand; `creative` and `social` fold into leisure / social_gathering | the asset's list |
+| STATE_CHANGE types to HAPPENING | mood_shift, relationship_change, plan_started, plan_ended, status_change | `state_change` | one type |
+| PLAN | 8 `type_examples`, `who_involved`, `urgency` empty | 8 closed `types` with families; `urgency` has a hint; `who_involved` dropped (a `who` relationship) | asset |
+| PLAN `timeframe` | `temporal: valid_from` | unchanged | kept |
+| EMOTION | `type_examples` | closed `types` (12) | asset: category identity |
+| OBJECT | `types` | unchanged; text says a trip or meal is a HAPPENING | asset |
+| `relationship_to_diarist` (PERSON, ORGANIZATION) | property | removed; relation to the diarist is a relationship to the narrator's PERSON | decision 2 |
+| PERSON kin relationships | `married_to`, `related_to`, `spends_time_with`, ... | `spouse_of`, `parent_of`, `child_of`, `sibling_of`, ... plus role relationships to HAPPENING and PLAN | asset |
+| Relationships with roles | plain names | `who`, `where`, `why`, `about` on HAPPENING, PLAN | roles |
+| Kept from packaged: HAPPENING | EVENT/ACTIVITY/STATE_CHANGE properties | `date_or_time` (`temporal: valid_from`), `outcome`, `emotional_significance`, `cause`, `is_recurring` from the asset, plus `from_state` and `to_state` (state_change only) | meaningful on a happening |
+| Kept from packaged: IDEA | `trigger`, `significance`, `conviction` | kept next to the asset's `status` | still meaningful |
+| Kept from packaged: ORGANIZATION | `frequency_of_mention` | kept next to `org_type`, `sentiment` | still meaningful |
+| Kept from packaged: PERSON relations | `visits`, `went_to` to LOCATION | kept | `went_to` is named by the schema guidance (companions, independent travel) |
+| Dropped properties | PERSON/ORGANIZATION `relationship_to_diarist`; LOCATION `place_type`, `who_associated_with`; EVENT `participants`; ACTIVITY `who_involved`, `purpose`, `frequency`, `emotional_valence`; STATE_CHANGE `what_changed`; PLAN `who_involved` | removed | the asset drops them (relationships or duplicates) |
+| `property_aliases` | 5 entries | `relationship_to_writer: relationship_to_diarist` removed (target gone); the other 4 kept (targets exist) | alias targets must be declared |
+| `temporal.document_patterns.valid_from` filename | `^(\d{4}-\d{2}-\d{2})$` | `^(\d{4}-\d{2}-\d{2})(?: voice)?$` | a voice-note transcript `<date> voice.md` is dated too (decision 2) |
+| first_line pattern, `persona`, `subject`, `description`, `temporal` rest, guidance | - | unchanged | guidance named no removed class |

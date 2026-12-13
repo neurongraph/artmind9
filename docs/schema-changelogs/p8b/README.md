@@ -24,3 +24,4 @@ contracts pilots run on private vaults, so they report counts.
 | banking.communications | [banking.communications.md](banking.communications.md) | schema done (roles, admit); pilot pending |
 | banking.organization | [banking.organization.md](banking.organization.md) | no contract issues; admit only |
 | banking.reference | [banking.reference.md](banking.reference.md) | schema done (roles, admit); pilot pending |
+| personal_journal | [personal_journal.md](personal_journal.md) | schema done (one HAPPENING class); pilot pending |

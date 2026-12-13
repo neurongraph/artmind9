@@ -11,8 +11,7 @@ SCHEMAS = ROOT / "domains" / "schemas"
 PATHS = sorted(SCHEMAS.glob("*_schema.yaml")) + sorted(
     (ROOT / "skills" / "artmind-create-schema" / "assets").glob("*_schema.yaml"))
 JOURNAL = {"PERSON": "name", "LOCATION": "name", "ORGANIZATION": "name", "IDEA": "name", "OBJECT": "name",
-           "EVENT": "occasion", "ACTIVITY": "occasion", "STATE_CHANGE": "occasion", "PLAN": "occasion",
-           "EMOTION": "category"}
+           "HAPPENING": "occasion", "PLAN": "occasion", "EMOTION": "category"}
 BANKING_PARTS = {"POLICY_PROVISION", "PROCESS_STEP", "ESCALATION_LEVEL", "TERMS_CLAUSE", "FEE"}
 BANKING_OCCASIONS = {"TRANSACTION", "SAR", "INCIDENT_EVENT", "GOVERNANCE_DECISION", "AUDIT_FINDING",
                      "IMPACT_ASSESSMENT", "RETENTION_DECISION", "ACCESS_REQUEST"}
@@ -32,9 +31,22 @@ def test_journal_identities():
     schema = _load(SCHEMAS / "personal_journal_schema.yaml")
     types = schema["entity_types"]
     assert {c: sv.class_identity(schema, c) for c in types} == {c: JOURNAL[c] for c in types}
-    assert types["ACTIVITY"]["kind"] == "occurrent" and types["PLAN"]["kind"] == "occurrent"
-    assert "recurring or single" not in types["ACTIVITY"]["description"]
+    assert types["HAPPENING"]["kind"] == "occurrent" and types["PLAN"]["kind"] == "occurrent"
+    assert "state_change" in types["HAPPENING"]["types"]
+    assert all(sv.type_family(types["HAPPENING"], t) for t in types["HAPPENING"]["types"])
+    assert not {"EVENT", "ACTIVITY", "STATE_CHANGE"} & set(types)
+    assert types["HAPPENING"]["properties"]["date_or_time"]["temporal"] == "valid_from"
     assert types["PLAN"]["properties"]["timeframe"]["temporal"] == "valid_from"
+    assert "relationship_to_diarist" not in str(schema)
+
+
+def test_journal_voice_note_filename_is_dated():
+    import re
+    schema = _load(SCHEMAS / "personal_journal_schema.yaml")
+    pat = schema["temporal"]["document_patterns"]["valid_from"][0]["filename"]
+    assert re.match(pat, "2026-04-15 voice").group(1) == "2026-04-15"
+    assert re.match(pat, "2026-04-15").group(1) == "2026-04-15"
+    assert not re.match(pat, "2026-04-15 notes")
 
 
 def test_journal_asset_follows_the_happening_rework():

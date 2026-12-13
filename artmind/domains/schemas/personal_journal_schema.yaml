@@ -13,7 +13,7 @@ temporal:
   # bare first line -- never as a `Date:` label. Tried after the labels, in order.
   document_patterns:
     valid_from:
-    - filename: '^(\d{4}-\d{2}-\d{2})$'
+    - filename: '^(\d{4}-\d{2}-\d{2})(?: voice)?$'
     - first_line: '^(\d{4}-\d{2}-\d{2})$'
   relative_anchor: document.valid_from
   defaults:
@@ -28,7 +28,6 @@ temporal:
 # Time of day belongs in date_or_time text (e.g. "2026-01-07 (evening)"), not in a key of its own.
 property_aliases:
   narrative_function: narrative_role
-  relationship_to_writer: relationship_to_diarist
   emotional_significance_to_diarist: emotional_significance
   location_on_date: location
   outcome_or_result: outcome
@@ -39,6 +38,9 @@ entity_types:
     description: Any individual named or meaningfully described in the entry — family members, colleagues,
       friends, service providers, or the diarist themselves. Include people who are merely mentioned or
       discussed.
+    guidance: A mention is a person the entry names or describes, whether or not they appear in the
+      scene. A person's relation to the diarist (wife, son, colleague) is a relationship to the diarist's
+      own PERSON entity, never a property.
     type_examples:
     - self
     - spouse
@@ -51,8 +53,6 @@ entity_types:
     - pet
     - acquaintance
     properties:
-      relationship_to_diarist:
-        hint: e.g., "wife", "son", "colleague"
       current_state:
         hint: health, mood, life situation as mentioned
       recurring_behaviour:
@@ -67,10 +67,10 @@ entity_types:
         hint: if relevant
     relates_to:
       PERSON:
-      - related_to
-      - married_to
+      - spouse_of
       - parent_of
       - child_of
+      - sibling_of
       - friend_of
       - colleague_of
       - cares_for
@@ -78,69 +78,45 @@ entity_types:
       - conflicts_with
       - mentors
       - supports
-      - spends_time_with
       - is_proud_of
-      - is_concerned_about
-      - looks_after
       LOCATION:
       - lives_at
       - works_at
       - studies_at
-      - visits
-      - commutes_to
       - frequents
-      - walks_to
+      - visits
       - went_to
-      - picks_up_from
-      EVENT:
-      - 'participates_in (properties: {role: organiser|participant|observer|subject})'
-      - causes
-      - witnesses
-      - is_affected_by
-      - mentions
-      - prepares_for
-      ACTIVITY:
-      - performs
-      - enjoys
-      - dislikes
-      - started
-      - resumed
-      - does_regularly
-      - has_been_assigned
-      - helps_with
+      HAPPENING:
+      - {name: PARTICIPATES_IN, role: who}
+      - {name: ORGANISED, role: who}
+      - {name: ATTENDED, role: who}
+      - {name: WITNESSES, role: who}
+      - {name: IS_AFFECTED_BY, role: about}
+      PLAN:
+      - {name: HAS_PLAN, role: who}
+      - {name: NEEDS_TO, role: who}
+      - {name: DISCUSSED_WITH, role: who}
       EMOTION:
       - experiences
       - expresses
-      - triggers_in
-      - suppresses
-      - resolves
-      PLAN:
-      - has_plan
-      - intends
-      - needs_to
-      - scheduled_for
-      - discussed_with
       OBJECT:
       - owns
       - uses
       - gifts
       - receives
-      - loses
-      - finds
-      - mentions
       ORGANIZATION:
       - works_at
-      - attends
       - member_of
-      - visited
-      - associated_with
-      - left
       - joined
+      - left
+      IDEA:
+      - has_idea
   LOCATION:
     kind: recurrent
     identity: name
     description: Any location mentioned or visited — rooms, buildings, neighbourhoods, cities, or institutions.
       Include places only referenced in plans or memories.
+    guidance: A mention is a named place the entry says someone is at, goes to, or talks about.
     type_examples:
     - home
     - workplace
@@ -153,42 +129,49 @@ entity_types:
     - city
     - transit
     properties:
-      place_type:
-        hint: home, school, park, restaurant, etc.
       atmosphere:
         hint: how it feels when mentioned
       frequency_of_visit:
         hint: daily, occasional, first-time
-      who_associated_with:
-        hint: which people are linked to this place
       location:
         hint: city, neighbourhood if mentioned
       narrative_role:
         hint: why it matters in this entry
-  EVENT:
+  HAPPENING:
     kind: occurrent
     identity: occasion
-    description: Any significant occurrence, happening, or episode described in the entry. Not routine
-      background actions — only those with emotional, social, or practical weight.
-    type_examples:
-    - celebration
-    - conflict
-    - achievement
-    - appointment
-    - visit
-    - outing
-    - work_event
-    - social_gathering
-    - routine_disruption
-    - health_incident
-    - conversation
-    - milestone
+    description: One thing that happened on a day — an outing, a conversation, a task, a meeting, an
+      appointment, a celebration, an incident, or a change in how things stand. Not a feeling and not
+      an intention (those are EMOTION and PLAN).
+    guidance: A mention is something that took place, however small, with its day. Pick the one type
+      that fits best; a change in a person's state or situation is type state_change, and a routine
+      background action needs no entity.
+    types:
+      celebration: {family: social}
+      social_gathering: {family: social}
+      conversation: {family: social}
+      conflict: {family: social}
+      visit: {family: social}
+      outing: {family: leisure}
+      leisure: {family: leisure}
+      exercise: {family: leisure}
+      domestic: {family: home}
+      errand: {family: home}
+      care: {family: home}
+      commute: {family: home}
+      work_task: {family: work}
+      work_event: {family: work}
+      study: {family: work}
+      appointment: {family: health}
+      health_incident: {family: health}
+      achievement: {family: milestone}
+      milestone: {family: milestone}
+      routine_disruption: {family: milestone}
+      state_change: {family: change}
     properties:
       date_or_time:
         hint: ISO date (YYYY-MM-DD) resolved against the entry date, then any time of day
         temporal: valid_from
-      participants:
-        hint: list with roles
       outcome:
         hint: what happened, was it positive/negative/neutral
       emotional_significance:
@@ -197,66 +180,38 @@ entity_types:
         hint: what triggered it
       is_recurring:
         hint: one-off or part of a pattern
+      from_state:
+        hint: only for a state_change; how things stood before
+      to_state:
+        hint: only for a state_change; how things stand after
     relates_to:
       LOCATION:
-      - occurs_at
+      - {name: OCCURS_AT, role: where}
       EMOTION:
-      - evokes
-      - results_in
-      - intensifies
-      - relieves
+      - {name: EVOKES, role: about}
+      - {name: RELIEVES, role: about}
       PLAN:
-      - prompted_by
-      - leads_to
-      - linked_to
+      - {name: PROMPTED_BY, role: why}
+      - {name: LEADS_TO, role: about}
       OBJECT:
-      - involves
-      - uses
-      - concerns
+      - {name: INVOLVES, role: about}
       ORGANIZATION:
-      - held_at
-      - organised_by
-      - involves
-  ACTIVITY:
-    kind: occurrent
-    identity: occasion
-    description: "One occasion of doing something: a task, pursuit or outing on a given day."
-    type_examples:
-    - domestic
-    - exercise
-    - work
-    - study
-    - creative
-    - social
-    - care
-    - leisure
-    - commute
-    - errand
-    properties:
-      who_involved:
-        hint: list
-      frequency:
-        hint: daily, occasional, new
-      purpose:
-        hint: relaxation, duty, health, social
-      emotional_valence:
-        hint: enjoyed, dreaded, routine
-      outcome:
-        hint: if mentioned
-      date_or_time:
-        hint: ISO date (YYYY-MM-DD) resolved against the entry date, then any time of day
-        temporal: valid_from
-    relates_to:
-      LOCATION:
-      - takes_place_at
-      - associated_with
+      - {name: HELD_AT, role: where}
+      - {name: ORGANISED_BY, role: who}
+      IDEA:
+      - {name: ABOUT_IDEA, role: about}
+      HAPPENING:
+      - {name: CAUSED_BY, role: why}
+      - {name: FOLLOWS_FROM, role: why}
   EMOTION:
     kind: recurrent
     identity: category
     description: A feeling, mood, or emotional state experienced or observed in the entry. Extract as
       a named entity when it is explicitly described or strongly implied, and has significance to the
       narrative.
-    type_examples:
+    guidance: A mention is a feeling the entry states or strongly implies; the label comes from the
+      closed type list.
+    types:
     - joy
     - pride
     - anxiety
@@ -285,37 +240,66 @@ entity_types:
     identity: occasion
     description: Any stated intention, goal, task, or future arrangement mentioned in the entry. Includes
       both firm plans and tentative thoughts about what needs to happen.
-    type_examples:
-    - family
-    - work
-    - health
-    - social
-    - errand
-    - long_term
-    - resolution
-    - reminder
+    guidance: A mention is something the writer or someone else intends or needs to do; what already
+      happened is a HAPPENING, and an idea with no commitment to act is an IDEA.
+    types:
+      family: {family: personal}
+      social: {family: personal}
+      long_term: {family: personal}
+      resolution: {family: personal}
+      work: {family: work}
+      health: {family: health}
+      errand: {family: home}
+      reminder: {family: home}
     properties:
       timeframe:
         hint: today, this week, vague future
         temporal: valid_from
-      who_involved: {}
       motivation:
         hint: why this plan matters
       status:
         hint: firm intention, tentative, wishful
-      urgency: {}
+      urgency:
+        hint: low, medium, high
     relates_to:
       PERSON:
-      - involves
-      - assigned_to
-      - discussed_with
+      - {name: INVOLVES, role: who}
+      - {name: ASSIGNED_TO, role: who}
+      LOCATION:
+      - {name: PLANNED_AT, role: where}
+      IDEA:
+      - {name: ABOUT_IDEA, role: about}
+  IDEA:
+    kind: recurrent
+    identity: name
+    description: A specific, recurring thought, insight, opinion or creative notion the writer returns to
+      — a business idea, a theory about why something happens, a name for a project.
+    guidance: A mention is an idea the entry names or describes well enough to recognise next time; a
+      passing remark is not an idea. A happening can be about an idea (`ABOUT_IDEA`).
+    type_examples:
+    - creative
+    - business
+    - insight
+    - opinion
+    - hypothesis
+    properties:
+      status:
+        hint: raw, developing, tried, dropped
+      trigger:
+        hint: what prompted this idea
+      significance:
+        hint: why it matters to the diarist
+      conviction:
+        hint: tentative musing vs firm belief
   OBJECT:
     kind: recurrent
     identity: name
     description: A physical thing that is owned, used, kept, given, eaten or taken — gifts, household
       items, vehicles, devices, documents, food, medicine, or objects with emotional significance. A
-      trip, flight, ride, meal or appointment is an ACTIVITY or EVENT, not an object; the vehicle, ticket
+      trip, flight, ride, meal or appointment is a HAPPENING, not an object; the vehicle, ticket
       or document involved is an object only when the text is about the thing itself.
+    guidance: A mention is a thing the entry is about, by name or by a description that picks out one
+      item.
     types:
     - device
     - document
@@ -342,6 +326,7 @@ entity_types:
     identity: name
     description: Any formal or informal group, institution, company, or collective mentioned in the journal
       entry.
+    guidance: A mention is a named group or institution the writer deals with or talks about.
     type_examples:
     - employer
     - school
@@ -354,82 +339,10 @@ entity_types:
     properties:
       org_type:
         hint: employer | school | healthcare | etc.
-      relationship_to_diarist:
-        hint: works_at | member_of | attended | etc.
       sentiment:
         hint: positive | negative | neutral | mixed
       frequency_of_mention:
         hint: if notable
-  IDEA:
-    kind: recurrent
-    identity: name
-    description: A thought, insight, realization, opinion, or creative notion recorded in the entry
-      — distinct from a PLAN (no commitment to act) and EVENT (not something that happened).
-    type_examples:
-    - creative
-    - business
-    - insight
-    - realization
-    - opinion
-    - hypothesis
-    - suggestion
-    - question
-    properties:
-      idea_type:
-        hint: creative | business | insight | realization | opinion | hypothesis | suggestion
-      trigger:
-        hint: what prompted this idea
-      status:
-        hint: nascent | developing | abandoned | acted_upon
-      significance:
-        hint: why it matters to the diarist
-      conviction:
-        hint: tentative musing vs firm belief
-    relates_to:
-      PERSON:
-      - originated_by
-      - inspired_by
-      - shared_with
-      - discussed_with
-      EVENT:
-      - sparked_by
-      ACTIVITY:
-      - inspired
-      PLAN:
-      - leads_to
-      - informs
-      EMOTION:
-      - evokes
-      OBJECT:
-      - concerns
-  STATE_CHANGE:
-    kind: occurrent
-    identity: occasion
-    description: A change in an entity's state, status, or relationship over time — extract when an entry
-      records that something became different from before (a mood shift, a relationship change, a plan
-      starting or ending). Carry the date it happened.
-    type_examples:
-    - mood_shift
-    - relationship_change
-    - plan_started
-    - plan_ended
-    - status_change
-    properties:
-      what_changed:
-        hint: the entity or relationship affected
-      from_state: {}
-      to_state: {}
-      date_or_time:
-        hint: when the change occurred — anchored to the entry date if relative
-        temporal: valid_from
-    relates_to:
-      PERSON:
-      - state_of
-      - affects
-      - involves
-      EVENT:
-      - triggered_by
-      - resulted_from
 guidance:
   entities: |-
     NARRATOR. Journal entries are written in the first person. "I", "me", "my",
