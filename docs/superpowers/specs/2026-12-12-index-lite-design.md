@@ -11,7 +11,9 @@ projects_work roots (**project**) additionally get a generated per-folder README
 then summarises. The index (and its mtime sidecar) lives in **any vault that needs access to
 it**, in a **chunks-only domain**. Sibling designs: `2026-12-12-federated-vault-query-design.md`
 (the surfaces these indexes are searched from) and `2026-12-12-work-baseline-flow-design.md`
-(the baseline notes this spec's harvest step routes, §9).
+(the baseline notes this spec's harvest step routes, §9). Review against the code
+2026-12-13: user decision — image content is **off by default, opt-in per root** (`images:
+on`, §5); plus a vault-inside-a-root ignore (§3, §5) and how tables are sampled (§5).
 
 ## 0. In one paragraph
 
@@ -59,7 +61,7 @@ that is the user's, not the code's.
 | R6 | index files reach the graph only through a normal `vault.yaml` mapping into a chunks-only domain; `index-lite` itself never commits to the graph |
 | R7 | `run` is a tier-1 dry-run write command: plan from a stat walk, no content reads, no LLM, effect block with an LLM cost estimate |
 | R8 | Cost is capped and cached: descriptions are one LLM call per changed file, cached by content sha, bounded by `--maxFiles` per root per run with the remainder deferred, never lost |
-| R9 | **Content samples go to the configured provider** (like every artmind LLM step); `llm: off` per root is the escape hatch that falls back to name-only descriptions |
+| R9 | **Content samples go to the configured provider** (like every artmind LLM step); `llm: off` per root is the escape hatch that falls back to name-only descriptions. **Images never leave the machine unless the root says `images: on`** (decision 2026-12-13): conversion runs with image description off and `ARTMIND_PAGE_REPAIR` forced to `detect` |
 | R10 | `files` and `readme` roots are never written to; `project` roots are written only under the README marker block (§7), which never clobbers a user edit |
 
 ## 3. Roots and configuration
@@ -81,13 +83,18 @@ roots:
     path: ~/Documents/work     # Box/OneDrive-synced
     mode: project
     llm: on                    # default; off = name-only descriptions
+    images: off                # default; on = embedded images and image files described too (§5)
     ignore: ["~$*", "*.tmp"]   # added to the mode's default ignores
 ```
 
 Commands: `artmind index-lite run [--root NAME] [--dryRun] [--rebuild] [--noHarvest]` and
 `artmind index-lite status [--root NAME]` (config + last-run freshness, changed-file counts,
 pending harvests). `status` is the config validator: unknown keys, a bad mode, a duplicate
-name or a path that is inside a vault are `ClickException`s (exit 1). A root that appears in
+name or a path that is inside a vault are `ClickException`s (exit 1); `images: on` with
+`llm: off` is refused as contradictory. The reverse — a vault *inside* a root — is not an
+error: the walk skips every directory holding `.artmind/vault.yaml` (and its whole subtree),
+counted in `warnings`, so `~/Documents` never sweeps a vault's notes, `.artmind/data` or
+staging into an index (checked 2026-12-13: nothing in the design stopped it). A root that appears in
 another vault's `index_lite.yaml` is also refused, **naming the other vault** (decision
 2026-12-12; checked against the machine vault registry, registry spec §9 — one root, one
 harvesting vault, no split-brain records). `--rebuild` ignores the
@@ -129,12 +136,25 @@ For personal/official roots — bank statements, licenses, health records, corre
 cloud or local disk, outside any vault.
 
 - **Walk** with the mode's default ignores (`.git`, `node_modules`, `.venv`, `__pycache__`,
-  `.DS_Store`, `~$*` office locks, `.tmp*` sync temporaries, `.#*`) plus per-root `ignore`.
-- **Changed or new file** → convert if the suffix is convertible by docling (audio excluded:
-  ASR is too heavy for an index; audio files get name-only rows) into
-  `logs/index-lite-tmp/<run-id>/`, deleted in `finally` (R3); or read directly for text/code
-  suffixes; or record a name-only row (no text: images, unknown binaries) — counted in
-  `warnings`, never silent.
+  `.DS_Store`, `~$*` office locks, `.tmp*` sync temporaries, `.#*`, and any directory that is
+  a vault — §3) plus per-root `ignore`.
+- **Changed or new file** → by suffix (checked against `ingest.py` 2026-12-13):
+  - pdf / pptx / docx (`DOCLING_SUFFIXES`) → docling into `logs/index-lite-tmp/<run-id>/`,
+    deleted in `finally` (R3), with image description **off** and `ARTMIND_PAGE_REPAIR`
+    forced to `detect` for the run (R9), so no image leaves the machine;
+  - csv / xlsx / xlsm (`STRUCTURED_EXTENSIONS`) → no docling and no structured store: per
+    sheet, the sheet name, header row and first rows as text (openpyxl, read-only, already
+    in the `[ingest]` extra), within the sample bound — the description says what the table
+    holds, not its numbers;
+  - text / code suffixes → read directly;
+  - audio → name-only (ASR is too heavy for an index);
+  - image files (`IMAGE_EXTENSIONS`) and unknown binaries → name-only, unless `images: on`;
+  - every name-only row counted in `warnings`, never silent.
+- **`images: on`** (per root, default off; decision 2026-12-13): embedded images in pdf /
+  pptx / docx are described through `ARTMIND_IMAGE_MODEL` as in ingestion
+  (`ingest._describe_images`, page repair still off), and image files get one description
+  call each; descriptions cached by image sha beside the text cache. The privacy line then
+  names images too: **image content of these files goes to the configured image model**.
 - **Describe:** a bounded sample (default 4,000 chars, `ARTMIND_INDEX_SAMPLE_CHARS`) → one
   LLM call (the extraction model, `resolve_llm_model(load_env())`) → a description of at most
   200 characters. Prompt versioned as `INDEX_DESC_PROMPT_VERSION = 1`. Answers cached at
@@ -146,8 +166,8 @@ cloud or local disk, outside any vault.
   number says whether a re-run is worth it).
 - **`llm: off`:** descriptions are name-only. The spec states the privacy fact as loudly as
   the preprocess spec does (R9): **file content of personal documents goes to the configured
-  provider in this mode**; the most sensitive roots should run with `llm: off`, and the skill
-  / docs say so. Filenames, paths, mtimes and descriptions end up in `index.md`, committed
+  provider in this mode** (text only, unless `images: on`); the most sensitive roots should
+  run with `llm: off`, and the skill / docs say so. Filenames, paths, mtimes and descriptions end up in `index.md`, committed
   with the vault's private repo, like every other vault note.
 - **Writes nothing in the source tree** (R10).
 
@@ -260,7 +280,7 @@ Mechanics only, here — deterministic, no LLM (R1 there):
 | Seeded chunks-only `index_schema.yaml` | `artmind/domains/schemas/` | small |
 | Obsidian plugin command "Index folders": runs `artmind index-lite run --compact` (one command, every configured root — decision 2026-12-12; incremental + capped makes running all cheap). The plugin parses no config: roots live in `index_lite.yaml`, not `vault.yaml`, and the CLI reads its own config — discovery stays where it belongs. Amends the plugin spec 2026-09-30 | `obsidian/artmind-obsidian/src/` | small |
 | Docs: root-mode guidance in the ingestion-helper skill | `artmind/skills/artmind-ingestion-helper/` | small |
-| Tests: hermetic walk/sidecar/cache/marker/harvest with a stubbed provider and stubbed docling; dry run asserts no LLM call and no writes | `test/test_index_lite*.py`, `test/_dry_run.py` | large |
+| Tests: hermetic walk/sidecar/cache/marker/harvest with a stubbed provider and stubbed docling; dry run asserts no LLM call and no writes; a nested vault is skipped; with `images` off no image-model call is made and page repair stays `detect`; xlsx sampling sends headers and first rows only | `test/test_index_lite*.py`, `test/_dry_run.py` | large |
 
 Live check on this machine: one `files` root with a few pdfs/statements, one `readme` root
 with two real repos, one `project` root with a slides folder — re-run twice, assert the second

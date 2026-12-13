@@ -9,7 +9,9 @@ is **default-in with opt-out**; existing vaults adopt by **re-running `artmind i
 **`serve` is a reader, never a writer** (the write-back idea was withdrawn in review, §10).
 Consumed by `2026-12-12-federated-vault-query-design.md` — rewritten 2026-12-12 around agent
 orchestration (sub-agents `cd` into member vaults), which resolves members through this
-registry and adds the `_entry` port-fallback amendment (§5, §9).
+registry and adds the `_entry` port amendment (§5, §9). Review against the code
+2026-12-13: user decision — the plugin's own port setting is **removed**, the registry is the
+one source (§5); the example and the contract-test gap corrected (§3, §8).
 
 ## 0. In one paragraph
 
@@ -73,8 +75,8 @@ vaults:
     vault: ~/artmind_vaults/personal
     vault_id: 3f9c2e1a-…        # from the vault's own vault.yaml; survives dir renames
     ports:
-      serve: 8378               # allocated at registration (R3)
-      admin_ui: 8478
+      serve: 8380               # allocated at registration (R3); 8377-8379 are reserved
+      admin_ui: 8381
     tags: [personal]
     federation: true            # default (R10); scratch vaults set false
     registered_at: 2026-12-12T10:04:00Z
@@ -123,9 +125,9 @@ per-machine by design, which is exactly why it is never committed.
 | Reader | How |
 |---|---|
 | `serve` / `admin-ui` / `chat-ui` | Unchanged fallback chain (`--port` → their env var → default); the registry reaches them through the vault's `config.env`. The command never opens `vaults.yaml` |
-| The Obsidian plugin | At activation, `artmind vault ports --vault <dir> --compact` gives the open vault's allocated serve port (decision 2026-12-12: one number, no list to parse in TypeScript); it starts `artmind serve` bare and health-checks on that port. Its per-vault port setting remains as an override; its stop-only-own-pid logic is untouched. Net change: the auto-pick logic is deleted (amends the plugin spec 2026-09-30) |
+| The Obsidian plugin | At activation, `artmind vault ports --vault <dir> --compact` gives the open vault's allocated serve port (decision 2026-12-12: one number, no list to parse in TypeScript); it starts `artmind serve` bare and health-checks on that port. **Its per-vault port setting is removed** (decision 2026-12-13): the registry wins, and a port is changed with `artmind vault register --port N`, which moves the registry entry and `config.env` together, so the plugin, a terminal in the vault and a federated member query all see the same number. A vault with no entry (`vault ports` exits 1) gets a notice naming `artmind init`, and serve is not started. Its stop-only-own-pid logic is untouched. Net change: the auto-pick logic and the port setting are deleted (amends the plugin spec 2026-09-30; `settings.ts` / `settingsTab.ts`) |
 | `federation` | Reads the registry through `vault list --compact` (federation orchestration spec §3): the enlisted entries, their names and paths. The skill's sub-agents `cd` into the vaults; nothing derives a URL from the port |
-| `_entry` | **Amended 2026-12-12** (federation orchestration spec §6): on a vault-guard mismatch — and only there — the proxy reads the *target* vault's `config.env` `ARTMIND_SERVE_PORT` (stdlib parse; `_entry` stays stdlib-only) and proxies there when its `/health` names that vault. Precedence: `ARTMIND_NO_PROXY` → an env port whose serve matches the target vault → the vault's own allocation → in-process. An exported *foreign* port (the plugin's master port, the CLAUDE.md §5 shadowing pattern) now routes to the right serve instead of running cold; the vault guard remains the net |
+| `_entry` | **Amended 2026-12-12, widened 2026-12-13** (federation orchestration spec §6): whenever the environment gives no port whose serve names the resolved vault, the proxy reads that vault's `config.env` `ARTMIND_SERVE_PORT` (stdlib parse; `_entry` stays stdlib-only) and proxies there when its `/health` names that vault. Precedence: `ARTMIND_NO_PROXY` → an env port whose serve matches the resolved vault → the vault's own allocation → in-process. An exported *foreign* port (the plugin's master port, the CLAUDE.md §5 shadowing pattern) now routes to the right serve instead of running cold; the vault guard remains the net. A port loaded from another vault's `config.env` never reaches the process (`ARTMIND_CONFIG_KEYS`, commit `7aac6b94`) |
 
 ## 6. Deregister and missing vaults
 
@@ -157,7 +159,10 @@ runs once per machine and keeps its shared default; the registry records `serve`
 `admin_ui` only. `vault list` rows carry `name`, `vault`, `ports`, `tags`, `federation`,
 plus `local: true` on the caller's vault (federation plan A2, accepted 2026-12-12 — the
 skill's step 0 reads exactly this and skips spawning for the local vault). Conventions:
-both writers are tier-1 (`WRITE_COMMANDS`), one new
+both writers are tier-1 (`WRITE_COMMANDS`); `init` and `vault new` gain a whole-command
+`--dryRun` but stay out of `WRITE_COMMANDS` (R2), so `test/test_cli_conventions.py` must be
+told why — a `_READ_ONLY`-style entry with the reason, or a check that accepts a plan-text
+dry run — or its walk flags them (checked 2026-12-13); one new
 `EFFECT_KINDS` entry (`vault_registry`), envelope via `_echo_json`, group routed in
 `COMMAND_GROUPS` under "Setup & tools" beside `vault`.
 
@@ -167,9 +172,10 @@ both writers are tier-1 (`WRITE_COMMANDS`), one new
 |---|---|---|
 | `artmind/vault_registry.py`: load/save (atomic), validate, allocate, register, deregister; `REGISTRY_FILE` call-time seam for tests | new module | medium |
 | `setup` ensures the file; `init` / `vault new` call `register`; `serve` warning + conflict message | `artmind/setup.py`, `artmind/cli.py` | medium |
-| `vault list/register/deregister` commands | `artmind/cli.py`, `artmind/cli_conventions.py` | small |
+| `vault list/ports/register/deregister` commands | `artmind/cli.py`, `artmind/cli_conventions.py` | small |
 | `_entry` port fallback on guard mismatch (federation spec §6) | `artmind/_entry.py` + a stdlib config.env reader | small |
-| Plugin reads `vault ports --vault DIR --compact` instead of auto-picking | `obsidian/artmind-obsidian/src/serve.ts`, `serveDeps.ts` | small |
+| Plugin reads `vault ports --vault DIR --compact` instead of auto-picking; port setting removed | `obsidian/artmind-obsidian/src/serve.ts`, `serveDeps.ts`, `settings.ts`, `settingsTab.ts` | small |
+| Contract-test entry for `init` / `vault new` dry runs outside `WRITE_COMMANDS` | `test/test_cli_conventions.py` | small |
 | Tests: allocation dedup (registry + live), adopt-not-overwrite, duplicate names, corrupt file → empty, deregister warning, serve warning/conflict texts, dry runs | `test/test_vault_registry*.py` | medium |
 
 Live check: register two scratch vaults, confirm distinct ports in both `vaults.yaml` and each

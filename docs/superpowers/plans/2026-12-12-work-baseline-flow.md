@@ -80,7 +80,7 @@ T1 the skill ─► T2 distribution (`skills install`) ─► T3 end-to-end proo
      `references/note-format.md` for the template;
   4. choose `_baseline_for` by looking at the vault —
      `artmind vault list --compact`, then
-     `cd <work vault> && artmind query survey --question "…" --shape brief --compact` shows where
+     `ARTMIND_VAULT=<work vault> artmind query survey --question "…" --shape brief --compact` shows where
      similar notes live; default `Research/<project-slug>/<name>.md`;
   5. say what happens next: `artmind index-lite run --root <root>` harvests them
      (filesystem-only, no serve needed), new notes land in `_Inbox`, and moving a note out

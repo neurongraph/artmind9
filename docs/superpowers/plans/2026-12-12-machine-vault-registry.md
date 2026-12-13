@@ -205,19 +205,25 @@ shows the env var in its default.
 
 - At activation: run `artmind vault ports --vault <open vault> --compact`, parse the one
   object, start `artmind serve` bare, health-check on `ports.serve`.
-- The auto-pick logic is deleted; the per-vault port setting remains as an override;
+- The auto-pick logic **and the per-vault port setting** are deleted (decision 2026-12-13:
+  the registry wins; a port changes with `artmind vault register --port N`), from
+  `settings.ts` and `settingsTab.ts` too; a saved setting from an older version is ignored;
   stop-only-own-pid logic is untouched (spec §5).
 - An unregistered vault (exit 1, fix line) surfaces as the plugin's existing
   "serve unavailable" state with the fix text shown — not a silent fallback to a default
   port.
 
 **Failing tests first:** vitest cases for: registered vault → serve started on the
-allocated port; unregistered vault → the fix line surfaces; override setting wins over the
-registry; stop still only kills the pid it started.
+allocated port; unregistered vault → the fix line surfaces; a stale saved port setting is
+ignored (the registry's port is used); stop still only kills the pid it started.
 
 **Verify:** `just obsidian-plugin-test`
 
 ---
+
+**Also in T4:** `init` and `vault new` gain `--dryRun` but stay out of `WRITE_COMMANDS`; give
+`test/test_cli_conventions.py` the reason (a `_READ_ONLY`-style entry) so its walk does not
+flag them (checked 2026-12-13).
 
 ### T6. Docs, CLAUDE.md, full suite, live check
 

@@ -32,8 +32,8 @@ still running, the same folder queries earlier baselined decks and tables throug
 |---|---|
 | `_Inbox` is the drafting area: never walked by ingest, and moving a note out of it is what marks the note ready | `artmind/ingest.py:112-160`; `docs/vault.md` |
 | Regenerate-in-place with a sha guard, `(regenerated)` candidate, `_regenerated_for` frontmatter, candidate never ingested even when named — all reusable as library calls | `artmind/preprocess/note_output.py`; spec 2026-12-05 §13 |
-| Skills' single source is `artmind/skills/`; project folders outside vaults receive them only by copy — the delivery mechanism is federation spec open point 2 (its `install-skill` command was withdrawn with the CLI fan-out rewrite, 2026-12-12, and this spec's plan owns the replacement) | CLAUDE.md "Testing implications" §2; federation spec §10.2 |
-| The admin console's gated agents deny Read/Grep and narrow Bash to single `artmind` calls — a baseline needs filesystem access, so the skill targets the user's own agent in the project folder, not the console agents | `artmind/webui/agent.py:100-228` |
+| Skills' single source is `artmind/skills/`; project folders outside vaults receive them only by copy — `artmind skills install` over the `audience: project` marker (federation spec §5; the withdrawn `install-skill` command's replacement, owned by this spec's plan A2) | CLAUDE.md "Testing implications" §2; federation spec §5 |
+| The **end-user chat profile** denies Read/Grep and narrows Bash to single `artmind` calls; the **admin profile** (`filesystem_access=True`) installs no gate at all (corrected 2026-12-13 — this row first said the admin console's agents were gated). Neither is the right home: a baseline reads and writes a project folder outside every vault, so the skill targets the user's own agent in that folder | `artmind/webui/agent.py` `agent_options`; `artmind/webui/tool_gate.py`; federation spec §1 |
 | Harvest is already specified as part of `index-lite run`, sidecar-recorded, dry-runnable | index-lite spec §4, §9 |
 
 Consequence: this spec adds one skill and one set of frontmatter stamps; every routing rule,
@@ -49,7 +49,7 @@ inside the agent, where the context is.
 | R2 | The vault is never written behind the user's back: new notes → `_Inbox`; an in-place update only when the vault copy is unedited since the last harvest |
 | R3 | The project folder keeps the working files; provenance travels in frontmatter, never in file names alone |
 | R4 | `## Deliverable` and everything outside index-lite's README marker block are never rewritten by tooling |
-| R5 | The skill installs into any project folder by one copy step (the shared project-folder skill delivery, federation spec open point 2) and uninstalls by deleting one folder |
+| R5 | The skill installs into any project folder by one copy step (`artmind skills install`, the shared project-folder skill delivery, federation spec §5) and uninstalls by deleting one folder |
 | R6 | A baseline never depends on a serve being up — harvest is filesystem-only |
 
 ## 3. The `artmind-baseline` skill
@@ -65,8 +65,8 @@ the user says "baseline this project" (or at a natural end point). Workflow:
 3. **Collect research notes** — ask the user, or gather from the conversation and working
    notes — and write each under `_baseline/` as markdown with the stamps of §5.
 4. **Choose each note's `_baseline_for` target** by looking at the vault it belongs to: the
-   `artmind-search` pattern (`vault list`, then `cd <work vault> && artmind query survey
-   --question "…" --shape brief --compact`) shows where the user files similar notes
+   `artmind-search` pattern (`vault list`, then `ARTMIND_VAULT=<work vault> artmind query
+   survey --question "…" --shape brief --compact`) shows where the user files similar notes
    (`Research/<project>/…` is the default). This is the one judgment call, and it is made
    here, with the project's context (R1).
 5. **Say what happens next**: the next `index-lite run` harvests the notes (or run it now —
@@ -121,7 +121,7 @@ _baseline_project: clientA-q1                           # the project slug
 
 | Scene | What happens |
 |---|---|
-| **Creating slides** for a new client deck | In the project folder, the user's agent runs `artmind-search` (federation spec §5): `vault list` → per-vault sub-agents (or in-line `cd` queries) on `my_work` → earlier baselined decks and tables come back with passages and dates |
+| **Creating slides** for a new client deck | In the project folder, the user's agent runs `artmind-search` (federation spec §5): `vault list` → per-vault sub-agents (or in-line `ARTMIND_VAULT=` queries) on `my_work` → earlier baselined decks and tables come back with passages and dates |
 | **The project ships** | `artmind-baseline` runs: `## Deliverable` written into the README, research notes stamped under `_baseline/` |
 | **The next `index-lite run`** | Changed folders get README regens; stamped notes are harvested — new ones to `_Inbox`, updates in place or as `(regenerated)` candidates; `ingest sync` picks up what the user filed |
 | **The master vault chat** | One federated question spans the personal vault, `my_work`'s baselined decks, and the working-file indexes — one answer, sources tagged by vault |
@@ -136,7 +136,7 @@ through the same vaults — from the project folder or from any vault's console.
 |---|---|---|
 | `artmind-baseline` skill (SKILL.md, stamps, workflow) | new `artmind/skills/artmind-baseline/` | small |
 | Stamp parsing + routing cases (mechanics live in index_lite; this spec defines the stamps) | `artmind/index_lite/harvest.py` (index-lite spec §10) | medium |
-| Skill distribution to project folders — one mechanism shared by `artmind-search` and `artmind-baseline` (federation spec open point 2 delegates it here) | `artmind/cli.py` + `cli_conventions.py` (`skills install`, baseline plan A2) | small |
+| Skill distribution to project folders — one mechanism shared by `artmind-search` and `artmind-baseline` (federation spec §5 delegates it here) | `artmind/cli.py` + `cli_conventions.py` (`skills install`, baseline plan A2) | small |
 | Tests: stamp parsing, the three routing cases with synthetic notes, marker-block non-interference between a written `## Deliverable` and a README regen, candidate-never-ingested guard | `test/test_index_lite_harvest*.py` | medium |
 
 Live check: a synthetic `projects_work` folder — baseline it, harvest into a scratch vault,

@@ -106,18 +106,21 @@ T9 docs, CLAUDE.md, full suite
 `test/test_index_lite_config.py`.
 
 - `RootConfig` frozen dataclass: `name`, `path`, `mode`, `depth` (default 3), `llm`
-  (default True), `ignore: tuple[str, ...]`, `max_files` (default 100).
+  (default True), `images` (default False — spec §3/§5, decision 2026-12-13), `ignore:
+  tuple[str, ...]`, `max_files` (default 100).
 - `config_path()` call-time seam; `load_roots()` — missing file → `[]`; yaml errors →
   `ConfigError(ValueError)` naming the line.
 - `validate(root, *, all_names)` raises `ConfigError` naming the root: name
   `[a-z0-9][a-z0-9-]*` and unique; `mode` in `{files, readme, project}`; path not inside a
   vault (`vault.find_vault` on the resolved path — a root inside a vault is a mapping, not
-  an index); unknown keys refused; `ignore` globs are strings.
+  an index); unknown keys refused; `ignore` globs are strings; `images: on` with `llm: off`
+  refused as contradictory.
 - `path_exists(root)` — a missing path is a **warning + skip at run** (honest absence, spec
   §3) but an **error at `status`** (the validator).
 
 **Failing tests first:** missing file → `[]`; every refusal names the root; a root inside a
-tmp vault refused; `~` expands; defaults applied; round trip of `load_roots` on a written
+tmp vault refused; `images: on` + `llm: off` refused; `~` expands; defaults applied
+(`images` off); round trip of `load_roots` on a written
 file.
 
 ---
@@ -129,7 +132,9 @@ file.
 - `walk.py`: `DEFAULT_IGNORES` per mode (spec §5–§7 lists; `.git node_modules .venv
   __pycache__ .DS_Store ~$* .tmp* .#* .icloud` plus per-root `ignore`); `walk_files(root)
   -> list[FileStat(rel, mtime, size)]` — `os.scandir` recursion, sorted, ignores applied on
-  names; `find_readme_folders(root, depth)` (T5); `sha256_file(path)`.
+  names; a directory holding `.artmind/vault.yaml` is skipped with its whole subtree and
+  counted for `warnings` (spec §3, 2026-12-13); `find_readme_folders(root, depth)` (T5);
+  `sha256_file(path)`.
 - `sidecar.py`: the yaml shape of spec §4 (`files`, `readmes`, `harvest`); `load(path)`
   (missing → empty sidecar); `classify(walked, sidecar) -> Classify` with
   `unchanged` (mtime+size equal), `touched` (differ, sha equal — update mtime only),
@@ -139,7 +144,8 @@ file.
 
 **Failing tests first:** unchanged → nothing to read (assert `sha256_file` not called);
 touched → sha read, description kept, mtime updated; changed/new/gone classifications; a
-file never read has no `sha256`; ignores applied; atomic save leaves no temp on failure.
+file never read has no `sha256`; ignores applied; a nested vault is skipped and counted;
+atomic save leaves no temp on failure.
 
 ---
 
@@ -148,10 +154,13 @@ file never read has no `sha256`; ignores applied; atomic save leaves no temp on 
 **Files:** new `artmind/index_lite/convert.py`, `describe.py`; new
 `test/test_index_lite_describe.py`.
 
-- `convert.py` (A2): `convert_for_description(path, tmp_dir) -> str | None` — text suffixes
-  read directly (bounded by the sample cap); convertible suffixes (`ingest.SUPPORTED_SUFFIXES`
-  minus `AUDIO_SUFFIXES` minus images) via `docling_render._docling_command` into `tmp_dir`,
-  body rendered, **no page check, no staging writes**; anything else → None. The tmp dir
+- `convert.py` (A2): `convert_for_description(path, tmp_dir, *, images: bool) -> str | None`
+  — text suffixes read directly (bounded by the sample cap); `DOCLING_SUFFIXES` (pdf, pptx,
+  docx) via `docling_render._docling_command` into `tmp_dir`, body rendered, **no page
+  check, no page repair, no staging writes**, and image description only when the root says
+  `images: on` (spec §5, decision 2026-12-13); `STRUCTURED_EXTENSIONS` (csv, xlsx, xlsm) as
+  sheet names + header row + first rows via openpyxl / csv, within the sample cap; image
+  files described only with `images: on`; anything else → None. The tmp dir
   lives under `paths.LOGS_DIR / "index-lite-tmp" / <run-id>` and is removed in `finally`
   (spec R3), including on failure — tested by making the LLM stub raise.
 - `describe.py`: `SAMPLE_CHARS = 4000` (`ARTMIND_INDEX_SAMPLE_CHARS`); `_describe_llm(model,
@@ -166,7 +175,10 @@ file never read has no `sha256`; ignores applied; atomic save leaves no temp on 
 **Failing tests first:** second run with unchanged content = zero LLM calls (cache hit);
 changed content = one call; prompt-version or model bump misses the cache; provider failure →
 name-only row + warning, run continues; conversion output deleted after the run (assert the
-tmp dir is gone, also on the failure path); audio and images → name-only; text file sampled
+tmp dir is gone, also on the failure path); audio → name-only; images → name-only and **no
+image-model call** with `images` off, one cached call each with `images: on`; xlsx → headers
+and first rows only; a directory holding `.artmind/vault.yaml` is skipped (T2's walk); text
+file sampled
 at the cap; `--maxFiles` deferral leaves the remainder for the next run and says so in
 `next`.
 

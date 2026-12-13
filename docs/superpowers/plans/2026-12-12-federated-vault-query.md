@@ -67,7 +67,12 @@ T4 docs, CLAUDE.md, full suite, live check     (last; needs the registry plan's 
 
 ---
 
-### T1. `_entry` port fallback — cross-vault queries stay warm
+> **Updated 2026-12-13** after a review against the code (spec decision log item 5): the
+> config-leak fix is already done (commit `7aac6b94`); T1 uses the vault's port whenever the
+> environment has none; T2's contract names the vault with `ARTMIND_VAULT=<path>` on every
+> call; new T1b adds the member-vault stub trace turn.
+
+### T1. `_entry` uses the vault's own port — cross-vault queries stay warm
 
 **Files:** `artmind/vault.py` (A1 reader); `artmind/_entry.py`; new
 `test/test_entry_port_fallback.py`; the existing `_entry` tests.
@@ -81,11 +86,13 @@ T4 docs, CLAUDE.md, full suite, live check     (last; needs the registry plan's 
   1. `ARTMIND_NO_PROXY=1` → in-process (unchanged, always wins).
   2. Env port (`ARTMIND_SERVE_PORT` or default): daemon alive **and** names our vault →
      proxy (unchanged — the plugin's path and hand-set test ports).
-  3. **New:** on guard mismatch or no daemon — resolve our vault (the same
+  3. **New:** whenever step 2 did not proxy — no env port set, no daemon on it, or a guard
+     mismatch (decision 2026-12-13: not only the mismatch) — resolve our vault (the same
      `resolve_vault()` the guard already uses; outside any vault there is nothing to fall
      back to), read `serve_port_from_config()`; when it names a port different from the one
      just tried and a daemon there answers `/health` naming our vault → proxy to it,
-     silently.
+     silently. With no env port set, step 2 still tries 8377 first (unchanged for a vault
+     on the default).
   4. Else in-process, with the existing stderr note when the mismatch was the cause
      (unchanged).
 - `_daemon_alive` gains an optional port argument (or is split into `daemon_on(port)` +
@@ -95,7 +102,10 @@ T4 docs, CLAUDE.md, full suite, live check     (last; needs the registry plan's 
 **Failing tests first:** the full precedence chain — NO_PROXY wins over everything; a
 matching env port proxies there and never reads config.env; a foreign env port plus a
 config port whose daemon matches → proxies to the **config** port (assert the proxy target);
-a foreign env port plus no config port → in-process with the note (today's behaviour); a
+a foreign env port plus no config port → in-process with the note (today's behaviour); **no
+env port, nothing on 8377, a config port whose daemon matches → proxies to the config port**;
+an inherited port named in `ARTMIND_CONFIG_KEYS` is dropped first and never tried (the
+2026-12-13 fix; `test/test_config_inheritance.py` covers the drop itself); a
 config port whose daemon names a different vault → in-process; outside any vault → unchanged
 (no config read, no crash); reader: missing file, missing var, malformed value, quotes,
 comments → None / the value.
@@ -106,11 +116,33 @@ no:cacheprovider` plus every existing `_entry` test file (find with
 
 ---
 
+### T1b. Member vaults record a stub turn (spec §7, decision 2026-12-13)
+
+**Files:** `artmind/traces/store.py` (the span writer); the master-side stamp
+(`artmind/webui/subagent_trace.py`) adds `ARTMIND_TRACE_ORIGIN=<master vault>` beside
+`ARTMIND_TRACE_ID`; `artmind/_entry.py` forwards it to `serve` like the trace id; new
+`test/test_traces_stub_turn.py`.
+
+- In the span insert's transaction: no `trace_turns` row for `trace_id` → insert one with
+  `source = 'federated'`, empty question, `started_at` = the span's `started_at`, and the
+  origin vault (a new nullable column, or the existing free-text field the schema offers —
+  read `trace_turns`' columns and pick the one that needs no migration if one fits).
+- A known trace id adds nothing; the master's own DB always has the row, so nothing changes
+  there.
+
+**Failing tests first:** first span under an unknown id creates exactly one turn; a second
+span adds none; a known id is untouched; `traces list` then shows the turn with
+`source: federated`; the stamp carries `ARTMIND_TRACE_ORIGIN` only for sub-agent calls.
+
+**Verify:** the new test file plus every `test/test_traces*.py`.
+
+---
+
 ### T2. `artmind-query` step 0 — the orchestration
 
 **Files:** `artmind/skills/artmind-query/SKILL.md` (one new section after the opening
 orient rule); new `artmind/skills/artmind-query/references/federated-subagent.md` (A3); new
-`artmind/opencode/agents/artmind-vault-reader.md` (the same contract as an opencode
+`artmind/opencode/agent/artmind-vault-reader.md` (the same contract as an opencode
 subagent definition — `mode: subagent`, `permissions` denying `edit`, a `steps` cap;
 seeded with the persona, spec §4.4).
 
@@ -118,7 +150,9 @@ seeded with the persona, spec §4.4).
   No other enlisted vault → proceed exactly as today, and say nothing about federation.
   Other enlisted vaults → spawn one sub-agent per vault, in parallel, each with the contract
   below; answer the local vault with the normal flow; then synthesize.
-- **The contract reference** (spec §4.2, verbatim shape): cd into the named vault; answer
+- **The contract reference** (spec §4.2, verbatim shape): start **every** artmind command
+  with `ARTMIND_VAULT=<path>` (a one-time `cd` does not survive Claude Code's cwd reset —
+  decision 2026-12-13); answer
   with the artmind-query flow unchanged; **read-only — query commands only**; return a short
   digest with every claim cited as (vault, document id, title), or exactly `nothing
   relevant`; do not pad. Plus the two operational lines: the sub-agent inherits full Bash
@@ -126,7 +160,7 @@ seeded with the persona, spec §4.4).
   reported as `nothing relevant (vault down)`, never retried into a wrong answer.
 - **Synthesis rules** (spec §4.3) in the master's section: side by side per vault; every
   citation names (vault, document); disagreement is reported, never blended; follow-ups use
-  the same `cd <vault> && artmind <query cmd>` pattern directly.
+  the same `ARTMIND_VAULT=<vault> artmind <query cmd>` pattern directly.
 - **The opencode path and the no-subagent fallback** (spec §4.4) as one paragraph in the
   same step 0: on opencode, launch the `artmind-vault-reader` subagent by name (its
   definition is seeded with the persona); where the runtime has
@@ -157,10 +191,9 @@ and a careful read of both files against spec §4.
 - Body = spec §5's three steps: `vault list --compact` (works from any cwd); per enlisted
   vault, sub-agents with the T2 contract where the host runtime supports them, else the
   in-line `--shape brief` pattern; cite (vault, document), report disagreement.
-- A header note: **delivery to a project folder is not this skill's problem** — the
-  mechanism is spec open point 2, shared with the baseline flow plan
-  (`docs/superpowers/plans/2026-12-12-work-baseline-flow.md`); resolve it there before
-  shipping either.
+- A header note: **delivery to a project folder is not this skill's problem** — it is
+  `artmind skills install` over the `audience: project` marker (spec §5), built by the
+  baseline flow plan's A2 (`docs/superpowers/plans/2026-12-12-work-baseline-flow.md`).
 
 **Verify:** the conventions test again; read against spec §5.
 
