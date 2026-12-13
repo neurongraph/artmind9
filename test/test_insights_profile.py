@@ -114,7 +114,10 @@ def test_anchor_inference_rules():
     asha = ent("p1", "PERSON", [f"2024-01-{d:02d}" for d in range(1, 11)], name="Asha", type="self")
     ben = ent("p2", "PERSON", ["2024-01-01"], name="Ben")
     cfg = parse_config({}, "demo")
-    assert infer_anchors([asha, ben], cfg, 10) == [{"_id": "p1", "name": "Asha", "rule": "type=self"}]
+    # `type: self` is no longer a rule (P8c): the narrator or day coverage picks the anchor
+    assert infer_anchors([asha, ben], cfg, 10) == [{"_id": "p1", "name": "Asha", "rule": "coverage"}]
+    selfs = [ent("p1", "PERSON", ["2024-01-01"], name="Asha", type="self"), ben]
+    assert infer_anchors(selfs, cfg, 10) == []
 
     asha_untyped = ent("p1", "PERSON", asha.days, name="Asha")
     assert infer_anchors([asha_untyped, ben], cfg, 10) == [{"_id": "p1", "name": "Asha", "rule": "coverage"}]

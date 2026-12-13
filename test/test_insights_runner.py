@@ -5,7 +5,9 @@ from _insights_helpers import FakeProjector
 from artmind.insights import runner, store
 from artmind.insights.model import InsightsError
 
-SCHEMA = {"entity_types": {"PERSON": {"kind": "recurrent", "type_examples": ["self", "friend"]}}}
+SCHEMA = {"entity_types": {
+    "PERSON": {"kind": "recurrent", "type_examples": ["self", "friend"]},
+    "OUTING": {"identity": "occasion", "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}}}}
 
 
 def _tables():
@@ -40,7 +42,7 @@ def refresh(**kw):
 def test_first_refresh_writes_a_snapshot(env):
     result = refresh()
     assert result["status"] == "written"
-    assert result["anchors"] == [{"_id": "me", "name": "Me", "rule": "type=self"}]
+    assert result["anchors"] == [{"_id": "me", "name": "Me", "rule": "coverage"}]
     run = store.load_latest("demo")
     assert run.as_of == "2024-06-10"
     assert {f.diff for f in run.findings} == {"new"}
@@ -208,7 +210,7 @@ def test_dependencies_for_phase_two_detectors():
     from artmind.insights.runner import DEPENDS, DETECTORS_VERSION
     assert DEPENDS["split_signal"] == {"same_as_candidates", "salience_trend", "outcome_lift"}
     assert DEPENDS["transitions"] == {"communities"}
-    assert DETECTORS_VERSION == 6
+    assert DETECTORS_VERSION == 7
 
 
 def test_entity_props_loaded_for_configured_blocks(env):

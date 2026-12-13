@@ -21,20 +21,15 @@ def _classes(ctx: RunContext) -> list[str]:
     wanted = ctx.config.detector("communities").get("classes")
     if wanted:
         return [c for c in wanted if c in ctx.profile.classes]
-    from artmind.schema_validate import declares_roles, role_classes
+    from artmind.schema_validate import role_classes
 
-    if declares_roles(ctx.schema or {}):
-        who = [c for c in role_classes(ctx.schema, "who") if c in ctx.profile.classes and len(ctx.members(c)) >= 3]
-        return who[:1]
-    recurrent = ctx.classes_of_kind("recurrent")
-    if "PERSON" in recurrent:  # legacy: removed in P8
-        return ["PERSON"]
-    return sorted(recurrent, key=lambda c: (-len(ctx.members(c)), c))[:1]
+    who = [c for c in role_classes(ctx.schema or {}, "who") if c in ctx.profile.classes and len(ctx.members(c)) >= 3]
+    return who[:1]
 
 
 def _plan(ctx: RunContext):
     classes = [c for c in _classes(ctx) if len(ctx.members(c)) >= 3]
-    return classes or Skip("no class with >= 3 entities above the evidence floor")
+    return classes or Skip("no `who` role class with >= 3 entities above the evidence floor")
 
 
 def _run(ctx: RunContext, cls: str) -> list[Finding]:

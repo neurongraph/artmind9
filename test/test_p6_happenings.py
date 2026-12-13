@@ -36,20 +36,25 @@ def _patch(monkeypatch, schema):
     return rec
 
 
-def test_roles_schema_reads_role_edges_with_open_mode_fallback(monkeypatch):
+def _assert_roles_only(cypher, params):
+    assert "r.role = 'who'" in cypher and "r.role = 'where'" in cypher
+    assert "r.role IS NULL" not in cypher
+    assert "$people" not in cypher and "$places" not in cypher
+    assert "people" not in params and "places" not in params
+
+
+def test_roles_schema_reads_role_edges_only(monkeypatch):
     rec = _patch(monkeypatch, ROLES)
     gq.happenings(["pj"], "tennis")
     (cypher, params), = rec.queries_containing("entity_name_ft")
-    assert "r.role = 'who'" in cypher and "r.role = 'where'" in cypher
-    assert "r.role = 'who' OR (r.role IS NULL" in cypher
+    _assert_roles_only(cypher, params)
 
 
-def test_legacy_schema_keeps_class_lists(monkeypatch):
+def test_legacy_schema_reads_roles_only_too(monkeypatch):
     rec = _patch(monkeypatch, LEGACY)
     gq.happenings(["pj"], "tennis")
     (cypher, params), = rec.queries_containing("entity_name_ft")
-    assert "n.entity_class IN $people" in cypher
-    assert params["people"] == ["PERSON"] and params["places"] == ["PLACE"]
+    _assert_roles_only(cypher, params)
 
 
 def test_default_is_stated_and_inferred_lifts_the_filters(monkeypatch):
@@ -78,7 +83,7 @@ def test_cli_flag_reaches_the_query_and_brief_keeps_derivation(monkeypatch):
     assert out["inferred"] is True and out["rows"][0]["derivation"] == "inferred"
 
 
-def test_mixed_domains_use_a_per_edge_fallback_with_class_lists(monkeypatch):
+def test_mixed_domains_read_roles_only(monkeypatch):
     schemas = {"roled": ROLES, "old": LEGACY}
     monkeypatch.setattr("artmind.temporal.load_schema", lambda d, **kw: schemas[d])
     monkeypatch.setattr("artmind.schema_validate.family_schema", lambda d, **kw: schemas[d])
@@ -87,17 +92,7 @@ def test_mixed_domains_use_a_per_edge_fallback_with_class_lists(monkeypatch):
     monkeypatch.setattr("artmind.temporal.load_schema", lambda d, **kw: schemas[d])
     gq.happenings(["roled", "old"], "tennis")
     (cypher, params), = rec.queries_containing("entity_name_ft")
-    assert "(r.role = 'who' OR (r.role IS NULL AND n.entity_class IN $people))" in cypher
-    assert "(r.role = 'where' OR (r.role IS NULL AND n.entity_class IN $places))" in cypher
-    assert params["people"] == ["PERSON"] and params["places"] == ["PLACE"]
-
-
-def test_roles_schema_also_falls_back_for_open_mode_edges(monkeypatch):
-    rec = _patch(monkeypatch, ROLES)
-    gq.happenings(["pj"], "tennis")
-    (cypher, params), = rec.queries_containing("entity_name_ft")
-    assert "r.role IS NULL AND n.entity_class IN $people" in cypher
-    assert params["people"] == ["PERSON"]
+    _assert_roles_only(cypher, params)
 
 
 def test_with_filter_applies_the_stated_predicate(monkeypatch):

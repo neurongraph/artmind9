@@ -29,7 +29,7 @@ from artmind.insights import graphs
 from artmind.insights.detectors import Detector, RunContext, Skip, subject
 from artmind.insights.model import Finding
 from artmind.insights.stats import days_between, levenshtein
-from artmind.schema_validate import declares_roles, identity_tools_apply, role_classes
+from artmind.schema_validate import identity_tools_apply, role_classes
 
 #: Relations to the anchor that say who someone is; two different ones mean two people.
 KIN_RELATIONS = frozenset({"spouse_of", "partner_of", "sibling_of", "parent_of", "child_of"})
@@ -208,10 +208,7 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
     rows = ctx.members(cls, floor=cfg.get("min_days", 1))
     by_id = {e._id: e for e in rows}
     props = [p for p in sorted(ctx.profile.classes[cls].properties) if p.startswith("relationship_to")]
-    if declares_roles(ctx.schema or {}):
-        kinship_ok = cls in role_classes(ctx.schema, "who") or bool(props)
-    else:
-        kinship_ok = cls == "PERSON" or bool(props)  # legacy: removed in P8
+    kinship_ok = cls in role_classes(ctx.schema or {}, "who") or bool(props)
     occasion = ctx.identity(cls) == "occasion"
     pairs = (_same_date_pairs if occasion else candidate_pairs)(
         rows, load_alias_groups(ctx.config), max_dist, kinship_ok, vocabulary_alias_groups(ctx.domain, cls))

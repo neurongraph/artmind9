@@ -2598,9 +2598,6 @@ def timeline(
     }
 
 
-#: Participant / place classes one hop from a happening, kept when the schema declares them.
-HAPPENING_PEOPLE_CLASSES = ("PERSON",)  # legacy: removed in P8
-HAPPENING_PLACE_CLASSES = ("LOCATION", "PLACE")  # legacy: removed in P8
 #: Names / ids a full happening row lists at most per list (distinct, sorted).
 _HAPPENING_LIST_CAP = 20
 #: Full-text hits read from `entity_name_ft`; at this many the rows may be incomplete.
@@ -2709,10 +2706,8 @@ def happenings(
     if not required:
         raise ValueError("--match contains no searchable text")
     occasion: set[str] = set()
-    declared: set[str] = set()
     for domain in domains:
         schema = family_schema(domain)  # a family root carries its children's classes
-        declared.update((schema.get("entity_types") or {}) if isinstance(schema, dict) else {})
         for cls in classes_with_identity(schema, "occasion"):
             try:
                 occasion.add(normalize_entity_class(cls))
@@ -2737,12 +2732,10 @@ def happenings(
         "from_": from_, "to": to, "withId": with_id, "limit": limit, "width": 7 if by == "month" else 4,
         "inferred": inferred,
     }
-    # Per edge: a role wins; an edge with no role (open mode, an older domain, a schema
-    # that declares none) falls back to the class lists. A call may span both kinds of domain.
-    params["people"] = [c for c in HAPPENING_PEOPLE_CLASSES if c in declared]  # legacy: removed in P8
-    params["places"] = [c for c in HAPPENING_PLACE_CLASSES if c in declared]  # legacy: removed in P8
-    people_where = "(r.role = 'who' OR (r.role IS NULL AND n.entity_class IN $people))"  # legacy: removed in P8
-    places_where = "(r.role = 'where' OR (r.role IS NULL AND n.entity_class IN $places))"  # legacy: removed in P8
+    # Participants and places are read from the edge's role only; an edge with no role (a v1
+    # graph) lists nobody (the pre-contract class-name guess was removed in P8c).
+    people_where = "r.role = 'who'"
+    places_where = "r.role = 'where'"
     cypher = _HAPPENINGS.format(people_where=people_where, places_where=places_where,
                                 stated_e=stated_predicate("e"), stated_r=stated_predicate("r"),
                                 scope_h=domain_predicate("h"), scope_e=domain_predicate("e"),

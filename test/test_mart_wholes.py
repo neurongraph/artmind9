@@ -3,7 +3,7 @@ from artmind.mart.declaration import MartDeclaration, PersonDim, PlaceDim, TypeD
 
 
 def decl(**w):
-    return MartDeclaration("j", 1, "Home", ["EVENT"], ["EVENT"], False, PersonDim(), PlaceDim(),
+    return MartDeclaration("j", 1, "Home", ["EVENT"], ["EVENT"], False, PersonDim("PERSON"), PlaceDim("LOCATION"),
                            TypeDim(["EVENT"], "type", {"trip": ["outing"], "health": ["illness"], "ritual": ["rite"]}),
                            w, {})
 

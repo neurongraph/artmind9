@@ -7,6 +7,7 @@ import paths
 from _insights_helpers import FakeProjector, ent, make_ctx
 from artmind.insights import runner
 from artmind.insights.config import parse_config
+from artmind.insights.detectors import Skip
 from artmind.insights.detectors.communities import COMMUNITIES
 from artmind.insights.detectors.same_as import SAME_AS_CANDIDATES, vocabulary_alias_groups
 from artmind.insights.detectors.transitions import TRANSITIONS
@@ -58,12 +59,13 @@ def test_narrator_is_the_anchor_and_config_wins():
     assert infer_anchors(rows, parse_config({"anchors": ["ben"]}, "demo"), 10, narrator)[0]["rule"] == "config"
 
 
-def test_narrator_beats_type_self_and_absent_narrator_keeps_legacy():
+def test_narrator_beats_type_self_and_absent_narrator_ignores_type_self():
     rows = [ent("a", "PERSON", DAYS, name="Rowan Vale"), ent("b", "PERSON", DAYS, name="Me", type="self")]
     cfg = parse_config({}, "demo")
     narrator = {"entity_class": "PERSON", "name": "Rowan Vale", "aliases": []}
     assert infer_anchors(rows, cfg, 10, narrator)[0]["_id"] == "a"
-    assert infer_anchors(rows, cfg, 10, None) == [{"_id": "b", "name": "Me", "rule": "type=self"}]
+    # no narrator: `type: self` is not a rule any more (P8c); day coverage decides
+    assert [a["rule"] for a in infer_anchors(rows, cfg, 10, None)] == ["coverage", "coverage"]
 
 
 def test_narrator_matching_two_entities_falls_through():
@@ -101,10 +103,12 @@ def test_verbs_are_ignored_when_the_schema_declares_a_transition_family():
     assert not any(e["kind"] == "explicit" for f in TRANSITIONS.run(ctx, "anchor") for e in f.card["events"])
 
 
-def test_verbs_remain_the_fallback_without_a_family():
-    from test_insights_transitions import ctx_for
-    found = TRANSITIONS.run(ctx_for(), "anchor")
-    assert any(e["label"] == "left Acme" for f in found for e in f.card["events"])
+def test_no_family_means_no_explicit_events():
+    from test_insights_transitions import rel
+    ents = [ent("me", "ATTENDEE", DAYS, name="Me"), ent("org", "ORGANIZATION", DAYS, name="Acme")]
+    ctx = make_ctx(ents, anchors={"me"}, anchor_relations=[rel("LEFT", "org", "Acme", "ORGANIZATION", ["2023-03-03"])])
+    found = TRANSITIONS.run(ctx, "anchor")
+    assert not any(e["kind"] == "explicit" for f in found for e in f.card["events"])
 
 
 def test_anchor_occasions_query_and_params():
@@ -131,9 +135,19 @@ def test_communities_use_the_who_role_class():
     assert COMMUNITIES.plan(ctx) == ["ATTENDEE"]
 
 
-def test_communities_legacy_person_without_roles():
+ROLELESS = {"entity_types": {"PERSON": {"kind": "recurrent"}, "LOCATION": {"kind": "recurrent"}}}
+
+
+def test_communities_skips_a_schema_without_roles():
     ents = [ent(f"a{i}", "PERSON", DAYS, name=f"A{i}") for i in range(4)]
-    assert COMMUNITIES.plan(make_ctx(ents)) == ["PERSON"]
+    plan = COMMUNITIES.plan(make_ctx(ents, schema=ROLELESS))
+    assert isinstance(plan, Skip) and "`who` role class" in plan.reason
+
+
+def test_same_as_kinship_needs_a_who_class_not_the_name_person():
+    ents = [ent("a", "PERSON", DAYS[:4], name="Pop"), ent("b", "PERSON", DAYS[4:8], name="Papa")]
+    ctx = make_ctx(ents, schema=ROLELESS, docs_per_period={"2023": 100})
+    assert SAME_AS_CANDIDATES.run(ctx, "PERSON") == []
 
 
 def test_same_as_skips_part_classes_and_kinship_follows_who():
@@ -150,7 +164,7 @@ def test_shared_context_classes():
     ents = [ent("a", "ATTENDEE", DAYS), ent("v", "VENUE", DAYS), ent("g", "GADGET", DAYS), ent("i", "ITEM", DAYS)]
     ctx = make_ctx(ents, schema=SCHEMA)
     assert shared_context_classes(ctx) == {"VENUE", "GADGET"}
-    assert shared_context_classes(make_ctx(ents)) == {"ORGANIZATION", "LOCATION"}
+    assert shared_context_classes(make_ctx(ents, schema={"entity_types": {"ORGANIZATION": {}, "LOCATION": {}}})) == set()
 
 
 # ── parts, HAS_MEMBER, stated ─────────────────────────────────────────────────

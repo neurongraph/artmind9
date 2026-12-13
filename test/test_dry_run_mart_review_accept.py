@@ -12,7 +12,7 @@ from artmind.mart.declaration import MartDeclaration, PersonDim, PlaceDim, TypeD
 
 
 def _decl():
-    return MartDeclaration("j", 1, None, [], [], False, PersonDim(), PlaceDim(), TypeDim(), {}, {})
+    return MartDeclaration("j", 1, None, [], [], False, PersonDim("PERSON"), PlaceDim("LOCATION"), TypeDim(), {}, {})
 
 
 def _setup(monkeypatch, tmp_path):

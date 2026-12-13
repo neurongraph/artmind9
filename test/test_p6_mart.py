@@ -22,8 +22,8 @@ def _schema(extra_who=False):
 
 
 def _decl(**kw):
-    return MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, kw.get("person", PersonDim()),
-                           kw.get("place", PlaceDim()), TypeDim(["EVENT"], "type", {}), {}, {})
+    return MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, kw.get("person", PersonDim("PERSON")),
+                           kw.get("place", PlaceDim("LOCATION")), TypeDim(["EVENT"], "type", {}), {}, {})
 
 
 # --- dimension classes ----------------------------------------------------------------------------------
@@ -46,19 +46,29 @@ def test_several_who_classes_is_a_validate_error_naming_them():
     assert any("GROUP" in e and "PERSON" in e and "class:" in e for e in errors)
 
 
-def test_no_where_class_keeps_legacy_default_with_a_warning():
+def test_no_where_class_and_no_explicit_class_is_an_error():
     s = _schema()
     del s["entity_types"]["EVENT"]["relates_to"]
-    d = resolve_from_schema(_decl(), s, person_given=False, place_given=False)
-    assert d.place.entity_class == "LOCATION"
-    assert any("where" in w for w in d.dimension_warnings)
+    d = resolve_from_schema(_decl(person=PersonDim(), place=PlaceDim()), s, person_given=False, place_given=False)
+    assert d.place.entity_class == ""
+    assert any("`where` role class" in e and "class:" in e for e in d.dimension_errors)
+    assert d.person.entity_class == "PERSON" and len(d.dimension_errors) == 1
+    errors, _ = validate_declaration(d, s)
+    assert [e for e in errors if "dimensions.place.class" in e] == [e for e in d.dimension_errors if "place" in e]
 
 
-def test_a_schema_without_roles_changes_nothing():
+def test_a_schema_without_roles_takes_no_default_class():
     s = {"entity_types": {"EVENT": {"relates_to": {"PERSON": ["WITH"]}}, "PERSON": {}, "LOCATION": {}}}
-    d = resolve_from_schema(_decl(), s, person_given=False, place_given=False)
+    d = resolve_from_schema(_decl(person=PersonDim(), place=PlaceDim()), s, person_given=False, place_given=False)
+    assert (d.person.entity_class, d.place.entity_class) == ("", "")
+    assert len(d.dimension_errors) == 2
+
+
+def test_a_schema_without_roles_keeps_an_explicit_class():
+    s = {"entity_types": {"EVENT": {"relates_to": {"PERSON": ["WITH"]}}, "PERSON": {}, "LOCATION": {}}}
+    d = resolve_from_schema(_decl(), s, person_given=True, place_given=True)
     assert (d.person.entity_class, d.place.entity_class) == ("PERSON", "LOCATION")
-    assert d.dimension_errors == [] and d.dimension_warnings == []
+    assert d.dimension_errors == []
 
 
 # --- links ------------------------------------------------------------------------------------------------
@@ -79,16 +89,17 @@ def test_a_role_edge_to_the_wrong_dimension_does_not_link():
     assert out == []
 
 
-def test_a_roleless_edge_keeps_its_rel_type_as_role():
+def test_a_roleless_edge_is_not_linked_by_its_member_class():
     out = links.link_all([], [_edge("PERSON", "WITH")], {}, PersonDim("PERSON"), PlaceDim("PLACE"), {})
-    assert [(r["member_key"], r["role"]) for r in out] == [("m1", "WITH")]
+    assert out == []
 
 
-def test_a_schema_declared_has_member_links_like_any_relationship():
+def test_a_schema_declared_has_member_with_a_role_links_like_any_relationship():
     # only part classes keep a part list's HAS_MEMBER out (the Cypher's $partClasses); an org unit's
-    # declared HAS_MEMBER to a person is a real membership
-    out = links.link_all([], [_edge("PERSON", "HAS_MEMBER", key="m2")], {}, PersonDim("PERSON"), PlaceDim("PLACE"), {})
-    assert [(r["member_key"], r["role"]) for r in out] == [("m2", "HAS_MEMBER")]
+    # declared HAS_MEMBER to a person with a `who` role is a real membership
+    out = links.link_all([], [_edge("PERSON", "HAS_MEMBER", "who", key="m2")], {}, PersonDim("PERSON"),
+                         PlaceDim("PLACE"), {})
+    assert [(r["member_key"], r["role"]) for r in out] == [("m2", "who")]
 
 
 def test_a_link_carries_its_derivation():

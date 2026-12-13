@@ -1,15 +1,15 @@
 from artmind.mart import tables
 from artmind.mart.declaration import MartDeclaration, PersonDim, PlaceDim, TypeDim
 
-DECL = MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, PersonDim(), PlaceDim(),
+DECL = MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, PersonDim("PERSON"), PlaceDim("LOCATION"),
                        TypeDim(["EVENT"], "type", {"trip": ["outing"]}), {}, {})
 HAPPEN = [{"key": "e1", "name": "Outing", "class": "EVENT", "date": "2025-03-02", "type": "outing", "outcome": None,
            "participants": ["A"], "obs": ["o1"], "chunks": ["c1"], "docs": ["d1"], "first": "2025-03-02",
            "last": "2025-03-02"}]
 MENTION = [{"id": "o1", "entity_key": "e1", "class": "EVENT", "date": "2025-03-02", "type": "outing",
             "doc_id": "d1", "chunk_id": "c1", "sentence": "We went out."}]
-BRIDGE = [{"fact_key": "e1", "member_key": "p1", "member_class": "PERSON", "role": "PARTICIPATES_IN"},
-          {"fact_key": "e1", "member_key": "l1", "member_class": "LOCATION", "role": "OCCURS_AT"}]
+BRIDGE = [{"fact_key": "e1", "member_key": "p1", "member_class": "PERSON", "role": "PARTICIPATES_IN", "edge_role": "who"},
+          {"fact_key": "e1", "member_key": "l1", "member_class": "LOCATION", "role": "OCCURS_AT", "edge_role": "where"}]
 RECORDS = {("place", "l1"): {"levels": {"venue": "Park", "city": "Elsewhere", "country": "C"}},
            ("person", "p1"): {"levels": {"group": "family", "relation": "child"}},
            ("type", "type:outing"): {"levels": {"family": "trip"}}}
@@ -24,7 +24,7 @@ def test_assemble_all_tables():
     assert fh["type_family"] == "trip" and fh["place_key"] == "l1" and fh["home_away"] == "away"
     assert fh["observation_ids"] == ["o1"] and fh["chunk_ids"] == ["c1"]
     assert t["fact_mention"][0]["entity_key"] == "e1" and t["fact_mention"][0]["home_away"] == "away"
-    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "participates_in",
+    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "who",
                                    "derivation": "stated"}]
     assert t["dim_place"][0]["country"] == "C" and t["dim_person"][0]["group"] == "family"
     assert t["dim_time"][0] == {"date": "2025-03-02", "week": "2025-W09", "month": "2025-03", "quarter": "2025-Q1",
@@ -36,8 +36,8 @@ def test_assemble_all_tables():
 
 
 def _links_decl(**place_kw):
-    return MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, PersonDim(),
-                           PlaceDim(**place_kw), TypeDim(["EVENT"], "type", {"trip": ["outing"]}), {}, {})
+    return MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, PersonDim("PERSON"),
+                           PlaceDim("LOCATION", **place_kw), TypeDim(["EVENT"], "type", {"trip": ["outing"]}), {}, {})
 
 
 def _no_edge_happening(**dim_props):
@@ -63,7 +63,7 @@ def test_the_edge_place_stays_the_fact_place_and_properties_add_bridge_rows():
     t = tables.assemble(_links_decl(from_properties={"EVENT": ["location"]}), _no_edge_happening(location="Lake Inn"),
                         MENTION, edge, RECORDS, PERIODS, members=PLACE_MEMBERS)
     assert t["fact_happening"][0]["place_key"] == "l1"
-    assert [(b["place_key"], b["role"]) for b in t["bridge_place"]] == [("l1", "occurs_at"), ("l2", "property:location")]
+    assert [(b["place_key"], b["role"]) for b in t["bridge_place"]] == [("l1", "where"), ("l2", "property:location")]
 
 
 def test_same_chunk_places_only_when_declared():
@@ -81,7 +81,7 @@ def test_old_declarations_keep_todays_bridges():
     t = tables.assemble(DECL, HAPPEN, MENTION, BRIDGE, RECORDS, PERIODS,
                         members={"PERSON": [{"key": "p1", "props": {"name": "A"}}],
                                  "LOCATION": [{"key": "l1", "props": {"name": "Park"}}]})
-    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "participates_in",
+    assert t["bridge_person"] == [{"entity_key": "e1", "person_key": "p1", "role": "who",
                                    "derivation": "stated"}]
-    assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "occurs_at",
+    assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "where",
                                  "derivation": "stated"}]

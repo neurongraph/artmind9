@@ -103,12 +103,12 @@ def narrate_findings(findings, *, previous, ctx, llm: LLM, top: int) -> dict:
 
 def shared_context_classes(ctx) -> set[str]:
     """Classes whose entities a circle shares: the `where` role classes plus name classes that are
-    neither `who` nor part classes; the fixed pair for a schema that declares no roles."""
+    neither `who` nor part classes; nothing for a schema that declares no roles."""
     from artmind.schema_validate import class_identity, declares_roles, identity_tools_apply, role_classes
 
     schema = ctx.schema or {}
     if not declares_roles(schema):
-        return {"ORGANIZATION", "LOCATION"}  # legacy: removed in P8
+        return set()
     who = set(role_classes(schema, "who"))
     named = {c for c in ctx.profile.classes
              if class_identity(schema, c) == "name" and c not in who and identity_tools_apply(schema, c)}

@@ -14,7 +14,7 @@ from artmind.mart.declaration import MartDeclaration, PersonDim, PlaceDim, TypeD
 def _setup(monkeypatch, tmp_path):
     monkeypatch.setattr(paths, "CURATION_DIR", tmp_path)
     monkeypatch.setattr(curation_records, "curation_dir", lambda: tmp_path)
-    decl = MartDeclaration("j", 1, None, [], [], False, PersonDim(), PlaceDim(), TypeDim(), {}, {})
+    decl = MartDeclaration("j", 1, None, [], [], False, PersonDim("PERSON"), PlaceDim("LOCATION"), TypeDim(), {}, {})
     monkeypatch.setattr(mart_cli, "_declaration", lambda d: decl)
     return records.put_dimension("j", "place", "x|LOCATION|j", {"city": "A"}, source="llm", confidence=0.5,
                                  status="proposed")

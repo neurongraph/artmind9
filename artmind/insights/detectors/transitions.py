@@ -1,7 +1,7 @@
 """transitions: moments when the anchor's life changed (spec §6.6).
 
 Three sources:
-- explicit transition verbs on the anchor's relations (joined, left, moved_to, ...);
+- occasions of the schema's `transition` family types the anchor took part in;
 - a change in the dominant target of one of the anchor's relations between periods;
 - a sharp jump in a circle's share of mentions (from communities' share findings).
 
@@ -23,11 +23,6 @@ from artmind.schema_validate import family_classes_types, type_key
 #: The schema family whose types are life changes (spec 2026-12-10 §7.5, §9.4).
 TRANSITION_FAMILY = "transition"
 
-TRANSITION_VERBS = frozenset({
-    "JOINED", "LEFT", "QUIT", "STARTED", "RESUMED", "STOPPED", "MOVED_TO", "MOVED_FROM",
-    "MARRIED_TO", "DIVORCED", "ENROLLED_IN", "GRADUATED_FROM", "RETIRED_FROM", "PROMOTED_TO",
-})
-
 
 def _plan(ctx: RunContext):
     if not ctx.anchors:
@@ -42,10 +37,6 @@ def _plan(ctx: RunContext):
 def _classes(ctx: RunContext) -> set[str]:
     block = ctx.config.block("transitions") or {}
     return set(block.get("classes") or ctx.classes_of_kind("recurrent"))
-
-
-def _verbs(ctx: RunContext) -> frozenset[str]:
-    return TRANSITION_VERBS | set((ctx.config.block("transitions") or {}).get("extra_verbs", []))
 
 
 def transition_family_types(schema: dict) -> dict[str, set[str]]:
@@ -67,20 +58,13 @@ def _slug(label: str) -> str:
     return re.sub(r"[^a-z0-9]", "_", label.lower())[:40]
 
 
-def _explicit(ctx: RunContext, classes: set[str], verbs: frozenset[str]) -> list[dict]:
-    return [
-        {"date": r["days"][0], "kind": "explicit", "label": f"{r['rel'].lower()} {r['name']}", "_id": r["_id"]}
-        for r in ctx.anchor_relations if r["rel"] in verbs and r["cls"] in classes and r["days"]
-    ]
-
-
-def _dominance(ctx: RunContext, classes: set[str], cfg: dict, verbs: frozenset[str]) -> list[dict]:
+def _dominance(ctx: RunContext, classes: set[str], cfg: dict) -> list[dict]:
     min_days, min_share = cfg.get("dominance_min_days", 3), cfg.get("dominance_share", 0.4)
     margin, max_gap = cfg.get("dominance_margin", 1.5), cfg.get("max_gap_periods", 2)
     period, periods = ctx.config.period, ctx.scored_periods()
     by_rel: dict[str, list[dict]] = defaultdict(list)
     for r in ctx.anchor_relations:
-        if r["cls"] in classes and r["days"] and r["rel"] not in verbs:
+        if r["cls"] in classes and r["days"]:
             by_rel[r["rel"]].append(r)
     events = []
     for rel, rows in sorted(by_rel.items()):
@@ -130,11 +114,10 @@ def _circle_shifts(ctx: RunContext, cfg: dict) -> list[dict]:
 def _run(ctx: RunContext, _target: str) -> list[Finding]:
     cfg = ctx.config.detector("transitions")
     classes = _classes(ctx)
-    verbs = _verbs(ctx)
     family = transition_family_types(ctx.schema)
-    # legacy: removed in P8 -- the verb list reads explicit events only when no `transition` family is declared
-    explicit = _family_explicit(ctx, family) if family else _explicit(ctx, classes, verbs)
-    events = explicit + _dominance(ctx, classes, cfg, verbs) + _circle_shifts(ctx, cfg)
+    # explicit events come from the `transition` family only; a schema declaring none has none (P8c)
+    explicit = _family_explicit(ctx, family) if family else []
+    events = explicit + _dominance(ctx, classes, cfg) + _circle_shifts(ctx, cfg)
     events.sort(key=lambda e: (e["date"], e["kind"], e["label"]))
     groups: list[list[dict]] = []
     for e in events:

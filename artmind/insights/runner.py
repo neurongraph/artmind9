@@ -106,7 +106,7 @@ def _trim(findings: list[Finding], max_per_detector: int) -> list[Finding]:
 
 
 # Bump when detector logic changes; config and aliases.yaml edits are already in the fingerprint.
-DETECTORS_VERSION = 6  # 6: a relation to the anchor read from the relationship (P8b)
+DETECTORS_VERSION = 7  # 7: no class-name or verb-list fallbacks, roles and families only (P8c); 6: a relation to the anchor read from the relationship (P8b)
 # A selected detector that reads another's output (brokers read communities' circles).
 DEPENDS = {
     "brokers": {"communities"},

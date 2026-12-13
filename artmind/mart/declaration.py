@@ -14,7 +14,7 @@ class MartDeclarationError(ValueError):
 
 @dataclass
 class PersonDim:
-    entity_class: str = "PERSON"  # legacy: removed in P8 (default for a schema that declares no roles)
+    entity_class: str = ""  # the schema's `who` role class, or the declaration's `class:`
     seed_property: str | None = None
     words: str | None = None
     collectives: dict[str, list[str]] = field(default_factory=dict)  # "children" -> [person names]
@@ -26,7 +26,7 @@ class PersonDim:
 
 @dataclass
 class PlaceDim:
-    entity_class: str = "LOCATION"  # legacy: removed in P8 (default for a schema that declares no roles)
+    entity_class: str = ""  # the schema's `where` role class, or the declaration's `class:`
     seed_property: str | None = None
     seed_edges: list[str] = field(default_factory=list)
     from_properties: dict[str, list[str]] = field(default_factory=dict)
@@ -106,10 +106,9 @@ def _from_properties(dim: dict) -> dict[str, list[str]]:
 def resolve_from_schema(decl: MartDeclaration, schema: dict, person_given: bool = True,
                         place_given: bool = True) -> MartDeclaration:
     """Fill what the schema declares (P6 spec §9.1): a dimension whose `class:` the declaration omits takes the
-    schema's `who` / `where` role class (one: it; several: an error naming them; none: the legacy default with
-    a warning), and the type families the schema's `types:` maps declare. A schema declaring no roles changes
-    nothing. Pure; mutates and returns `decl`."""
-    from artmind.schema_validate import class_types, declares_roles, role_classes, type_key, type_family
+    schema's `who` / `where` role class (one: it; several or none: an error, naming them or asking for
+    `class:`), and the type families the schema's `types:` maps declare. Pure; mutates and returns `decl`."""
+    from artmind.schema_validate import class_types, role_classes, type_key, type_family
 
     types = (schema or {}).get("entity_types") if isinstance(schema, dict) else None
     types = types if isinstance(types, dict) else {}
@@ -119,8 +118,6 @@ def resolve_from_schema(decl: MartDeclaration, schema: dict, person_given: bool 
         if fams:
             decl.schema_families[cls] = fams
     decl.dimension_errors, decl.dimension_warnings = [], []
-    if not declares_roles(schema):
-        return decl  # legacy: removed in P8
     for label, dim, given, role in (("person", decl.person, person_given, "who"),
                                     ("place", decl.place, place_given, "where")):
         if given:
@@ -133,8 +130,9 @@ def resolve_from_schema(decl: MartDeclaration, schema: dict, person_given: bool 
                 f"dimensions.{label}.class: the schema has several `{role}` role classes ({', '.join(found)}); "
                 f"name one with `class:`")
         else:
-            decl.dimension_warnings.append(
-                f"dimensions.{label}.class: the schema declares no `{role}` role class; using {dim.entity_class}")  # legacy: removed in P8
+            decl.dimension_errors.append(
+                f"dimensions.{label}.class: the schema declares no `{role}` role class; "
+                f"name one with `class:`")
     return decl
 
 
@@ -168,10 +166,10 @@ def load_declaration(domain: str) -> MartDeclaration | None:
         home_city=(data.get("home") or {}).get("city"),
         happening_classes=list(facts.get("happening") or []), mention_classes=list(facts.get("mention") or []),
         calendar=bool((dims.get("time") or {}).get("calendar")),
-        person=PersonDim(person.get("class", "PERSON"), (person.get("seed") or {}).get("property"), person.get("words"),
+        person=PersonDim(person.get("class", ""), (person.get("seed") or {}).get("property"), person.get("words"),
                          {str(k).lower(): list(v or []) for k, v in (person.get("collectives") or {}).items()},
                          _from_properties(person), bool(person.get("same_chunk"))),
-        place=PlaceDim(place.get("class", "LOCATION"), (place.get("seed") or {}).get("property"),
+        place=PlaceDim(place.get("class", ""), (place.get("seed") or {}).get("property"),
                        list((place.get("seed") or {}).get("edges") or []),
                        _from_properties(place), bool(place.get("same_chunk"))),
         type=TypeDim(list(typ.get("classes") or []), typ.get("property", "type"),
@@ -200,7 +198,7 @@ def validate_declaration(decl: MartDeclaration, schema: dict) -> tuple[list[str]
                 errors.append(f"{label}: class {c!r} is not in the domain schema")
     for label, c in (("dimensions.person.class", decl.person.entity_class),
                      ("dimensions.place.class", decl.place.entity_class)):
-        if c not in classes:
+        if c and c not in classes:  # an empty class is reported by `dimension_errors`
             errors.append(f"{label}: class {c!r} is not in the domain schema")
     errors.extend(decl.dimension_errors)
     warnings.extend(decl.dimension_warnings)

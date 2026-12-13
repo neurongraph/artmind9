@@ -34,7 +34,14 @@ def make_ctx(entities, *, schema=None, effective=None, docs_per_period=None, con
 
     # Without a schema every class reads as recurrent, so it declares them so: identity
     # (`RunContext.identity`) then reads `name`, as `summarise_class` reads `recurrent`.
-    schema = schema or {"entity_types": {c: {"kind": "recurrent"} for c in sorted({e.cls for e in entities})}}
+    # Roles are declared too: readers take people / places from them only (P8c). A synthetic
+    # occasion class points `who` at PERSON and `where` at ORGANIZATION / LOCATION.
+    schema = schema or {"entity_types": {
+        **{c: {"kind": "recurrent"} for c in sorted({e.cls for e in entities})},
+        "_OCCASION": {"identity": "occasion", "relates_to": {
+            "PERSON": [{"name": "ATTENDED", "role": "who"}],
+            "ORGANIZATION": [{"name": "HELD_AT", "role": "where"}],
+            "LOCATION": [{"name": "HELD_AT", "role": "where"}]}}}}
     decl = schema.get("entity_types") or {}
     classes = {}
     for cls in sorted({e.cls for e in entities} | set(properties or {})):

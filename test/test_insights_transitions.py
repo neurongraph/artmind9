@@ -11,14 +11,24 @@ def rel(rel, _id, name, cls, days, type=None):
     return {"rel": rel, "_id": _id, "name": name, "cls": cls, "type": type, "days": tuple(days)}
 
 
+#: The schema's `transition` family: explicit changes are its occasions (no verb list since P8c).
+SCHEMA = {"entity_types": {
+    "PERSON": {"kind": "recurrent"}, "ORGANIZATION": {"kind": "recurrent"}, "ACTIVITY": {"kind": "recurrent"},
+    "MILESTONE": {"identity": "occasion",
+                  "types": {"left": {"family": "transition"}, "joined": {"family": "transition"}},
+                  "relates_to": {"PERSON": [{"name": "INVOLVES", "role": "who"}]}}}}
+
+
+def occ(_id, name, type, date):
+    return {"_id": _id, "name": name, "cls": "MILESTONE", "type": type, "date": date}
+
+
 def world():
     ents = [ent("me", "PERSON", A_DAYS + B_DAYS, name="Me", type="self"),
             ent("orgA", "ORGANIZATION", A_DAYS, name="Acme"), ent("orgB", "ORGANIZATION", B_DAYS, name="Bolt"),
             ent("act", "ACTIVITY", ["2024-03-03"], name="Pottery")]
     rels = [rel("WORKS_AT", "orgA", "Acme", "ORGANIZATION", A_DAYS),
             rel("WORKS_AT", "orgB", "Bolt", "ORGANIZATION", B_DAYS),
-            rel("LEFT", "orgA", "Acme", "ORGANIZATION", ["2022-12-20"]),
-            rel("JOINED", "orgB", "Bolt", "ORGANIZATION", ["2023-01-10"]),
             rel("STARTED", "act", "Pottery", "ACTIVITY", ["2024-03-03"])]
     return ents, rels
 
@@ -26,7 +36,8 @@ def world():
 def ctx_for(**kw):
     ents, rels = world()
     kw.setdefault("anchor_relations", rels)
-    return make_ctx(ents, anchors={"me"}, effective={"ACTIVITY": "occurrent"}, **kw)
+    kw.setdefault("anchor_occasions", [occ("oL", "Acme", "left", "2022-12-20"), occ("oJ", "Bolt", "joined", "2023-01-10")])
+    return make_ctx(ents, schema=SCHEMA, anchors={"me"}, effective={"ACTIVITY": "occurrent"}, **kw)
 
 
 def test_job_change_is_one_transition_with_two_sources():
@@ -39,7 +50,7 @@ def test_job_change_is_one_transition_with_two_sources():
     assert set(f.stats["kinds"]) == {"explicit", "dominance"}
     labels = [e["label"] for e in f.card["events"]]
     assert "left Acme" in labels and "joined Bolt" in labels and "works_at: Acme -> Bolt" in labels
-    assert {s["_id"] for s in f.subjects} == {"orgA", "orgB"}
+    assert {s["_id"] for s in f.subjects} == {"orgB", "oL", "oJ"}
     assert f.score >= 0.6
 
 
@@ -49,7 +60,7 @@ def test_occurrent_targets_are_not_transitions():
 
 
 def test_circle_shift_from_share_findings():
-    ctx = ctx_for(anchor_relations=[])
+    ctx = ctx_for(anchor_relations=[], anchor_occasions=[])
     ctx.anchor_relations = [rel("WORKS_AT", "orgA", "Acme", "ORGANIZATION", ["2021-05-05"])]
     share = Finding(key="communities:PERSON:share:x", detector="communities", kind="corpus", score=0.5,
                     title="Circle around X: share of mentions",
@@ -68,8 +79,8 @@ def test_plan_skips_without_anchor_or_relations():
 
 def _explicit_ctx(dates, **kw):
     ents, _ = world()
-    rels = [rel("JOINED", "orgA" if i % 2 == 0 else "orgB", f"Org{i}", "ORGANIZATION", [d]) for i, d in enumerate(dates)]
-    return make_ctx(ents, anchors={"me"}, anchor_relations=rels, **kw)
+    occasions = [occ(f"o{i}", f"Org{i}", "joined", d) for i, d in enumerate(dates)]
+    return make_ctx(ents, schema=SCHEMA, anchors={"me"}, anchor_occasions=occasions, **kw)
 
 
 def test_clusters_are_bounded_by_the_group_start():
@@ -134,13 +145,14 @@ def test_gap_longer_than_max_gap_periods_breaks_the_link():
     assert "dominance" in _kinds(TRANSITIONS.run(ctx, "anchor"))
 
 
-def test_extra_verbs_are_explicit_only():
+def test_a_verb_relation_is_never_an_explicit_event():
+    # the verb list and `extra_verbs` were removed in P8c: only the `transition` family is explicit
     ents, _ = world()
-    rels = [rel("MENTORS", "orgA", "Acme", "ORGANIZATION", [f"2022-{m:02d}-10" for m in range(2, 8)]),
-            rel("MENTORS", "orgB", "Bolt", "ORGANIZATION", [f"2023-{m:02d}-10" for m in range(1, 7)])]
+    rels = [rel("JOINED", "orgA", "Acme", "ORGANIZATION", ["2022-03-10"]),
+            rel("MENTORS", "orgB", "Bolt", "ORGANIZATION", ["2023-03-10"])]
     ctx = make_ctx(ents, anchors={"me"}, anchor_relations=rels,
                    config={"transitions": {"extra_verbs": ["MENTORS"]}})
-    assert set(_kinds(TRANSITIONS.run(ctx, "anchor"))) == {"explicit"}
+    assert "explicit" not in _kinds(TRANSITIONS.run(ctx, "anchor"))
 
 
 def test_circle_shift_label_prefers_subject_name():

@@ -248,7 +248,7 @@ def narrator_anchor(entities: list[EntityRow], narrator: dict | None) -> list[di
 
 def infer_anchors(entities: list[EntityRow], config: InsightsConfig, dated_days: int,
                   narrator: dict | None = None) -> list[dict]:
-    """Config first, then the domain's narrator, then (legacy) a single PERSON of type `self`, then
+    """Config first, then the domain's narrator, then
     >= 80% day coverage (spec §4.4, 2026-12-10 §9.4)."""
     if config.anchors:
         out = []
@@ -264,10 +264,6 @@ def infer_anchors(entities: list[EntityRow], config: InsightsConfig, dated_days:
     by_narrator = narrator_anchor(entities, narrator)
     if by_narrator:
         return by_narrator
-    # legacy: removed in P8
-    selves = [e for e in entities if e.cls == "PERSON" and (e.type or "").strip().lower() == "self"]
-    if len(selves) == 1:
-        return [{"_id": selves[0]._id, "name": selves[0].name, "rule": "type=self"}]
     if dated_days < ANCHOR_MIN_DAYS:
         return []
     return [

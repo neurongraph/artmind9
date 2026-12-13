@@ -50,7 +50,8 @@ def test_sends_occasion_classes_and_a_name_scoped_lucene_query(monkeypatch):
     assert params["term"] == "tennis" and "toLower(e.type) = toLower($term)" in cypher
     assert (params["from_"], params["to"]) == ("2024-01-01", "2025-12-31")
     assert "SAME_AS" in cypher and "_valid_precision" in cypher
-    assert params["people"] == ["PERSON"] and params["places"] == ["PLACE"]
+    assert "people" not in params and "places" not in params
+    assert "r.role IS NULL" not in cypher and "$people" not in cypher and "$places" not in cypher
     assert params["limit"] == 200 and params["withId"] is None
     # an undated happening never falls inside a window
     assert "(NOT undated AND e._valid_from >= $from_)" in cypher

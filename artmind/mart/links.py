@@ -114,8 +114,7 @@ def link_all(facts: list[dict], edges: list[dict], same_chunk: dict[str, list[di
             if not any(mc == dim.entity_class and edge_role == role for dim, role in wanted):
                 continue
             add(e["fact_key"], e["member_key"], mc, edge_role, e.get("derivation"))
-        elif mc in (person.entity_class, place.entity_class):  # legacy: removed in P8 (a role-less edge)
-            add(e["fact_key"], e["member_key"], mc, e.get("role"), e.get("derivation"))
+        # a role-less edge (a v1 graph) is no longer linked by its member's class (P8c)
     edged = {(b["fact_key"], b["member_class"]) for b in out}
     for dim, min_len in dims:
         names = _index(members.get(dim.entity_class) or [], min_len)
