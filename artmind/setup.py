@@ -2,6 +2,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import yaml
+
 from artmind.db import _init_db
 from artmind.graph_query import neo4j_session
 from artmind.schema_validate import validate_all_or_raise
@@ -32,7 +34,47 @@ from paths import (
 from utils.functions import load_env
 
 
-def _seed_tree(src, dest, *, overwrite: bool = False) -> int:
+#: A skill whose SKILL.md frontmatter says `audience: project` is for a project
+#: folder's own agent (`artmind-search`), delivered by `artmind skills install`:
+#: never copied into a run folder nor linked into a vault.
+PROJECT_AUDIENCE = "project"
+
+
+def skill_audience(skill_dir: Path) -> str | None:
+    """The `audience` in a skill's SKILL.md frontmatter, or None."""
+    try:
+        text = (Path(skill_dir) / "SKILL.md").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    if not text.startswith("---"):
+        return None
+    end = text.find("\n---", 3)
+    if end < 0:
+        return None
+    try:
+        front = yaml.safe_load(text[3:end]) or {}
+    except yaml.YAMLError:
+        return None
+    value = front.get("audience") if isinstance(front, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def _packaged_skills() -> list[Path]:
+    if not PACKAGE_SKILLS_DIR.is_dir():
+        return []
+    return [s for s in sorted(PACKAGE_SKILLS_DIR.iterdir()) if s.is_dir()]
+
+
+def _vault_skills() -> list[Path]:
+    """The packaged skills a run folder or vault agent gets (not `audience: project`)."""
+    return [s for s in _packaged_skills() if skill_audience(s) != PROJECT_AUDIENCE]
+
+
+def _project_skill_names() -> frozenset[str]:
+    return frozenset(s.name for s in _packaged_skills() if skill_audience(s) == PROJECT_AUDIENCE)
+
+
+def _seed_tree(src, dest, *, overwrite: bool = False, skip=frozenset()) -> int:
     """Copy each top-level entry of ``src`` into ``dest``. Returns entries written.
 
     Two policies, by what the tree holds:
@@ -59,7 +101,7 @@ def _seed_tree(src, dest, *, overwrite: bool = False) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     written = 0
     for entry in src.iterdir():
-        if entry.name == ".DS_Store":
+        if entry.name == ".DS_Store" or entry.name in skip:
             continue
         target = dest / entry.name
         if target.exists():
@@ -234,7 +276,9 @@ def scaffold_run_folder() -> dict:
     # Package assets: always refreshed — the package is their source of truth.
     # (Skills/opencode skipped entirely when vault-resident, per the docstring.)
     skills_refreshed = (
-        0 if home_is_vault_resident else _seed_tree(PACKAGE_SKILLS_DIR, skills_dest, overwrite=True)
+        0 if home_is_vault_resident else _seed_tree(
+            PACKAGE_SKILLS_DIR, skills_dest, overwrite=True,
+            skip=_project_skill_names())
     )
     opencode_refreshed = (
         0 if home_is_vault_resident else _seed_tree(PACKAGE_OPENCODE_DIR, opencode_dest, overwrite=True)
@@ -548,8 +592,7 @@ def plan_scaffold_vault(root: Path) -> list[str]:
     def _link_needed(target: Path, src: Path) -> bool:
         return not (target.is_symlink() and target.resolve() == src.resolve())
 
-    skills = [s for s in sorted(PACKAGE_SKILLS_DIR.iterdir()) if s.is_dir()
-              and _link_needed(layout.skills_dir / s.name, s)]
+    skills = [s for s in _vault_skills() if _link_needed(layout.skills_dir / s.name, s)]
     if skills:
         lines.append(f"link {len(skills)} skill(s) into {layout.skills_dir}: {', '.join(s.name for s in skills)}")
     agent_src = PACKAGE_OPENCODE_DIR / "agent"
@@ -748,9 +791,7 @@ def _symlink_skills(dest: Path) -> list[str]:
     cost is that upgrades then need an explicit refresh.
     """
     linked: list[str] = []
-    for src in sorted(PACKAGE_SKILLS_DIR.iterdir()):
-        if not src.is_dir():
-            continue
+    for src in _vault_skills():
         target = dest / src.name
         if target.is_symlink() or target.exists():
             if target.is_symlink() and target.resolve() == src.resolve():

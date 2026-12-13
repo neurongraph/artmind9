@@ -56,3 +56,56 @@ def test_only_the_admin_surfaces_are_federated():
     assert "This surface is federated" in (persona / "artmind-admin.md").read_text()
     for text in (QA_SYSTEM_APPEND, BENCHMARK_SYSTEM_APPEND, (persona / "artmind.md").read_text()):
         assert "federated" not in text
+
+
+# ── artmind-search (plan T3) ──────────────────────────────────────────────────
+
+SEARCH = ROOT / "artmind/skills/artmind-search"
+
+
+def test_artmind_search_is_a_project_skill_that_uses_the_contract():
+    from artmind.setup import PROJECT_AUDIENCE, skill_audience
+
+    assert skill_audience(SEARCH) == PROJECT_AUDIENCE
+    text = (SEARCH / "SKILL.md").read_text()
+    assert "artmind vault list --compact" in text
+    assert "references/federated-subagent.md" in text
+    assert "You write nothing." in text
+    assert "--shape brief" in text and "ARTMIND_VAULT=<path>" in text
+
+
+def test_every_vault_skill_has_no_audience():
+    from artmind.setup import PACKAGE_SKILLS_DIR, skill_audience
+
+    audiences = {s.name: skill_audience(s) for s in PACKAGE_SKILLS_DIR.iterdir() if s.is_dir()}
+    assert {n for n, a in audiences.items() if a is not None} == {"artmind-search"}
+
+
+def test_init_links_no_project_skill_into_a_vault(tmp_path):
+    from artmind.setup import _symlink_skills
+
+    linked = _symlink_skills(tmp_path)
+
+    assert "artmind-search" not in linked and not (tmp_path / "artmind-search").exists()
+    assert "artmind-query" in linked
+
+
+def test_setup_copies_no_project_skill_into_a_run_folder(tmp_path):
+    from artmind.setup import PACKAGE_SKILLS_DIR, PROJECT_AUDIENCE, _seed_tree, skill_audience
+
+    skip = frozenset(s.name for s in PACKAGE_SKILLS_DIR.iterdir() if s.is_dir() and skill_audience(s) == PROJECT_AUDIENCE)
+    _seed_tree(PACKAGE_SKILLS_DIR, tmp_path, overwrite=True, skip=skip)
+
+    assert not (tmp_path / "artmind-search").exists()
+    assert (tmp_path / "artmind-query" / "SKILL.md").is_file()
+
+
+def test_skill_audience_tolerates_odd_frontmatter(tmp_path):
+    from artmind.setup import skill_audience
+
+    for name, text in {"none": "# no frontmatter\n", "open": "---\nname: x\n", "bad": "---\n: [\n---\n",
+                       "list": "---\naudience: [project]\n---\n"}.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "SKILL.md").write_text(text)
+        assert skill_audience(tmp_path / name) is None
+    assert skill_audience(tmp_path / "missing") is None
