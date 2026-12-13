@@ -17,9 +17,7 @@ from artmind.db import (
     _update_session_status,
 )
 from artmind.extraction import (
-    build_entities_prompt,
     build_properties_prompt,
-    build_relationships_prompt,
     embed_document,
     embed_key,
     extract_with_retry,
@@ -56,65 +54,67 @@ def _classify_input(text: str) -> str:
 def extract_facts(
     text: str, domain: str, schema: dict, text_model: str | None = None
 ) -> dict:
+    """The facts of `text` through the linking calls (spec 2026-12-10 §6.4), as `ingest` extracts
+    a chunk: call 1 links mentions to the domain vocabulary, call 2 relates them, the code checks
+    drop what the schema does not allow (`drops`: counts by reason). A mention linked to a
+    vocabulary entry keeps the entry's name, so `find_candidates` matches it exactly."""
+    from artmind.linking import run as linking_run
+    from artmind.observations import declared_property_keys
+    from artmind.vocabulary import model as vocab_model
+
     env = load_env()
     model = resolve_llm_model(env, text_model)
 
-    raw_entities, ok = extract_with_retry(
-        "update_entities", model, build_entities_prompt(text, schema)
-    )
-    if not ok:
-        raw_entities = []
+    vocab = vocab_model.load_for(domain)
+    if not vocab.entries:
+        logger.warning("domain {!r} has an empty vocabulary; linking proposes every name", domain)
 
+    # Only classes that declare a property are asked (spec 2026-11-15 §2.3).
+    with_props = {c for c, keys in declared_property_keys(schema).items() if keys}
+
+    def step(name: str, build) -> tuple[list, bool]:
+        return extract_with_retry(f"update_{name}", model, build(text))
+
+    def properties_step(linked: list[dict]) -> tuple[list, bool]:
+        prop_entities = [e for e in linked if e.get("entity_class") in with_props]
+        if not prop_entities:
+            return [], True
+        return extract_with_retry(
+            "update_properties", model, build_properties_prompt(text, prop_entities, schema)
+        )
+
+    linked = linking_run.extract_text(
+        text, schema, domain=domain, vocab=vocab, step=step, properties_step=properties_step,
+    )
+
+    props_by_id = {
+        p.get("id", p.get("name", "")): p.get("properties") or {} for p in linked.properties
+    }
     entities = [
         {
             "temp_id": e.get("id", f"e{i}"),
             "name": e.get("name", ""),
             "entity_class": e.get("entity_class", "UNKNOWN"),
-            "properties": {},
+            "properties": props_by_id.get(e.get("id")) or props_by_id.get(e.get("name")) or {},
         }
-        for i, e in enumerate(raw_entities)
+        for i, e in enumerate(linked.entities)
     ]
-
-    from artmind.observations import declared_property_keys
-
-    raw_props: list = []
-    raw_rels: list = []
-    if raw_entities:
-        # Only classes that declare a property are asked (spec 2026-11-15 §2.3).
-        with_props = {c for c, keys in declared_property_keys(schema).items() if keys}
-        prop_entities = [e for e in raw_entities if e.get("entity_class") in with_props]
-        if prop_entities:
-            raw_props, _ = extract_with_retry(
-                "update_properties",
-                model,
-                build_properties_prompt(text, prop_entities, schema),
-            )
-        raw_rels, _ = extract_with_retry(
-            "update_relationships",
-            model,
-            build_relationships_prompt(text, raw_entities, schema),
-        )
-
-    props_by_name = {
-        p.get("name", p.get("id", "")): p.get("properties", {})
-        for p in raw_props
-    }
-    for entity in entities:
-        entity["properties"] = props_by_name.get(entity["name"], {})
-
-    name_to_temp = {e["name"]: e["temp_id"] for e in entities}
+    temp_of = {e.get("id"): ent["temp_id"] for e, ent in zip(linked.entities, entities)}
     relationships = [
         {
-            "source_temp_id": name_to_temp[r["source_name"]],
-            "target_temp_id": name_to_temp[r["target_name"]],
+            "source_temp_id": temp_of[r["source_id"]],
+            "target_temp_id": temp_of[r["target_id"]],
             "rel_type": r.get("rel_type", "RELATED_TO"),
-            "description": r.get("description", ""),
+            "description": r.get("context", ""),
+            "role": r.get("role"),
+            "_derivation": r.get("_derivation"),
         }
-        for r in raw_rels
-        if r.get("source_name") in name_to_temp and r.get("target_name") in name_to_temp
+        for r in linked.relationships
+        if r.get("source_id") in temp_of and r.get("target_id") in temp_of
     ]
 
-    return {"entities": entities, "relationships": relationships}
+    return {"entities": entities, "relationships": relationships,
+            "drops": dict(linked.drops.counts)}
 
 
 def find_candidates(
@@ -821,6 +821,7 @@ def draft_update(
         "extracted_relationships": facts["relationships"],
         "candidates_per_entity": candidates_per_entity,
         "supersession_candidates": supersession_candidates,
+        "drops": facts.get("drops", {}),
     }
 
 

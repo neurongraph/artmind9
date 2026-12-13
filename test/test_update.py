@@ -30,73 +30,95 @@ def test_classify_input_bulk():
     assert _classify_input(long_text) == "bulk"
 
 
-def test_extract_facts_returns_entities_with_temp_ids():
-    schema = {
-        "entities_prompt": "Extract: {text}",
-        "properties_prompt": "Props {entities_list} {text}",
-        "relationships_prompt": "Rels {entities_list} {text}",
-        # PERSON declares a property, so the properties step runs (spec 2026-11-15 §2.3).
-        "entity_types": {"PERSON": {"kind": "recurrent", "properties": {"role": {}}}},
-    }
-    mock_entities = [{"id": "e0", "entity_class": "PERSON", "name": "Alice"}]
-    mock_props = [{"name": "Alice", "properties": {"role": "CEO"}}]
-    mock_rels = [{"source_name": "Alice", "target_name": "Alice", "rel_type": "KNOWS"}]
+_ALICE = "Alice joined Acme Labs on Monday."
+_UPDATE_SCHEMA = {
+    "domain": "d",
+    "entity_types": {
+        "PERSON": {"kind": "recurrent", "identity": "name", "description": "A person.",
+                   "properties": {"role": {}}, "relates_to": {"ORG": ["WORKS_AT"]}},
+        "ORG": {"kind": "recurrent", "identity": "name", "description": "An organisation."},
+    },
+}
 
-    with patch("artmind.update.extract_with_retry") as mock:
-        mock.side_effect = [
-            (mock_entities, True),
-            (mock_props, True),
-            (mock_rels, True),
-        ]
-        result = extract_facts("Alice is CEO.", "general", schema, text_model="test-model")
 
-    assert len(result["entities"]) == 1
-    assert result["entities"][0]["name"] == "Alice"
-    assert result["entities"][0]["temp_id"] == "e0"
-    assert result["entities"][0]["properties"]["role"] == "CEO"
+def _vocab(*names):
+    from artmind.vocabulary.model import Entry, Vocabulary
+
+    return Vocabulary("d", [Entry(f"v-{i:08d}", n, c, "accepted") for i, (n, c) in enumerate(names, 1)])
+
+
+def _fake_llm(sent, *, call1=None, props=None, call2=None):
+    """A stand-in for `extract_with_retry` answering by step name; records (step, prompt)."""
+    def fake(step, model, prompt, *a, **kw):
+        sent.append((step, prompt))
+        answer = {"update_entities": call1, "update_properties": props, "update_relationships": call2}[step]
+        return (answer, answer is not None)
+    return fake
+
+
+_CALL1 = {"mentions": [{"m": 1, "span": "Alice", "link": "C1"},
+                       {"m": 2, "span": "Acme Labs", "proposed": {"name": "Acme Labs", "class": "ORG"}}]}
+_CALL2 = {"relationships": [{"source": "m1", "target": "m2", "name": "WORKS_AT", "derivation": "inferred"}]}
+
+
+def _extract(sent, vocab, schema=_UPDATE_SCHEMA, **answers):
+    with patch("artmind.update.extract_with_retry", side_effect=_fake_llm(sent, **answers)), \
+         patch("artmind.update.resolve_llm_model", return_value="m"), \
+         patch("artmind.vocabulary.model.load_for", return_value=vocab), \
+         patch("artmind.extraction.build_entities_prompt", side_effect=AssertionError("open prompt")):
+        return extract_facts(_ALICE, "d", schema)
+
+
+def test_extract_facts_sends_the_linking_prompts_with_the_vocabulary_candidates():
+    sent = []
+    result = _extract(sent, _vocab(("Alice", "PERSON")), call1=_CALL1,
+                      props=[{"id": "m1", "properties": {"role": "CEO"}}], call2=_CALL2)
+    assert [s for s, _ in sent] == ["update_entities", "update_properties", "update_relationships"]
+    assert "C1 PERSON Alice" in sent[0][1]
+    assert "RELATIONSHIP NAMES" in sent[2][1]
+    by_name = {e["name"]: e for e in result["entities"]}
+    assert set(by_name) == {"Alice", "Acme Labs"}
+    assert by_name["Alice"]["temp_id"] == "m1" and by_name["Alice"]["entity_class"] == "PERSON"
+    assert by_name["Alice"]["properties"] == {"role": "CEO"}
+    assert by_name["Acme Labs"]["properties"] == {}
+    (rel,) = result["relationships"]
+    assert (rel["source_temp_id"], rel["target_temp_id"], rel["rel_type"]) == ("m1", "m2", "WORKS_AT")
+    assert rel["_derivation"] == "inferred" and "role" in rel and "description" in rel
+    assert result["drops"] == {}
 
 
 def test_extract_facts_returns_empty_on_entity_failure():
-    schema = {
-        "entities_prompt": "Extract: {text}",
-        "properties_prompt": "Props {entities_list} {text}",
-        "relationships_prompt": "Rels {entities_list} {text}",
-    }
-    with patch("artmind.update.extract_with_retry") as mock:
-        mock.return_value = ([], False)
-        result = extract_facts("some text", "general", schema, text_model="test-model")
-
-    assert result["entities"] == []
-    assert result["relationships"] == []
-    assert mock.call_count == 1
+    sent = []
+    result = _extract(sent, _vocab(("Alice", "PERSON")), call1=None)
+    assert result["entities"] == [] and result["relationships"] == []
+    assert [s for s, _ in sent] == ["update_entities"]
 
 
 def test_extract_facts_maps_relationship_source_target_to_temp_ids():
-    schema = {
-        "entities_prompt": "Extract: {text}",
-        "properties_prompt": "Props {entities_list} {text}",
-        "relationships_prompt": "Rels {entities_list} {text}",
-        # PERSON declares a property, so the properties step runs (spec 2026-11-15 §2.3).
-        "entity_types": {"PERSON": {"kind": "recurrent", "properties": {"role": {}}}},
-    }
-    mock_entities = [
-        {"id": "e0", "entity_class": "PERSON", "name": "Alice"},
-        {"id": "e1", "entity_class": "ORG", "name": "Acme"},
-    ]
-    mock_rels = [{"source_name": "Alice", "target_name": "Acme", "rel_type": "WORKS_AT"}]
+    sent = []
+    schema = {**_UPDATE_SCHEMA, "entity_types": {
+        **_UPDATE_SCHEMA["entity_types"], "PERSON": {**_UPDATE_SCHEMA["entity_types"]["PERSON"], "properties": {}}}}
+    result = _extract(sent, _vocab(("Alice", "PERSON")), schema=schema, call1=_CALL1, call2=_CALL2)
+    assert [s for s, _ in sent] == ["update_entities", "update_relationships"]
+    (rel,) = result["relationships"]
+    temp = {e["name"]: e["temp_id"] for e in result["entities"]}
+    assert rel["source_temp_id"] == temp["Alice"] and rel["target_temp_id"] == temp["Acme Labs"]
 
-    with patch("artmind.update.extract_with_retry") as mock:
-        mock.side_effect = [
-            (mock_entities, True),
-            ([], True),
-            (mock_rels, True),
-        ]
-        result = extract_facts("Alice works at Acme.", "general", schema, text_model="test-model")
 
-    assert len(result["relationships"]) == 1
-    assert result["relationships"][0]["source_temp_id"] == "e0"
-    assert result["relationships"][0]["target_temp_id"] == "e1"
-    assert result["relationships"][0]["rel_type"] == "WORKS_AT"
+def test_extract_facts_with_an_empty_vocabulary_still_extracts_proposed_names():
+    sent = []
+    call1 = {"mentions": [{"m": 1, "span": "Alice", "proposed": {"name": "Alice", "class": "PERSON"}}]}
+    result = _extract(sent, _vocab(), call1=call1, props=[], call2={"relationships": []})
+    assert [e["name"] for e in result["entities"]] == ["Alice"]
+    assert "KNOWN ENTITIES (link to these by id):\n  (none)" in sent[0][1]
+
+
+def test_extract_facts_reports_what_the_checks_dropped():
+    sent = []
+    call1 = {"mentions": [{"m": 1, "span": "Alice", "link": "C1"}]}
+    call2 = {"relationships": [{"source": "m1", "target": "m9", "name": "WORKS_AT"}]}
+    result = _extract(sent, _vocab(("Alice", "PERSON")), call1=call1, props=[], call2=call2)
+    assert result["relationships"] == [] and result["drops"] == {"unlinked_endpoint": 1}
 
 
 from artmind.update import find_candidates
@@ -239,6 +261,16 @@ def test_write_user_chat_skipped_entity_not_written():
 
     assert result["nodes_created"] == 0
     assert result["nodes_updated"] == 0
+
+
+def test_draft_update_returns_the_drops():
+    facts = {"entities": [], "relationships": [], "drops": {"bad_link": 2}}
+    with patch("artmind.update.extract_facts", return_value=facts), \
+         patch("artmind.update._load_schema", return_value={}), \
+         patch("artmind.update._create_update_session"), \
+         patch("artmind.update._create_update_draft", return_value=1):
+        result = draft_update(domain="general", text="x", session_id=None, user_id="u")
+    assert result["drops"] == {"bad_link": 2}
 
 
 def test_draft_update_stores_draft_and_returns_session_id():
@@ -1083,20 +1115,16 @@ def test_write_user_chat_without_a_schema_file_uses_the_general_schema(tmp_path,
 
 
 def test_extract_facts_asks_properties_only_for_classes_that_declare_some():
-    schema = {"entity_types": {"PERSON": {"kind": "recurrent", "properties": {"role": {}}},
-                               "PLACE": {"kind": "recurrent"}}}
-    steps = []
-
-    def fake(step, model, prompt):
-        steps.append((step, prompt))
-        if step == "update_entities":
-            return [{"id": "e0", "name": "Park", "entity_class": "PLACE"}], True
-        return [], True
-
-    with patch("artmind.update.extract_with_retry", side_effect=fake), \
-         patch("artmind.update.resolve_llm_model", return_value="m"):
+    sent = []
+    schema = {"domain": "d", "entity_types": {
+        "PERSON": {"kind": "recurrent", "identity": "name", "properties": {"role": {}}},
+        "PLACE": {"kind": "recurrent", "identity": "name"}}}
+    call1 = {"mentions": [{"m": 1, "span": "park", "proposed": {"name": "Park", "class": "PLACE"}}]}
+    with patch("artmind.update.extract_with_retry", side_effect=_fake_llm(sent, call1=call1, call2={"relationships": []})), \
+         patch("artmind.update.resolve_llm_model", return_value="m"), \
+         patch("artmind.vocabulary.model.load_for", return_value=_vocab()):
         extract_facts("At the park.", "d", schema)
-    assert [s for s, _ in steps] == ["update_entities", "update_relationships"]
+    assert [s for s, _ in sent] == ["update_entities", "update_relationships"]
 
 
 def test_a_link_to_a_node_of_another_class_resolves_to_the_observations_own_key():
