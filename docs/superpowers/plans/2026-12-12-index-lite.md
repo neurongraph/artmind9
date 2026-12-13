@@ -321,6 +321,18 @@ you ask.
 
 ---
 
+## Open (2026-12-13)
+
+- [x] Live check on real roots (2026-12-13): `files` (two personal folders), `readme`
+  (`~/projects`), `project` (a copy of a work folder). Second run: zero LLM calls, zero
+  conversions, tmp folder gone. It drove three fixes (pdf text layer, no answer cap, retry of
+  a failed description) and the readme-mode excerpt rework.
+- [ ] **Live check: search an index.** Map `Index/**` to a chunks-only domain (the seeded
+  `index` schema) in a real vault, `ingest sync "Index"`, and ask `vector-text` / the chat UI
+  "where is the warranty for X?" through that vault's own serve.
+
+---
+
 ## Risks
 
 1. **The dry run's "no content reads" promise** is the tier-1 contract: T2/T4 tests assert

@@ -221,6 +221,18 @@ you ask.
 
 ---
 
+## Open (2026-12-13)
+
+- [ ] **Live check: a federated question on the admin console.** With two registered vaults
+  (`federation: true`) and both serves up, ask one question in the admin console: step 0
+  runs `vault list` once, one read-only sub-agent per other vault (`ARTMIND_VAULT=` on every
+  command), answers side by side with (vault, document) citations; then `traces show` on the
+  turn lists the member vault's spans under a `source: federated` stub turn. Also once from a
+  project folder with `artmind-search` installed (`artmind skills install`). The port
+  fallback, proxying and stub turns were checked live 2026-12-13; the agent behaviour was not.
+
+---
+
 ## Risks
 
 1. **The orchestration is prompt text — not hermetically testable.** The contract reference

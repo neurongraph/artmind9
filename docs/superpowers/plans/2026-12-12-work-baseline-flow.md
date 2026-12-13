@@ -163,6 +163,19 @@ you ask.
 
 ---
 
+## Open (2026-12-13)
+
+- [ ] **Live check: the skill run by a real agent.** In a copy of a real `projects_work`
+  folder: `artmind skills install`, ask the folder's agent to "baseline this project", read
+  the README (`## Deliverable` below the index-lite block, other prose untouched) and the
+  `_baseline/` notes (two stamps, sensible `_baseline_for` targets); then from a vault whose
+  `index_lite.yaml` names the folder (`mode: project`): `index-lite run --dryRun`, the real
+  run, edit the vault copy, baseline again, and assert a `(regenerated)` candidate appears
+  and the edited copy is untouched (spec §7). The hermetic sequence is
+  `test/test_work_baseline_flow.py`; what it cannot judge is the agent's writing and targets.
+
+---
+
 ## Risks
 
 1. **The skill is prose, not code** — its quality risk is drift between what it promises and
