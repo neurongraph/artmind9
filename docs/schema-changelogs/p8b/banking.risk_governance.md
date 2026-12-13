@@ -25,5 +25,30 @@ RISK_METRIC, REGULATORY_UPDATE, PRODUCT, EMPLOYEE, DEPARTMENT (name), plus the b
 | Guidance | AUDIT_FINDING severity/resolution_status; "AUDIT_FINDING to ACTION_ITEM" link line | priority/status; ACTION_ITEM RESOLVES line | removed names |
 
 Judgment calls: no committee class exists, so GOVERNANCE_DECISION `who` is DEPARTMENT (deciding body) and
-EMPLOYEE. Every governance occasion has a `who`; AUDIT_FINDING has DEPARTMENT/EMPLOYEE. Pilot and the
-ACTION_ITEM/RISK_METRIC parts trial: not run in this task.
+EMPLOYEE. Every governance occasion has a `who`; AUDIT_FINDING has DEPARTMENT/EMPLOYEE.
+
+## Pilot (kgx_bank_d, 2026-12-13)
+
+Four public notes from the banking corpus (audit report Q4 2025, board risk committee minutes Q1 2026,
+compliance bulletins 2026, risk appetite statement 2026), copied into kgx_bank_d under `governance/`, linking
+mode, real LLM calls.
+
+| measure | name classes (this schema) | parts trial (ACTION_ITEM, RISK_METRIC as `identity: part`) |
+|---|---|---|
+| entities | 101 (16 classes) | 162 |
+| ACTION_ITEM / RISK_METRIC | 6 / 20 | 26 / 78 parts (in all 4 notes) |
+| AUDIT_FINDING / GOVERNANCE_DECISION | 13 / 12, all typed; `who` or `where` on 10 / 5 | 12 / 12 |
+| relationship roles | who 23, about 58, why 1, none 33 | who 18, about 32, none 49 |
+| ACTION_ITEM RESOLVES an AUDIT_FINDING | (counted with the roles above) | 0 |
+| drop log | 21 of 358 dropped, none over 5 % (bad_class 2.5 %) | 3 of 330 dropped |
+| extraction prompt characters | 175 k | 255 k (+45 %; 4 classification calls) |
+| ingest time | 785 s | 478 s |
+
+**Decision: keep name classes.** The parts trial finds many more rows (the appetite tables' metrics, the minutes'
+actions), but an action item lost its link to the finding it resolves: a part is classified from its own
+text, and the finding is named elsewhere. The plan's rule (convert only when the action items stay linked)
+is not met. RISK_METRIC as a part (threshold rows with units) is a candidate for later, once a part can be
+linked to an occasion named in prose.
+
+The vault's copy carries `extraction: linking` (before the default flipped). Its graph still holds the parts
+trial's extraction; the next re-extraction of `governance/` restores the name-class shape.

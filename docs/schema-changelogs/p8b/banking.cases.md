@@ -34,4 +34,26 @@ either side.
 
 Judgment calls: ESCALATED_FROM is the declared name (reads later to earlier); `who` for IMPACT_ASSESSMENT and
 RETENTION_DECISION uses the same PERSON/TEAM pair as INCIDENT_EVENT. Base-class relationships were not changed
-except CUSTOMER gains MAKES_REQUEST to ACCESS_REQUEST. Pilot: not run in this task.
+except CUSTOMER gains MAKES_REQUEST to ACCESS_REQUEST.
+
+## Pilot (kgx_bank_d, 2026-12-13)
+
+The 4 public CASE-2026-041 notes, re-extracted with `ingest sync cases --reextract` (real LLM calls, 213 s).
+The vault's copy carries `extraction: linking` (the packaged schema has no key, so it reads as open until
+P8c). The vault's mart declaration needed `place: {class: SYSTEM}`: the schema now has two `where` classes
+(SYSTEM, and ACCOUNT through TRANSACTION's ON_ACCOUNT), and the mart asks to name one.
+
+| measure | P6 port (before) | P8b schema |
+|---|---|---|
+| contract issues | 47 | 0 |
+| entities | 29 (7 classes) | 38 (9 classes) |
+| ACCESS_REQUEST occasions | (no class) | 3, all with `who`, all dated |
+| RETENTION_DECISION occasions | 4 | 6 (one per ruling), all with `who`, all dated |
+| occasions typed | — | 20 of 20 |
+| occasions with `who` or `where` | — | 18 of 20 (INCIDENT_EVENT 3 of 5) |
+| relationship roles | who 13, about 17, none 34 | who 18, about 29, why 4, none 32 |
+| drop log | 9 of 143 dropped | 6 of 164 dropped (`undeclared_relationship` 3.7 %) |
+| `extraction check` (same 4 chunks as the P7 smoke) | claims 0.72, roles 1.0, dates 0.96 | claims 0.83, roles 0.96, dates 0.96 |
+
+A first run without `extraction: linking` (open mode) wrote no roles at all (76 relationships, none with a
+role): the contract only takes effect in linking mode, as P8c will make it.
