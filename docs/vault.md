@@ -902,7 +902,7 @@ turns this off or tunes it with `document_context:` (see the create-schema skill
 A document that is itself an instance of one of its domain's classes (a change note
 is an amendment) is still named by each chunk its own way. A schema that lists those
 classes under `document_entity: {classes: [...]}` has them folded into one name in
-code, after the per-document canonicalization: every name of such a class that
+code, after the per-document name fold: every name of such a class that
 carries the document's own reference (from its filename or title) and otherwise only
 the title's words, document-type words, ordinals and dates becomes the variant most
 chunks used, and so does a deictic name of the class ("This Amendment"), which left

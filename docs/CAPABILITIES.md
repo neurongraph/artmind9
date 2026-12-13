@@ -192,7 +192,7 @@ The system's knowledge is organized into user-defined domains, each governed by 
 |---|---|---|---|---|
 | 1.1 | ✓ | Schema definition | A domain is defined by a single self-contained declarative artifact carrying its identity and routing description, entity-class list, extraction guidance, and temporal semantics; domains are added and removed at runtime by registering/removing the artifact. | `artmind domains add` / `delete` (YAML) |
 | 1.2 | ✓ | Domain hierarchy | Domains form parent/child families through dotted naming alone — hierarchy is derived from the names themselves, with no separate registry to maintain; listings render the tree, nesting depth is unbounded, and a parent name used as a query filter rolls up all descendants (see 6.8.4). | `artmind domains list` (e.g. `banking.policy`) |
-| 1.3 | ✓ | Structured extraction declarations, assembled at runtime | Entity classes, their properties, and their relations are declared in the schema as structured data (`entity_types`, a map); the three extraction prompts (entities/properties/relationships) are assembled from that declaration plus shared boilerplate at request time, never authored by hand, and are inspectable per domain. | `artmind domains entities-prompt` / `properties-prompt` / `relationships-prompt`, `prompt_builder.py`, `domains/meta.yaml` |
+| 1.3 | ✓ | Structured extraction declarations, assembled at runtime | Entity classes, their properties, and their relations are declared in the schema as structured data (`entity_types`, a map); the extraction prompts are assembled from that declaration at request time, never authored by hand; the properties prompt is inspectable per domain. | `artmind domains properties-prompt`, `prompt_builder.py`, `artmind/linking/prompts.py` |
 | 1.4 | ✓ | Schema harmonization | Child schemas can be synced against their parent non-destructively: an entity class entirely missing from the child is copied down whole (kind, description, properties, relates_to, guidance); child-specific extras and any class the child already declares are never touched. Supports dry-run. Temporal blocks are instead inherited dynamically at load time (see 1.5). | `artmind domains harmonize --dryRun`, `harmonizer.py` |
 | 1.5 | ✓ | Declarative temporal semantics | The schema declares how time is read from content: document-level fields supplying validity/version, a per-property `temporal: valid_from`/`valid_to` tag on the one or two properties that carry an entity's own date, a relative anchor, and defaults. A parent's temporal block deep-merges under the child's when the schema loads, independent of harmonization. | `temporal:` block, per-property `temporal:` key, `temporal.py` (`load_schema`, `_entity_temporal_mapping`) |
 | 1.6 | ✓ | Abstract parent domains | A parent domain can exist purely as a hierarchy root — no documents ingested under it — serving as the scope for cross-domain queries (`--domain <parent>`) and as the harmonization source for its children. | `banking_schema.yaml` |
@@ -306,7 +306,7 @@ enforces), and that its guidance never tells an author to tag a property `tempor
 event_at` — that value is a documented, silent no-op post-redesign (see 1.5).
 
 **1.8 Chunks-only domain declaration**
-*Why it matters* — some document collections (e.g. dense narrative text, uncurated references, or unstructured notes) are ill-suited to graph extraction or too voluminous for multi-step LLM extraction costs. Declaring `graph_extraction: false` makes the domain chunks-only: all LLM extraction steps (vocabularies, summary, entities, properties, relations, canonicalization) are skipped cleanly without errors, staging only text chunks and vector embeddings. The empty-extraction loss guard is bypassed intentionally, allowing an operator to switch a domain to chunks-only and retire old graph entities on sync.
+*Why it matters* — some document collections (e.g. dense narrative text, uncurated references, or unstructured notes) are ill-suited to graph extraction or too voluminous for multi-step LLM extraction costs. Declaring `graph_extraction: false` makes the domain chunks-only: all LLM extraction steps (vocabularies, summary, entities, properties, relations, document fold) are skipped cleanly without errors, staging only text chunks and vector embeddings. The empty-extraction loss guard is bypassed intentionally, allowing an operator to switch a domain to chunks-only and retire old graph entities on sync.
 *Test hint* — set `graph_extraction: false` in a domain schema, validate with `artmind domains validate`, ingest a document, and verify chunks and embeddings are staged while observations remain empty with no LLM extraction calls recorded.
 
 **1.9 Document entity folding**
@@ -540,7 +540,7 @@ summarizes as capabilities.
 | # | ✓ | Feature | Statement | Reference anchor |
 |---|---|---|---|---|
 | 3.1 | ✓ | LLM extraction | Entities, properties, and relationships are extracted from document chunks by an LLM guided by the domain schema; extraction is resumable at the step level, skipping already-successful entities/properties/relationships steps within each chunk rather than re-running whole chunks. | `artmind ingest extract-kg`, `ingest.py:extract_kg`, `extraction.py` (prompt builders) |
-| 3.2 | ✓ | Anti-drift name resolution | Before extraction, chunks are shown a retrieved sample of names already in use for recurrent classes (an ANN over entity embeddings) so a new document reuses an existing name rather than coining a fresh one. After every chunk extracts — once per document, never per chunk, since chunks run in parallel and cannot see each other — a single reconciliation pass maps every extracted name onto one canonical spelling. | `artmind.canonicalize` (`retrieve_vocabulary`, per-document canonicalization pass) |
+| 3.2 | ✓ | Anti-drift name resolution | Each chunk links its mentions to the domain vocabulary, so a new document reuses a name the domain already knows rather than coining a fresh one. After every chunk extracts — once per document, never per chunk, since chunks run in parallel and cannot see each other — a code fold maps variants of one name (case, spacing, title words) onto one spelling. | `artmind.vocabulary`, `artmind.linking` (`candidates`, `document.fold_variants`) |
 | 3.3 | ✓ | Observation write | Extraction output is persisted as an intermediate artifact (KG JSON) that can be written to the graph independently of extraction — re-runnable after store failures — converging on one commit function for every ingestion source. The write is an immutable per-(chunk, entity-identity) `:Observation`, never a merge into an existing node: a document's own fact-level dates are lifted before the write, and the projection rebuild (§4) runs inside the same transaction, not as a follow-up hook. | `artmind ingest write-to-graph`, `_commit_document_tx()` (`ingest.py`) |
 | 3.4 | ✓ | External KG import | Pre-extracted KG artifacts can be pulled from an external repository into local staging, conflict-checked against existing local documents, and committed via the same graph-write step as any other staged extraction. | `artmind ingest pull-kg`, `kg_pull.py:pull_kg` |
 | 3.5 | ✓ | Entity embeddings | Entities get vector embeddings to enable semantic entity search; an embedding is never nulled, only marked stale, so a service outage cannot make an entity invisible to search. | `artmind ingest embed-entities`, the embed sweep (`ingest.py`) |
@@ -575,21 +575,21 @@ already-`ok` entities/properties steps and every other chunk are left untouched.
 
 **3.2 Anti-drift name resolution**
 *Why it matters* — the two steps attack different problems and neither alone is enough.
-Retrieved vocabulary stops a *new document* inventing a fresh name for something already
-in the graph — it only ever shows names from `kind: recurrent` classes (an occurrent
-class's name is expected to be unique per occurrence, so there is nothing to reuse). The
-per-document canonicalization pass stops *one document* producing several names for one
+The vocabulary stops a *new document* inventing a fresh name for something already
+known — it only ever offers names of `name` and `category` classes (an occasion is keyed
+by its date, so there is nothing to reuse). The
+per-document fold stops *one document* producing several names for one
 thing — chunks extract in parallel and share no state, so nine chunks of one long document
 can independently name the same policy nine slightly different ways; only a pass that sees
-the whole document's output afterward can catch that. Neither step overwrites what a chunk
+the whole document's output afterward can catch that, and it runs in code. Neither step overwrites what a chunk
 actually said: the verbatim extracted name always survives as the observation's `name` and
-folds into the eventual entity's `aliases` — canonicalization only decides what feeds the
+folds into the eventual entity's `aliases` — the fold only decides what feeds the
 aggregate key (§4.1).
 *Test hint* — ingest a document whose Tier 2 rate is named three different ways across its
-own chunks, and confirm they collapse to one entity only when canonicalization runs — with
-the key function alone (no canonicalization), confirm they'd stay separate. Separately,
-ingest a second document naming the same recurrent entity yet another way and confirm the
-retrieved-vocabulary step steers the extractor back to the name already in use.
+own chunks, and confirm they collapse to one entity only when the fold runs — with
+the key function alone (no fold), confirm they'd stay separate. Separately,
+ingest a second document naming the same entity yet another way and confirm the
+vocabulary link steers the extractor back to the name already in use.
 
 **3.3 Observation write**
 *Why it matters* — the write is the single convergence point for every ingestion source

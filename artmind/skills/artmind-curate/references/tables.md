@@ -19,11 +19,11 @@ artmind db review --domain <d> --compact              # every table with somethi
 artmind db mappings <table> --domain <d> --compact    # column → entity_class, confirmed flag
 artmind db grain <table> --domain <d> --compact       # grain and bridge columns
 artmind db schema <table> --domain <d> --compact      # each column's profile and distinct_sample
-artmind domains entities-prompt <d>                   # the class descriptions the proposer read
+artmind query orient --domain <d> --compact            # classes with their schema definitions (peel 2)
 ```
 
-Read the schema through `domains entities-prompt`, not `domains/schemas/*.yaml`: the schema lives in
-the run folder.
+Read class descriptions through `artmind query orient --domain <d>`, not `domains/schemas/*.yaml`: the
+schema lives in the run folder.
 
 ## Judge
 

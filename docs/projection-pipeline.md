@@ -27,33 +27,25 @@ flowchart TD
     FM["frontmatter-only change<br/>metadata fast path — no version, no observations"]
     VER["_version + 1<br/>prior chunks → :DocChunkHistory<br/>prior observations → _status=history"]
     CHUNK["split into DocChunks<br/>block_hash per chunk"]
-    VOCAB["name vocabulary<br/>ANN over entity_embedding<br/>~25 nearby names · recurrent classes only"]
-    EX["chunk extraction — parallel<br/>entities · properties · relationships"]
-    LOOKUP["per-name lookup<br/>alias match + ANN over entity_name_embedding<br/>top 3 per recurrent-class name · no LLM"]
-    CANON["per-document canonicalization<br/>ONE LLM call over this document's own names"]
+    VOCAB["domain vocabulary<br/>reviewed names of the domain · candidates found in the chunk"]
+    EX["chunk extraction — parallel<br/>link mentions to vocabulary · properties · relationships"]
+    FOLD["per-document fold<br/>variants of one name folded by code · no LLM"]
     OBS[("Observation<br/>_status=latest<br/>name = exactly what the chunk said<br/>canonical_name = key input")]
 
     MD --> HASH
     HASH -- no --> FM
-    HASH -- yes --> VER --> CHUNK --> EX --> CANON --> OBS
+    HASH -- yes --> VER --> CHUNK --> EX --> FOLD --> OBS
     VOCAB -.->|prevents cross-document drift| EX
-    LOOKUP -.->|closest existing names, per name| CANON
-    CANON -.->|fixes intra-document drift| CANON
 ```
 
-The two anti-drift steps attack different problems. Retrieved vocabulary stops a
-new document inventing a fresh name for something already in the graph. The
-per-document canonicalization pass stops one document producing nine names for one
-thing — chunks extract in parallel and cannot see each other, so this runs once,
-after all of them, over the document's own output.
-
-The vocabulary is chosen from the document's opening text, so a name that first
-appears later gets no existing name to fold onto. Between extraction and
-canonicalization, each recurrent-class name is therefore looked up on its own: an
-existing entity of the same class and domain whose alias equals it, then its nearest
-entities on `entity_name_embedding` (name + short aliases, cosine ≥
-`ARTMIND_NAME_LOOKUP_MIN_SIM`, default 0.80). The canonicalization prompt shows them
-per name; the LLM still decides. `ARTMIND_NAME_LOOKUP=off` turns it off.
+The two anti-drift steps attack different problems. The domain vocabulary stops a
+new document inventing a fresh name for something the domain already knows: each
+chunk links a mention to a vocabulary entry instead of naming it freely. The
+per-document fold stops one document producing several names for one thing. Chunks
+extract in parallel and cannot see each other, so the fold runs once, after all of
+them, over the document's own names (case, spacing and title words, by code).
+Names the vocabulary does not hold stay scoped to their document, and a name the
+document call reveals as a variant becomes a same-as proposal, never a merge.
 
 ### What an Observation carries
 

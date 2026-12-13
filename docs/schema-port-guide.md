@@ -5,9 +5,9 @@ Every packaged schema meets the schema-led contract (spec
 `docs/schema-changelogs/p8b/`). A schema that lives only in a vault (`<vault>/.artmind/domains/schemas/`)
 is the user's committed file. Nothing in this repo rewrites it. These are the steps to port one.
 
-Linking is the default extraction mode. A schema that does not meet the contract still ingests, but its
-occasions get no roles and its classes get no closed types. `extraction: open` still selects the old
-pipeline until P8c removes it.
+Linking is the only extraction pipeline. Ingest refuses a schema that does not meet the contract: the file
+fails and `kg_error` names the issue count, the first issues and this guide. `extraction: open` is a
+validation error. `extraction: linking` is a warning: remove the key.
 
 ## 1. List what is missing
 
@@ -17,8 +17,9 @@ Run this inside the vault, with the branch's code if the fix is not released yet
 ARTMIND_NO_PROXY=1 artmind domains validate --domain <domain> --compact
 ```
 
-`contract_warnings` lists every issue, each with a code. `contract_count` gives the total. A port is done
-when the count is 0 and `ok` is true (no `violations`).
+`contract_warnings` lists every issue, each with a code. `contract_count` gives the total. The same issues
+are in `violations`, so `ok` is false while any remains. A port is done when the count is 0 and `ok` is
+true.
 
 ## 2. Fix by code
 
@@ -31,7 +32,6 @@ when the count is 0 and `ok` is true (no `violations`).
 | `roles` | Give every relationship that touches an occasion a `role:` (`who`, `where`, `about`, `why`). Every occasion class needs at least one `who` or `where` relationship. |
 | `rel_properties` | A relationship cannot carry properties. Turn each property into its own relationship, or into a property of a class. |
 | `part_free_text` | A part class keeps only short, declared properties (an identifier, numbers, closed values). Free text stays in the document. |
-| `mode` | Remove `extraction: open` when you want linking. |
 
 Also check these:
 

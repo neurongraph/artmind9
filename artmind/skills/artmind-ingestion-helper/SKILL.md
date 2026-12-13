@@ -670,7 +670,7 @@ pattern matches the chosen name.
 
 A schema with `graph_extraction: false` makes its domain chunks-only: `ingest sync|async`
 stops at DocChunks + embeddings, with no LLM call (no entities, properties, relationships,
-document summary or canonicalization). `artmind query domains-overview --compact` shows such
+or document summary). `artmind query domains-overview --compact` shows such
 a domain with `"graph_extraction": false` and store `chunks`; `ingest empty-extractions`
 ignores it, since empty observations are its intended result.
 
@@ -766,6 +766,7 @@ a document. Re-runs never overwrite a note the user edited: the new text appears
 | `No document sub-folders with document.json found` | Passed a high-level folder (e.g. `data/kg`) instead of the domain folder | The CLI will now search recursively and confirm — just proceed, or pass `--folder data/kg/DOMAIN` directly |
 | `Document not found in registry` | Never ingested on **this machine** — either never ingested, or ingested on another machine of the vault (then the message says it is staged) | Never ingested: `artmind ingest sync FILE`. Staged elsewhere: `artmind ingest sync "<path>" --reextract` from inside the vault |
 | `No chunks found` | `sync` hasn't been run yet, or only `async` was submitted but not completed | Check with `artmind ingest jobs`; if needed run `sync` |
+| File failed, `kg_error` says "schema <domain> breaks the schema-led contract (N issue(s)): ... Port it: docs/schema-port-guide.md" | The domain's schema fails the contract; ingest refuses it before any LLM call and keeps the previous staging | `artmind domains validate --domain DOMAIN --compact` lists the issues (`contract_warnings`); fix them as `docs/schema-port-guide.md` says, then re-run |
 | Extraction completes in seconds with 0 entities and all chunks failed | Too many concurrent jobs — Ollama cloud rate limiter rejected requests | Run max 5 jobs at a time. The file is marked failed and its previous extraction is kept; re-run it (`extract-kg`, or `ingest sync "<path>" --reextract`) |
 | A note's facts are missing from answers though its text is there | Its staged extraction is empty (an earlier bad run, before the loss guard) | `artmind ingest empty-extractions --domain DOMAIN` lists such notes; re-extract each with `artmind ingest sync "<path>" --reextract` |
 | Job stuck in `processing`, or crawling with repeated `Connection error` on chunks | Worker crashed or hit transient LLM-provider connection errors on a large document | Kill the worker (safe — progress is per-chunk/per-step durable). Then either `artmind ingest retry-job JOB_ID` (the job now reads as stalled, and the stuck file is re-queued) or `artmind ingest extract-kg DOC --domain DOMAIN` for one file. See Situations D.1 and E. |

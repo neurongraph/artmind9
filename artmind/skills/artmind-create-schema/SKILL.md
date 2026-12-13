@@ -54,15 +54,16 @@ should run it yourself before considering a schema done):
   only pipeline. A schema follows its contract: an explicit `identity:` on every
   class; a `role` on every occasion relationship; a closed `types:` list on every
   occasion, category and part class; no `type_examples` on an occasion or part
-  class; no relationship properties; no `extraction:` key. `artmind domains
-  validate` reports every break as `contract_warnings`, one `{code, text}` each
-  (codes: `identity`, `roles`, `types`, `family`, `type_examples`,
-  `part_free_text`, `rel_properties`, `mode`). **A new schema must have zero.**
+  class; no relationship properties; no `extraction:` key. Ingest refuses a
+  schema that breaks it. `artmind domains validate` reports every break in
+  `violations` (`ok` is false) and in `contract_warnings`, one `{code, text}`
+  each (codes: `identity`, `roles`, `types`, `family`, `type_examples`,
+  `part_free_text`, `rel_properties`). **A new schema must have zero.**
 
 ## Reference Assets
 
 This skill ships with two worked examples in `assets/`. Both follow the contract
-(`contract_warnings` empty; a test holds them to it), and their text is invented:
+(no contract issues; a test holds them to it), and their text is invented:
 
 | File | Purpose |
 |---|---|
@@ -190,9 +191,7 @@ distinguishing identifier belongs IN the name, because that's what tells one
 occurrence apart from another. An `identity: occasion` class (the default for
 `occurrent`) is named WITHOUT its date ("Tennis", not "Tennis on 2024-03-30"):
 its date is already part of its key, and ingest strips a date the model adds
-anyway (`meta.yaml`'s `kind_naming_rules` and `identity_naming_rules` render
-these instructions into the actual extraction prompt, so this reaches the
-model, not just you).
+anyway.
 The rule carries no example of its own. Give a recurrent class one from your
 own domain when the model needs to see it:
 
@@ -603,8 +602,9 @@ inherited: a dotted child (`papers.archive`) must set it in its own file.
 Every domain's documents are extracted by vocabulary linking: each chunk's
 mentions are linked to the domain vocabulary (`artmind vocabulary propose
 --domain D` fills it) instead of free-named. **A new schema does not write
-`extraction:`.** The key still loads (`open` | `linking`) but is going: a schema
-that writes it gets a `mode` warning, and it will be refused later. What linking
+`extraction:`.** `extraction: open` is a validation error (the open pipeline
+was removed; `docs/schema-port-guide.md` ports a schema). `extraction: linking`
+is a warning: delete the key. What linking
 needs from a schema is the contract above: an `identity:` on every class, a
 `role` on occasion relationships, closed `types:` on occasion, category and part
 classes.
@@ -689,9 +689,10 @@ undeclared `CLASS.key` is an error, a saved view reading one a warning (JSON
 `property_references`); `meta_warnings` flags a run folder still on the old
 open-schema properties template.
 
-`domains validate` also reports `contract_warnings` (per schema, a list of
-`{code, text}`, and a `contract_count`). **A new schema must have zero.** Fix
-each by its code:
+`domains validate` also reports the contract issues (per schema, a list of
+`{code, text}` as `contract_warnings`, and a `contract_count`; each also makes
+`ok` false). Ingest refuses a schema that has any. **A new schema must have
+zero.** Fix each by its code:
 
 | Code | Fix |
 |---|---|
@@ -702,7 +703,6 @@ each by its code:
 | `type_examples` | replace it with a closed `types:` on an occasion or part class |
 | `part_free_text` | keep only the identifier, `unit:` and `values:` properties on a part class |
 | `rel_properties` | remove `(properties: ...)`; declare distinct names with the same role |
-| `mode` | delete the `extraction:` key |
 
 ```bash
 artmind domains properties-prompt {domain_name}
@@ -721,8 +721,8 @@ artmind domains harmonize --domain {domain_name}
 
 Finally, a light manual check:
 - The `name:` field at the top matches the filename stem.
-- `subject`/`persona` are set if the defaults (description-derived subject,
-  "a subject-matter analyst") don't fit this domain's voice.
+- `subject` is set if the default (description-derived subject) doesn't fit
+  this domain's voice.
 
 ## Table mappings (structured data)
 
@@ -832,7 +832,6 @@ KEY` (SCD-2): `table2graph` then keeps history (see the reference's temporal rul
 name: {domain_name}
 description: {one-sentence description of documents in this domain}
 subject: {optional — feeds {{SUBJECT}} in the assembled prompt; defaults to description[:120]}
-persona: {optional — feeds {{PERSONA}}; defaults to "a subject-matter analyst"}
 
 temporal:                              # optional — only if documents carry their own date
   document:
@@ -894,6 +893,6 @@ guidance:                              # optional — schema-wide, not per-class
 □ domain-specific vocabulary used throughout (no generic placeholders left in)
 □ property names are singular, and one idea has one name across classes
   (`property_aliases` maps the variants already in use)
-□ `artmind domains validate --domain {name}` reports no violations and no `contract_warnings`
+□ `artmind domains validate --domain {name}` reports no violations (`ok` true)
 □ `artmind domains properties-prompt {name}` reads correctly end to end
 ```

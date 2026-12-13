@@ -48,7 +48,7 @@ similar questions) — and `artmind review shape-report` shows whether other dos
 The facts exist but are split across duplicate entities or merged into the
 wrong one. Evidence: two `entity-resolve` candidates or `entity-context`
 results for one real thing. Shape audit required. Proposal: a same-as /
-curation task (`artmind-curate`), or a canonicalization prompt fix if it is
+curation task (`artmind-curate`), or an extraction prompt fix if it is
 systematic.
 
 ### `extraction`

@@ -188,7 +188,7 @@ You will be asked for:
 - A one-sentence description of the documents
 - One or more representative sample documents
 
-The skill produces a fully-specified YAML schema with `entities_prompt`, `properties_prompt`, and `relationships_prompt` sections ready for ingestion. Once the file is written, use the new domain name with any `ingest` or `query` command.
+The skill produces a fully-specified YAML schema (classes, properties, relationships, types and roles) ready for ingestion. Once the file is written, use the new domain name with any `ingest` or `query` command.
 
 ---
 
