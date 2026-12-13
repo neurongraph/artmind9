@@ -38,7 +38,7 @@ alone — no content reads, no LLM — and harvests stamped baseline notes (§9)
 | Fact | Where checked |
 |---|---|
 | Chunks-only domains exist: `graph_extraction: false` makes `extract_kg` skip every LLM graph step, stage chunks + embeddings with empty observations, and route `artmind-query` straight to `vector-text` | spec 2026-10-30; `artmind/ingest.py` |
-| docling converts pdf/pptx via subprocess, docx and audio in-process; it lives in the `[ingest]` extra, and `ingest.SUPPORTED_SUFFIXES` already names what is convertible | `artmind/docling_render.py`; `docs/INSTALL.md` |
+| docling converts pdf/pptx via subprocess, docx, html (`.html/.htm`, `html_convert.convert_html`; merged from origin/master 2026-12-13) and audio in-process; it lives in the `[ingest]` extra, and `ingest.SUPPORTED_SUFFIXES` already names what is convertible | `artmind/docling_render.py`; `docs/INSTALL.md` |
 | Content-keyed LLM caches that are never pruned are an established pattern: `logs/backfill-cache/<sha>.json`, `logs/preprocess-cache/`, `logs/topic-map-cache/` | `backfill.py`; preprocess spec 2026-12-05 |
 | Regenerate-in-place with a sha guard, a `(regenerated)` candidate in `_Inbox`, `_regenerated_for` frontmatter, and a candidate that is never ingested even when named | `artmind/preprocess/note_output.py`; spec 2026-12-05 §13 |
 | Bounded content sampling before an LLM call is an established pattern (`ARTMIND_KG_SUMMARY_SAMPLE_CHARS`, default 12000) | `artmind/document_context.py` |
@@ -139,9 +139,12 @@ cloud or local disk, outside any vault.
   `.DS_Store`, `~$*` office locks, `.tmp*` sync temporaries, `.#*`, and any directory that is
   a vault — §3) plus per-root `ignore`.
 - **Changed or new file** → by suffix (checked against `ingest.py` 2026-12-13):
-  - pdf / pptx / docx (`DOCLING_SUFFIXES`) → docling into `logs/index-lite-tmp/<run-id>/`,
-    deleted in `finally` (R3), with image description **off** and `ARTMIND_PAGE_REPAIR`
-    forced to `detect` for the run (R9), so no image leaves the machine;
+  - pdf / pptx / docx / html (`DOCLING_SUFFIXES`) → docling into
+    `logs/index-lite-tmp/<run-id>/`, deleted in `finally` (R3), with image description
+    **off** and `ARTMIND_PAGE_REPAIR` forced to `detect` for the run (R9), so no image leaves
+    the machine; html through `html_convert.convert_html` (decision 2026-12-13), which never
+    fetches or describes images (an `<img>` becomes its alt text), so `images: on` does not
+    change an html file;
   - csv / xlsx / xlsm (`STRUCTURED_EXTENSIONS`) → no docling and no structured store: per
     sheet, the sheet name, header row and first rows as text (openpyxl, read-only, already
     in the `[ingest]` extra), within the sample bound — the description says what the table
@@ -151,7 +154,7 @@ cloud or local disk, outside any vault.
   - image files (`IMAGE_EXTENSIONS`) and unknown binaries → name-only, unless `images: on`;
   - every name-only row counted in `warnings`, never silent.
 - **`images: on`** (per root, default off; decision 2026-12-13): embedded images in pdf /
-  pptx / docx are described through `ARTMIND_IMAGE_MODEL` as in ingestion
+  pptx / docx (not html, above) are described through `ARTMIND_IMAGE_MODEL` as in ingestion
   (`ingest._describe_images`, page repair still off), and image files get one description
   call each; descriptions cached by image sha beside the text cache. The privacy line then
   names images too: **image content of these files goes to the configured image model**.
@@ -203,7 +206,7 @@ descriptions:
 
 - **Project folders** are the root's direct children that contain files, plus the root itself.
 - A folder with **any** mtime change → (1) sample the changed files (text directly;
-  pptx/xlsx/pdf via temp docling conversion; `_baseline/` notes are **included** — decision
+  pptx/xlsx/pdf/html via temp conversion; `_baseline/` notes are **included** — decision
   2026-12-12: they are content, and a README that reflects the research is the point),
   (2) one LLM call regenerates the folder's
   README **marker block** — input: the current block plus the samples; output at most ~100

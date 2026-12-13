@@ -156,7 +156,8 @@ atomic save leaves no temp on failure.
 
 - `convert.py` (A2): `convert_for_description(path, tmp_dir, *, images: bool) -> str | None`
   — text suffixes read directly (bounded by the sample cap); `DOCLING_SUFFIXES` (pdf, pptx,
-  docx) via `docling_render._docling_command` into `tmp_dir`, body rendered, **no page
+  docx via `docling_render._docling_command`; html via `html_convert.convert_html`, which
+  never touches images) into `tmp_dir`, body rendered, **no page
   check, no page repair, no staging writes**, and image description only when the root says
   `images: on` (spec §5, decision 2026-12-13); `STRUCTURED_EXTENSIONS` (csv, xlsx, xlsm) as
   sheet names + header row + first rows via openpyxl / csv, within the sample cap; image
@@ -177,7 +178,8 @@ changed content = one call; prompt-version or model bump misses the cache; provi
 name-only row + warning, run continues; conversion output deleted after the run (assert the
 tmp dir is gone, also on the failure path); audio → name-only; images → name-only and **no
 image-model call** with `images` off, one cached call each with `images: on`; xlsx → headers
-and first rows only; a directory holding `.artmind/vault.yaml` is skipped (T2's walk); text
+and first rows only; an html file is described from its converted text, with no image call
+even under `images: on`; a directory holding `.artmind/vault.yaml` is skipped (T2's walk); text
 file sampled
 at the cap; `--maxFiles` deferral leaves the remainder for the next run and says so in
 `next`.
