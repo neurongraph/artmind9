@@ -84,7 +84,7 @@ WRITE_COMMANDS: dict[str, int] = {
         "preprocess save", "preprocess delete", "preprocess names approve", "preprocess names reject",
         "vocabulary propose", "vocabulary accept", "vocabulary reject", "vocabulary rename", "vocabulary merge", "vocabulary split", "vocabulary rekey", "vocabulary promote",
         "topic build", "topic refresh", "topic delete",
-        "vault sync", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
+        "vault sync", "vault carry-over", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
         "mart enrich", "mart review set", "mart review accept", "mart review reject", "mart calendar set", "mart build",
     )},
     **{p: 2 for p in (
@@ -355,6 +355,8 @@ EFFECT_KINDS = frozenset({
     "preprocess_save", "preprocess_delete", "name_correction", "name_rejection", "document_reprepare",
     "vocabulary_entry", "vocabulary_proposal", "staged_observation", "staged_document",
     "same_as_link", "same_as_unlink", "same_as_proposal",
+    "carry_over_documents", "carry_over_config", "carry_over_schemas", "carry_over_tables",
+    "carry_over_successor",
 })
 
 SAMPLE_CAP = 10

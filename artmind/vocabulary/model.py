@@ -18,7 +18,7 @@ from artmind.vocabulary.forms import normalise
 
 FORMAT = 1
 STATUSES = ("accepted", "pending", "rejected")
-SOURCES = ("proposal", "user", "graph", "promotion")
+SOURCES = ("proposal", "user", "graph", "promotion", "carry-over")
 _KEYS = ("id", "name", "class", "status", "aliases", "proposed_aliases", "documents", "source",
          "disambiguator", "narrator", "merged_ids", "split_from", "split_alias")
 

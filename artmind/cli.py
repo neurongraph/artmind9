@@ -8104,7 +8104,7 @@ def _echo_sync_status(sync: dict) -> None:
 
 @cli.group("vault")
 def vault():
-    """Create or join a vault in one command (`new`), which vault is active and how far behind it each store is (`status`), git-diff-driven sync into Neo4j/the structured store (`sync`), settling merge conflicts in artmind's generated files (`resolve`), read-only readiness checks for Obsidian Git (`doctor`), and the one-off move of per-ingest fields out of notes (`migrate-frontmatter`)."""
+    """Create or join a vault in one command (`new`), which vault is active and how far behind it each store is (`status`), git-diff-driven sync into Neo4j/the structured store (`sync`), settling merge conflicts in artmind's generated files (`resolve`), read-only readiness checks for Obsidian Git (`doctor`), carrying a v1 vault's documents, config, schemas and same-as decisions into a fresh v2 vault (`carry-over`), and the one-off move of per-ingest fields out of notes (`migrate-frontmatter`)."""
     pass
 
 
@@ -8358,6 +8358,54 @@ def vault_doctor_cmd(compact):
     _echo_json(result, compact)
     if not result["ok"]:
         raise SystemExit(1)
+
+
+@vault.command("carry-over")
+@click.option("--from", "source", required=True, type=click.Path(file_okay=False), help="The v1 vault's root directory.")
+@dry_run_option("Report what each step would copy, seed and write, writing nothing.")
+@compact_option
+def vault_carry_over_cmd(source, dry_run, compact):
+    """Bring a v1 vault's documents, config, schemas, tables and same-as decisions into this fresh v2 vault.
+
+    Run inside the new vault (cwd or ARTMIND_VAULT); --from is the v1 vault root.
+    Steps, each reported in `effect.changes`: documents (every file outside
+    .artmind/ .git/ .obsidian/ .claude/ .opencode/ .pi/, paths kept); config
+    (`.artmind/domains/{views,topic_plans,mart,insights,preprocess,plan,metadata,
+    table_mappings}/`, `.artmind/reviews/`, and v1's `ingest.mappings`/`trigger`
+    merged into vault.yaml, never `vault_id`); schemas (a packaged counterpart
+    replaces the v1 file; a vault-only schema is copied and validated, its issues
+    listed under `schemas.failing`, see docs/schema-port-guide.md); structured
+    tables; vocabulary (each v1 same-as group of one `identity: name` class the
+    target schema declares becomes one `accepted` entry, `source: carry-over`,
+    merged into an existing entry of that name; other groups are dropped and
+    counted); and the successor (v1's data_model.yaml names this vault).
+
+    A file already in the target is left alone (conflicts are reported). A schema
+    that fails validation does not stop the other steps. Not copied: traces,
+    conversations, caches, insights snapshots, the registry, staging, curation
+    records, same_as.yaml, logs. Refuses when --from is this vault or not a vault,
+    or when this vault already holds staged data or a registry. --dryRun writes
+    nothing.
+    """
+    _setup_logger()
+    from artmind import carry_over as co
+    from artmind import vault as vault_mod
+
+    try:
+        target = vault_mod.resolve_vault()
+    except vault_mod.VaultError as e:
+        raise click.ClickException(str(e))
+    if target is None:
+        raise click.ClickException(
+            "Not inside an artmind vault.\n"
+            "  cd into the new vault (or set ARTMIND_VAULT) and run carry-over there."
+        )
+    p = co.plan(target, Path(source).expanduser())
+    result = co.payload(p) if dry_run else None
+    if not dry_run:
+        co.apply(p)
+        result = co.payload(p)
+    _echo_json(with_effect(result, co.effect(p), dry_run), compact)
 
 
 @vault.command("migrate-frontmatter")

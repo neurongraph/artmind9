@@ -78,19 +78,21 @@ def stamp_to(model_file: Path, version: int) -> None:
     _write_record(model_file, {"version": int(version), **record})
 
 
-def _set_key(key: str, value: str) -> None:
-    record = _read_record(MODEL_FILE)
-    state, version = _file_state()
+def _set_key(key: str, value: str, model_file: Path | None = None) -> None:
+    target = MODEL_FILE if model_file is None else Path(model_file)
+    record = _read_record(target)
+    state, version = _file_state(target)
     if state != "ok":
-        raise click.ClickException(f"data_model.yaml is {state}; cannot record the {key}.")
+        raise click.ClickException(f"{target} is {state}; cannot record the {key}.")
     record["version"] = version
     record[key] = value
-    _write_record(MODEL_FILE, record)
+    _write_record(target, record)
 
 
-def set_successor(path) -> None:
-    """Record the v2 vault being built to replace this one (keeps `version`; atomic)."""
-    _set_key("successor", str(path))
+def set_successor(path, model_file: Path | None = None) -> None:
+    """Record the v2 vault being built to replace this one (keeps `version`; atomic).
+    `model_file` names another vault's `data_model.yaml` (`vault carry-over` writes the v1 vault's)."""
+    _set_key("successor", str(path), model_file)
 
 
 def set_cutover(date) -> None:
@@ -146,12 +148,13 @@ def is_fresh(model_file: Path | None = None, db_path: Path | None = None, kg_dir
     return True
 
 
-def _file_state() -> tuple[str, int]:
+def _file_state(model_file: Path | None = None) -> tuple[str, int]:
     """`("ok", n)`, `("malformed", 0)` or `("absent", 0)`; never writes."""
-    if not MODEL_FILE.exists():
+    model_file = MODEL_FILE if model_file is None else Path(model_file)
+    if not model_file.exists():
         return "absent", 0
     try:
-        data = yaml.safe_load(MODEL_FILE.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(model_file.read_text(encoding="utf-8")) or {}
         return "ok", int(data["version"])
     except (OSError, yaml.YAMLError, KeyError, TypeError, ValueError):
         return "malformed", 0
