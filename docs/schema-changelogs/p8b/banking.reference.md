@@ -14,4 +14,12 @@ No merges. Schema guidance names no removed relationship.
 
 ## Pilot
 
-Not run in this task (schema edits only); parts-vs-names for RATE_ENTRY left as names.
+Parts-vs-names for RATE_ENTRY left as names.
+
+kgx_bank_d, linking mode, the 2 public reference notes:
+
+- 52 observations and 116 relationships kept.
+- Classes: NOTIFICATION_CONTACT 11, RESPONSE_ACTION 9, RATE_ENTRY 8, SEVERITY_LEVEL 8, INCIDENT_TYPE 6,
+  PRODUCT 5, TRANSACTION 1.
+- The one TRANSACTION is typed, with no `who` or `where`. 64 relationships, none with a role.
+- Dropped 0, adjusted 1 (downgraded).

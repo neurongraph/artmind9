@@ -38,10 +38,6 @@ Schema guidance: the "PRODUCT charges_fee FEE" and "PRODUCT → TERMS_CLAUSE" li
 their product when the text says so. No `property_aliases` or `RIGHT:` text named a removed key. No code or test reads a removed name.
 INTEREST_RATE_TIER stays a name class.
 
-## Pilot
-
-Not run in this task (schema edits only).
-
 ## Pilot (kgx_bank_d, 2026-12-13)
 
 Two public notes (product pricing guide 2026, SmartSaver terms and conditions), linking mode, 512 s.

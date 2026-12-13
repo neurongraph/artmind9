@@ -29,10 +29,6 @@ ACCOUNT_HOLDER `applies_to`, JOINT_ACCOUNT `governs`, KYC_VERIFICATION and AML_S
 Base classes: nothing in the 12 pointed at a policy part, so none changed. No `property_aliases` or `RIGHT:` text named a removed key
 (the only one was the POLICY_PROVISION naming example, removed). No code or test reads a removed name.
 
-## Pilot
-
-Not run in this task (schema edits only).
-
 ## Pilot (kgx_bank_d, 2026-12-13)
 
 Three public banking-corpus notes (AML policy, customer identification policy v1 and v2), linking mode (the

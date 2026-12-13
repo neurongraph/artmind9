@@ -28,3 +28,25 @@ Pilot on a private vault: pending (counts only).
 | `property_aliases` | 5 entries | `relationship_to_writer: relationship_to_diarist` removed (target gone); the other 4 kept (targets exist) | alias targets must be declared |
 | `temporal.document_patterns.valid_from` filename | `^(\d{4}-\d{2}-\d{2})$` | `^(\d{4}-\d{2}-\d{2})(?: voice)?$` | a voice-note transcript `<date> voice.md` is dated too (decision 2) |
 | first_line pattern, `persona`, `subject`, `description`, `temporal` rest, guidance | - | unchanged | guidance named no removed class |
+
+## Pilot (private journal pilot vault, 2026-12-13)
+
+Counts only; no names or text from the vault are recorded here.
+
+Extraction check on the same 5 chunks, the old schema against the new one:
+
+| | old | new |
+|---|---|---|
+| claims | 0.954 | 0.984 |
+| roles | 0.986 | 1.0 |
+| dates | 0.80 | 0.95 |
+
+5 sampled notes re-extracted under the new schema (linking mode):
+
+- 30 HAPPENING occasions: all 30 typed, all 30 dated, 26 with a `who` or `where`.
+- Roles on the new relationships: who 33, where 23, why 14, about 11. The rest of the graph (124 notes not
+  re-extracted) still holds the old ACTIVITY, EVENT and STATE_CHANGE classes, with no roles.
+- Drop log over the 4 notes that logged one: 26 dropped (unlinked_endpoint 20, not_admitted 3,
+  undeclared_relationship 2, described_not_who 1), none adjusted.
+
+Not yet run: a full re-extraction of the vault, and the two-run class and type agreement check.

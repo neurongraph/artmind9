@@ -29,4 +29,21 @@ Properties removed from TERM are not named by `property_aliases` or a `RIGHT:` e
 
 ## Pilot
 
-Pilot: pending (dry run on a private vault, counts only).
+Run on a private contracts vault. Counts only; no names or text from it are recorded here.
+
+Call 1 (`review reextract`, a dry run over 5 chunks, the new schema against the stored extraction):
+
+- Nodes: 12 added, 56 removed, 14 kept. Edges: 34 added, 125 removed, 5 kept. No step failed.
+- Removed by class: TERM 20 (expected: TERM is now a part class, so call 1 no longer offers it), CONTRACT 7,
+  CHARGE 7, DELIVERABLE 6, ORGANIZATION 6, SYSTEM 5, AMENDMENT 3, MILESTONE 2.
+- Added by class: CHARGE 3, ORGANIZATION 3, AMENDMENT 2, MILESTONE 2, DELIVERABLE 1, CONTRACT 1.
+
+Part classification (one stored contract body, about 47k characters; the parts stage alone, no graph write):
+
+- 128 candidates (sections 19, numbered sections 7, titled lists 50, table rows 45, items 7).
+- 69 calls, 128k prompt characters.
+- 64 classified as TERM, all 64 typed, 49 with a clause number. No drops.
+- The other 64 candidates stay unclassified (headings and rows that are not terms).
+
+Not yet run: a full re-ingest of the vault under the new schema (the vault's data model is behind the
+code, so writes are refused until it is migrated).
