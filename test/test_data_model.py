@@ -412,3 +412,89 @@ def test_graph_probe_session_has_notifications_off(monkeypatch):
     with _REAL_NEO4J_SESSION():
         pass
     assert "notifications_min_severity" not in seen
+
+
+# ── version 2: a v1 vault names its successor ───────────────────────────────
+
+import datetime
+
+_V1 = {"version": 1}
+
+
+def _write_record(model, **extra):
+    (model / "data_model.yaml").write_text(yaml.safe_dump({**_V1, **extra}))
+
+
+def test_current_is_two_and_a_fresh_vault_is_stamped_two(model):
+    assert dm.CURRENT == 2
+    dm.require_current("ingest sync")
+    assert _file_version(model) == 2
+
+
+def test_no_successor_says_to_build_a_v2_vault(model):
+    _write_record(model)
+    with pytest.raises(dm.DataModelBehind, match=r"model 1, the code needs 2.*build a v2 vault.*vault new.*carry-over"):
+        dm.require_current("ingest sync")
+
+
+def test_parallel_run_allows_writes_and_reads_name_the_successor(model, capsys):
+    import click
+
+    _write_record(model, successor="/v/new")
+    dm.require_current("ingest sync")  # allowed; nothing stamped over the v1 record
+    assert _file_version(model) == 1
+    with click.Context(click.Command("x")) as ctx:
+        dm.warn_if_behind()
+        assert "a v2 vault is being built at /v/new" in ctx.find_root().meta[dm.WARNING_META]
+    assert capsys.readouterr().err.count("a v2 vault is being built at /v/new") == 1
+
+
+def test_parallel_run_ignores_a_version_1_graph(model, monkeypatch):
+    _write_record(model, successor="/v/new")
+    monkeypatch.setattr(dm, "read_graph_version", lambda stamp_fresh=False: 1)
+    dm.require_current("ingest sync")
+
+
+def test_cutover_refuses_writes_with_the_window(model):
+    _write_record(model, successor="/v/new", cutover="2026-12-20")
+    inside = datetime.date(2027, 1, 19)  # cutover + 30 days
+    msg = dm._file_problem("ingest sync", today=inside)
+    assert msg == ("ingest sync: this vault was replaced by /v/new on 2026-12-20; write there "
+                   "(read-only until 2027-01-19)")
+    after = datetime.date(2027, 1, 20)
+    assert dm._file_problem("ingest sync", today=after) == (
+        "ingest sync: this vault was replaced by /v/new on 2026-12-20; write there")
+
+
+def test_cutover_write_is_refused_by_require_current(model, monkeypatch):
+    monkeypatch.setattr(dm, "_today", lambda: datetime.date(2026, 12, 21))
+    _write_record(model, successor="/v/new", cutover="2026-12-20")
+    with pytest.raises(dm.DataModelBehind, match=r"replaced by /v/new on 2026-12-20; write there \(read-only until 2027-01-19\)"):
+        dm.require_current("ingest sync")
+
+
+def test_cutover_read_warns_and_works(model):
+    import click
+
+    _write_record(model, successor="/v/new", cutover="2026-12-20")
+    with click.Context(click.Command("x")) as ctx:
+        dm.warn_if_behind()
+        assert "replaced by /v/new on 2026-12-20" in ctx.find_root().meta[dm.WARNING_META]
+
+
+def test_helpers_keep_version_and_each_other(model):
+    dm.stamp(1)
+    dm.set_successor("/v/new")
+    dm.set_cutover("2026-12-20")
+    rec = yaml.safe_load((model / "data_model.yaml").read_text())
+    assert rec == {"version": 1, "successor": "/v/new", "cutover": "2026-12-20"}
+    assert dm.replacement() == ("/v/new", datetime.date(2026, 12, 20))
+    dm.stamp(1)  # restamping keeps successor and cutover
+    assert yaml.safe_load((model / "data_model.yaml").read_text()) == rec
+    assert list(model.glob(".data_model.*")) == []
+
+
+def test_a_version_1_graph_is_readable(model, monkeypatch):
+    dm.stamp(dm.CURRENT)
+    monkeypatch.setattr(dm, "read_graph_version", lambda stamp_fresh=False: 1)
+    dm.warn_if_behind()  # a read never opens or refuses on the graph

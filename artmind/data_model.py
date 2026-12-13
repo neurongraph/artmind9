@@ -13,6 +13,7 @@ bumps ``CURRENT`` and reuses it. A read never writes either record.
 """
 from __future__ import annotations
 
+import datetime
 import functools
 import os
 import sys
@@ -25,7 +26,11 @@ import yaml
 
 from paths import CURATION_DIR, DATA_MODEL_FILE, DB_PATH, KG_DIR, SAME_AS_FILE as _SAME_AS_FILE
 
-CURRENT = 1
+#: 1 = the original pipeline; 2 = built by the schema-led pipeline. No migration ships: a
+#: version-1 vault is replaced by a new v2 vault (`vault new`, `vault carry-over`).
+CURRENT = 2
+#: Days after `cutover` that a replaced v1 vault's refusal says it is read-only.
+READ_ONLY_DAYS = 30
 MODEL_FILE: Path = DATA_MODEL_FILE
 SAME_AS_FILE: Path = _SAME_AS_FILE
 #: Key on the root click context's meta: the behind-message a read carries into its JSON `warnings`.
@@ -45,17 +50,75 @@ class DataModelBehind(click.ClickException):
 
 # ── the committed file ───────────────────────────────────────────────────────
 
-def stamp_to(model_file: Path, version: int) -> None:
-    """Write `version` to `model_file` atomically (temp file beside it, `os.replace`)."""
+def _write_record(model_file: Path, record: dict) -> None:
     model_file.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=model_file.parent, prefix=".data_model.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            yaml.safe_dump({"version": int(version)}, fh)
+            yaml.safe_dump(record, fh)
         os.replace(tmp, model_file)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _read_record(model_file: Path) -> dict:
+    try:
+        data = yaml.safe_load(Path(model_file).read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def stamp_to(model_file: Path, version: int) -> None:
+    """Write `version` to `model_file` atomically (temp file beside it, `os.replace`).
+    A `successor` / `cutover` already in the file is kept."""
+    record = _read_record(model_file)
+    record = {k: v for k, v in record.items() if k in ("successor", "cutover")}
+    _write_record(model_file, {"version": int(version), **record})
+
+
+def _set_key(key: str, value: str) -> None:
+    record = _read_record(MODEL_FILE)
+    state, version = _file_state()
+    if state != "ok":
+        raise click.ClickException(f"data_model.yaml is {state}; cannot record the {key}.")
+    record["version"] = version
+    record[key] = value
+    _write_record(MODEL_FILE, record)
+
+
+def set_successor(path) -> None:
+    """Record the v2 vault being built to replace this one (keeps `version`; atomic)."""
+    _set_key("successor", str(path))
+
+
+def set_cutover(date) -> None:
+    """Record the day this vault was replaced by its successor (`YYYY-MM-DD` or a date;
+    keeps `version`; atomic)."""
+    day = date if isinstance(date, datetime.date) else datetime.date.fromisoformat(str(date))
+    _set_key("cutover", day.isoformat())
+
+
+def replacement() -> tuple[str | None, datetime.date | None]:
+    """`(successor, cutover)` from the committed file; None for each that is absent or unreadable."""
+    record = _read_record(MODEL_FILE)
+    successor = record.get("successor")
+    cutover = record.get("cutover")
+    if isinstance(cutover, str):
+        try:
+            cutover = datetime.date.fromisoformat(cutover)
+        except ValueError:
+            cutover = None
+    elif isinstance(cutover, datetime.datetime):
+        cutover = cutover.date()
+    elif not isinstance(cutover, datetime.date):
+        cutover = None
+    return (str(successor) if successor else None), cutover
+
+
+def _today() -> datetime.date:
+    return datetime.date.today()
 
 
 def stamp(version: int) -> None:
@@ -162,10 +225,20 @@ def read_graph_version(stamp_fresh: bool = False) -> int | None:
 
 #: What to say when data is behind: the one-off migration to model 1 was removed (sunset).
 _NO_MIGRATION = ("This artmind no longer carries the migration to that model; migrate it with an "
-                 "artmind release from before the temporal_v1 sunset.")
+                 "artmind release from before the temporal_v1 sunset, or build a v2 vault "
+                 "(`artmind vault new`, then `artmind vault carry-over --from <this vault>`; "
+                 "docs/schema-port-guide.md).")
 
 
-def _file_problem(command: str) -> str | None:
+def _parallel_run(version: int) -> bool:
+    """A version-1 vault whose v2 successor is being built (no cutover yet): still live."""
+    if version >= CURRENT:
+        return False
+    successor, cutover = replacement()
+    return bool(successor) and cutover is None
+
+
+def _file_problem(command: str, write: bool = True, today: datetime.date | None = None) -> str | None:
     state, version = _file_state()
     if state == "malformed":
         return (f"{command}: data_model.yaml is unreadable. Restore it from git.")
@@ -175,6 +248,21 @@ def _file_problem(command: str) -> str | None:
         return (f"{command}: this vault's data is at model {version}, newer than this artmind "
                 f"(model {CURRENT}). Upgrade artmind.")
     if version < CURRENT:
+        successor, cutover = replacement()
+        if successor and cutover is None:
+            if write:
+                return None  # v1 is still the live vault while v2 is built
+            return (f"{command}: this vault is at model {version}; a v2 vault is being built at "
+                    f"{successor}.")
+        if successor and cutover is not None:
+            until = cutover + datetime.timedelta(days=READ_ONLY_DAYS)
+            text = f"{command}: this vault was replaced by {successor} on {cutover.isoformat()}"
+            if not write:
+                return text + "; write there."
+            text += "; write there"
+            if (today or _today()) <= until:
+                text += f" (read-only until {until.isoformat()})"
+            return text
         return (f"{command}: this vault's data is at model {version}, the code needs {CURRENT}. "
                 f"{_NO_MIGRATION}")
     return None
@@ -204,7 +292,10 @@ def require_current(command: str, *, stamp_fresh: bool = True, dry_run: bool | N
         raise DataModelBehind(problem)
     quiet = _dry_run() if dry_run is None else dry_run
     quiet = quiet or not stamp_fresh
-    if not quiet and _file_state()[0] == "absent":
+    state, file_version = _file_state()
+    if state == "ok" and _parallel_run(file_version):
+        return  # the v1 vault's own graph is version 1 too; nothing to stamp
+    if not quiet and state == "absent":
         stamp(CURRENT)  # is_fresh held above
     problem = _graph_problem(command, read_graph_version(stamp_fresh=not quiet))
     if problem:
@@ -216,7 +307,7 @@ def warn_if_behind() -> None:
     record is behind. Checks the file only (a read opens no Neo4j connection for this);
     never fails, never writes."""
     try:
-        text = _file_problem("this command")
+        text = _file_problem("this command", write=False)
     except Exception:  # noqa: BLE001 - a warning must not break a read
         return
     if not text:
