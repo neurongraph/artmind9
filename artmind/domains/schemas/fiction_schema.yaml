@@ -72,11 +72,16 @@ entity_types:
       - wears
       - controls
       EVENT:
-      - 'participates_in (properties: {role: investigator|victim|perpetrator|witness|helper})'
-      - emotions_felt
-      - causes
-      - solves
-    guidance: Include persons who are only talked about but never appear directly on the page.
+      - {name: INVESTIGATES_EVENT, role: who}
+      - {name: VICTIM_OF, role: who}
+      - {name: PERPETRATES, role: who}
+      - {name: WITNESSES, role: who}
+      - {name: HELPS_IN, role: who}
+      - {name: SOLVES, role: who}
+      - {name: CAUSES, role: why}
+    guidance: A mention is a person the story names or describes, including one who is only talked about
+      and never appears on the page. How a person took part in an event is the relationship's name
+      (victim, perpetrator, witness), not a property of the link.
   LOCATION:
     kind: recurrent
     identity: name
@@ -136,28 +141,30 @@ entity_types:
     identity: occasion
     description: Any significant happening that advances the plot, reveals character, or changes the situation.
       Not every action — only those with narrative weight.
-    type_examples:
-    - meeting
-    - crime
-    - discovery
-    - confrontation
-    - revelation
-    - journey
-    - escape
-    - resolution
-    - deception
-    - investigation
-    - conversation
-    - conflict
-    - ceremony
-    - episode
+    guidance: A mention is one scene or happening the story narrates or recalls. Pick the one type that
+      fits best; a character's allegiance shifting or a relationship breaking is type state_change. An
+      abstract idea or mystery is a CONCEPT, not an event.
+    types:
+      meeting: {family: encounter}
+      conversation: {family: encounter}
+      confrontation: {family: encounter}
+      conflict: {family: encounter}
+      ceremony: {family: encounter}
+      crime: {family: crime}
+      deception: {family: crime}
+      escape: {family: crime}
+      discovery: {family: reveal}
+      revelation: {family: reveal}
+      investigation: {family: pursuit}
+      journey: {family: pursuit}
+      resolution: {family: resolution}
+      state_change: {family: change}
+      episode: {family: other}
     properties:
       sequence_number:
         hint: chronological position
       what_changed:
         hint: consequence
-      who_was_involved:
-        hint: list with roles
       emotions:
         hint: emptions felt or expressed by characters
       is_turning_point: {}
@@ -169,7 +176,15 @@ entity_types:
         hint: date and/or time
     relates_to:
       LOCATION:
-      - occurs_at
+      - {name: OCCURS_AT, role: where}
+      OBJECT:
+      - {name: INVOLVES_OBJECT, role: about}
+      CONCEPT:
+      - {name: EXPRESSES, role: about}
+      - {name: RESOLVES, role: about}
+      EVENT:
+      - {name: TRIGGERED_BY, role: why}
+      - {name: RESULTED_FROM, role: why}
   ORGANIZATION:
     kind: recurrent
     identity: name
@@ -248,44 +263,13 @@ entity_types:
     - paradox
     properties: {}
     relates_to:
-      other:
+      PERSON:
       - involves
-      - expressed_through
-      - resolved_by
-      - triggers
-      - resolves
-    guidance: 'Properties vary by concept type: if a theme, note how it manifests and which characters/events
+      - motivates
+    guidance: 'A mention is an idea the story names or builds on, not a scene. Properties vary by concept type: if a theme, note how it manifests and which characters/events
       embody it; if a mystery, the puzzle, whether it is resolved, and the resolution; if a deduction,
       the observation, inference, conclusion, certainty, and method; if a motive, whose motive, what they
       want, and what they will do for it.'
-  STATE_CHANGE:
-    kind: occurrent
-    identity: occasion
-    description: A change in an entity's state, status, or relationship over time — extract when the narrative
-      marks that something became different from before (a character's allegiance shifting, a relationship
-      breaking, a plan starting or ending). Carry the point in the story it happened.
-    type_examples:
-    - mood_shift
-    - relationship_change
-    - plan_started
-    - plan_ended
-    - status_change
-    properties:
-      what_changed:
-        hint: the entity or relationship affected
-      from_state: {}
-      to_state: {}
-      date_or_time:
-        hint: when the change occurred in the story's timeline
-        temporal: valid_from
-    relates_to:
-      PERSON:
-      - state_of
-      - affects
-      - involves
-      EVENT:
-      - triggered_by
-      - resulted_from
 guidance:
   relationships: Character arcs (how a relationship between two PERSON entities evolves) are captured
     with multiple edges across the story, not collapsed into one.

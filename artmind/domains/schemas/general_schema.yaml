@@ -12,10 +12,10 @@ guidance:
     best captures its role in THIS document. E.g., "GDP growth rate" is a METRIC, not a CONCEPT. "Inflation"
     is a CONCEPT, not a METRIC. Prefer PERSON/ORGANIZATION/LOCATION over the generic THING class where
     applicable.'
-  relationships: |-
-    CLAIM STRUCTURE IS CORE: for general documents, the most important graph structure is often THING makes CLAIM, CLAIM is supported_by METRIC, CLAIM is sourced_from SOURCE. Always look for this chain.
-    CLAIM→METRIC and CLAIM→SOURCE chains captured.
-    THING→CLAIM authorship captured where present.
+  relationships: 'CLAIM STRUCTURE IS CORE: for general documents, the most important graph structure is
+    often a PERSON, ORGANIZATION or THING that MAKES a CLAIM, the CLAIM SUPPORTED_BY a METRIC and SOURCED_FROM
+    a SOURCE. Always look for this chain. Who took part in an event is the relationship''s name (PARTICIPATES_IN,
+    ORGANISED, ANNOUNCED), not a property.'
 entity_types:
   THING:
     kind: recurrent
@@ -73,20 +73,17 @@ entity_types:
       - related_to
       - specialises_in
       EVENT:
-      - participates_in
-      - caused
-      - was_affected_by
-      - announced
-      - organised
-      - attended
-      - triggered
-      - responded_to
+      - {name: PARTICIPATES_IN, role: who}
+      - {name: ORGANISED, role: who}
+      - {name: ANNOUNCED, role: who}
+      - {name: RESPONDED_TO, role: who}
+      - {name: CAUSED, role: why}
       CLAIM:
-      - makes
-      - refutes
-      - supports
-      - is_subject_of
-      - is_author_of
+      - {name: MAKES, role: who}
+      - {name: AUTHORED, role: who}
+      - {name: SUPPORTS, role: about}
+      - {name: CHALLENGES, role: about}
+      - {name: IS_SUBJECT_OF, role: about}
       METRIC:
       - measured_by
       - achieves
@@ -140,16 +137,12 @@ entity_types:
       - complements
       - leads_to
       CLAIM:
-      - central_to
-      - supports
-      - is_about
-      - challenged_by
-      - instantiates
+      - {name: IS_ABOUT, role: about}
+      - {name: SUPPORTS, role: about}
+      - {name: CHALLENGES, role: about}
       EVENT:
-      - exemplified_by
-      - relevant_to
-      - triggered_by
-      - changed_by
+      - {name: RELEVANT_TO, role: about}
+      - {name: EXEMPLIFIED_BY, role: about}
       METRIC:
       - quantified_by
       - measured_through
@@ -158,25 +151,10 @@ entity_types:
     identity: occasion
     description: Any named or described occurrence, happening, development, or episode referenced in the
       document — past, present, or planned.
-    type_examples:
-    - announcement
-    - publication
-    - launch
-    - incident
-    - transaction
-    - meeting
-    - decision
-    - discovery
-    - change
-    - milestone
-    - crisis
-    - policy_change
     properties:
       date_or_period:
         hint: if mentioned
         temporal: valid_from
-      participants:
-        hint: who was involved
       outcome:
         hint: what resulted
       significance:
@@ -184,40 +162,50 @@ entity_types:
       status:
         hint: past | ongoing | planned | hypothetical
     relates_to:
+      LOCATION:
+      - {name: OCCURS_AT, role: where}
+      THING:
+      - {name: AFFECTS, role: about}
       EVENT:
-      - preceded_by
-      - caused
-      - led_to
-      - concurrent_with
-      - part_of
-      - contradicts
+      - {name: CAUSED_BY, role: why}
+      - {name: PART_OF, role: about}
+      - {name: CONTRADICTS, role: about}
+    types:
+      announcement:
+        family: communication
+      publication:
+        family: communication
+      launch:
+        family: communication
+      meeting:
+        family: gathering
+      decision:
+        family: outcome
+      milestone:
+        family: outcome
+      incident:
+        family: disruption
+      change:
+        family: change
+      discovery:
+        family: discovery
+      transaction:
+        family: exchange
+    guidance: 'A mention is one occurrence the document names or describes, past, ongoing or planned.
+      Pick the one type that fits best: a crisis is an incident, a policy change is a change. A recurring
+      topic or trend is a CONCEPT, not an event.'
   CLAIM:
     kind: occurrent
     identity: occasion
     description: An assertion, argument, conclusion, recommendation, or stated opinion made in the document.
       Claims are what the document is trying to say or establish.
-    type_examples:
-    - finding
-    - recommendation
-    - argument
-    - prediction
-    - conclusion
-    - warning
-    - opinion
-    - hypothesis
-    - assertion
-    - commitment
     properties:
       assertion:
         hint: the claim in plain language
-      claim_type:
-        hint: finding | recommendation | prediction | warning | opinion | etc.
       certainty:
         hint: established | probable | speculative | contested
       supporting_evidence:
         hint: what evidence backs it up, if stated
-      who_makes_it:
-        hint: the author, the document, a cited source
       stated_on:
         hint: date the claim was made, if stated
         temporal: valid_from
@@ -225,27 +213,41 @@ entity_types:
         hint: what follows if the claim is true
     relates_to:
       CLAIM:
-      - supports
-      - contradicts
-      - qualifies
-      - strengthens
-      - weakens
-      - implies
+      - {name: SUPPORTS, role: about}
+      - {name: CONTRADICTS, role: about}
+      - {name: QUALIFIES, role: about}
       METRIC:
-      - supported_by
-      - quantified_by
-      - evidence_for
-      - inconsistent_with
+      - {name: SUPPORTED_BY, role: about}
+      - {name: INCONSISTENT_WITH, role: about}
       SOURCE:
-      - sourced_from
-      - cited_in
-      - derived_from
-      - challenged_by
+      - {name: SOURCED_FROM, role: about}
+      - {name: CHALLENGED_BY, role: about}
       EVENT:
-      - triggered_by
-      - about
-      - motivated_by
-      - illustrated_by
+      - {name: ABOUT, role: about}
+      - {name: TRIGGERED_BY, role: about}
+    types:
+      finding:
+        family: evidence
+      conclusion:
+        family: evidence
+      recommendation:
+        family: advice
+      commitment:
+        family: advice
+      warning:
+        family: advice
+      prediction:
+        family: forecast
+      hypothesis:
+        family: forecast
+      argument:
+        family: position
+      opinion:
+        family: position
+      assertion:
+        family: position
+    guidance: A mention is one assertion, argument, conclusion or recommendation the document makes. Pick
+      the one type that fits best. Who makes it is the MAKES or AUTHORED relationship, not a property.
   METRIC:
     kind: recurrent
     identity: name
@@ -314,6 +316,7 @@ entity_types:
         hint: if indicated
       date_or_recency:
         hint: if mentioned
+    admit: always
   PERSON:
     kind: recurrent
     identity: name
@@ -348,16 +351,16 @@ entity_types:
       - represents
       - regulates
       EVENT:
-      - participated_in
-      - caused
-      - attended
-      - announced
-      - responded_to
+      - {name: PARTICIPATES_IN, role: who}
+      - {name: ORGANISED, role: who}
+      - {name: ANNOUNCED, role: who}
+      - {name: RESPONDED_TO, role: who}
+      - {name: CAUSED, role: why}
       CLAIM:
-      - makes
-      - challenges
-      - supports
-      - authored
+      - {name: MAKES, role: who}
+      - {name: AUTHORED, role: who}
+      - {name: SUPPORTS, role: about}
+      - {name: CHALLENGES, role: about}
       METRIC:
       - cited
       - reported
@@ -367,6 +370,7 @@ entity_types:
       - visited
       - operates_in
       - cited_from
+    admit: always
   OBJECT:
     kind: recurrent
     identity: name
@@ -431,6 +435,18 @@ entity_types:
       - produces
       - operates
       - distributes
+      EVENT:
+      - {name: PARTICIPATES_IN, role: who}
+      - {name: ORGANISED, role: who}
+      - {name: ANNOUNCED, role: who}
+      - {name: RESPONDED_TO, role: who}
+      - {name: CAUSED, role: why}
+      CLAIM:
+      - {name: MAKES, role: who}
+      - {name: AUTHORED, role: who}
+      - {name: SUPPORTS, role: about}
+      - {name: CHALLENGES, role: about}
+    admit: always
   LOCATION:
     kind: recurrent
     identity: name
@@ -453,3 +469,4 @@ entity_types:
         hint: continent or country it belongs to, if stated
       significance:
         hint: why it is mentioned
+    admit: always

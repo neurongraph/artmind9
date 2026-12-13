@@ -25,3 +25,5 @@ contracts pilots run on private vaults, so they report counts.
 | banking.organization | [banking.organization.md](banking.organization.md) | no contract issues; admit only |
 | banking.reference | [banking.reference.md](banking.reference.md) | schema done (roles, admit); pilot pending |
 | personal_journal | [personal_journal.md](personal_journal.md) | schema done (one HAPPENING class); pilot pending |
+| fiction | [fiction.md](fiction.md) | schema done (STATE_CHANGE is a type); pilot pending |
+| general | [general.md](general.md) | schema done (closed EVENT and CLAIM types, roles); pilot pending |
