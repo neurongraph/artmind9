@@ -3163,8 +3163,8 @@ def _part_identity(domains: list[str], doc: dict, *, number: str | None, path: s
             WITH e, r, t, collect(DISTINCT to.doc_id) AS docIds
             OPTIONAL MATCH (d:Document) WHERE d.id IN docIds AND {domain_predicate("d")}
             RETURN startNode(r) = e AS outgoing, r.rel_type AS rel_type, t.name AS name, t.key AS key,
-                   t._part_number AS number, collect(DISTINCT d.name) AS documents
-            ORDER BY coalesce(t._span_start, 0), t.name
+                   t._part_number AS number, t._span_start AS span_start, collect(DISTINCT d.name) AS documents
+            ORDER BY coalesce(span_start, 0), name
             """,
             {"entityId": rows[0]["entity_id"], "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"],
              "domains": domains},

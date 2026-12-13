@@ -160,6 +160,10 @@ def test_citations_members_and_versions(calls):
     rel_cypher, rel_params = [c for c in calls if "RELATES_TO" in c[0]][-1]
     assert rel_params == {"entityId": "e1", "relTypes": ["HAS_MEMBER", "AMENDS", "REFERS_TO"],
                           "domains": ["lending"]}
+    # The aggregating RETURN may sort only by what it projects (Neo4j refused `ORDER BY t._span_start`
+    # after `collect(...)`, found on a real graph 2026-12-13).
+    ret = rel_cypher[rel_cypher.index("RETURN"):]
+    assert "t._span_start AS span_start" in ret and "ORDER BY coalesce(span_start, 0), name" in ret
     ver_cypher, ver_params = [c for c in calls if "MATCH (h:ObservationHistory" in c[0]][-1]
     assert ver_params["key"] == "MSA7#12.3" and ver_params["domains"] == ["lending"]
 
