@@ -1,8 +1,7 @@
 name: project_governance
-description: Project and programme governance documents that track delivery progress, workstream status,
-  risks, issues, decisions, and actions. Includes status reports, delivery dashboards, steering committee
-  packs, monthly governance presentations, and programme review documents from consulting and technology
-  delivery engagements.
+description: Project and programme governance documents that track delivery progress, workstream status, risks,
+  issues, decisions, and actions. Includes status reports, delivery dashboards, steering committee packs, monthly
+  governance presentations, and programme review documents from consulting and technology delivery engagements.
 subject: project governance document analysis
 persona: a delivery manager reading the document
 temporal:
@@ -21,8 +20,8 @@ entity_types:
   PROJECT:
     kind: recurrent
     identity: name
-    description: A named project, workstream, programme, initiative, or engagement described in the document.
-      Includes both the top-level programme and individual sub-workstreams or tracks.
+    description: A named project, workstream, programme, initiative, or engagement described in the document. Includes
+      both the top-level programme and individual sub-workstreams or tracks.
     type_examples:
     - programme
     - workstream
@@ -96,14 +95,12 @@ entity_types:
       - building_on
       - replacing
       - integrating_with
-      DECISION:
-      - governed_by
-      - impacted_by
+    admit: always
   MILESTONE:
     kind: recurrent
     identity: name
-    description: A named checkpoint, deliverable, phase gate, target date, or key event in the project
-      timeline. Includes both achieved and upcoming milestones.
+    description: A named checkpoint, deliverable, phase gate, target date, or key event in the project timeline.
+      Includes both achieved and upcoming milestones.
     type_examples:
     - kickoff
     - proposal
@@ -135,8 +132,8 @@ entity_types:
   PERSON:
     kind: recurrent
     identity: name
-    description: Any named individual mentioned in the document — project leads, sponsors, team members,
-      client stakeholders, or named owners of actions and decisions.
+    description: Any named individual mentioned in the document — project leads, sponsors, team members, client
+      stakeholders, or named owners of actions and decisions.
     type_examples:
     - project_manager
     - technical_lead
@@ -175,10 +172,9 @@ entity_types:
       - contributes_to
       - is_accountable_for
       DECISION:
-      - made
-      - approved
-      - escalated_to
-      - influenced
+      - {name: MADE, role: who}
+      - {name: APPROVED, role: who}
+      - {name: ESCALATED_TO, role: who}
       RISK:
       - owns
       - raised
@@ -187,6 +183,8 @@ entity_types:
       - owns
       - raised
       - is_resolving
+      PROJECT_EVENT:
+      - {name: PARTICIPATES_IN, role: who}
   ORGANIZATION:
     kind: recurrent
     identity: name
@@ -217,11 +215,16 @@ entity_types:
       - provides
       - uses
       - is_replacing
+      DECISION:
+      - {name: MADE, role: who}
+      PROJECT_EVENT:
+      - {name: PARTICIPATES_IN, role: who}
+      - {name: OWNS, role: who}
   RISK:
     kind: recurrent
     identity: name
-    description: An identified risk that could negatively impact the project if it materialises. Risks
-      are potential, not yet realised.
+    description: An identified risk that could negatively impact the project if it materialises. Risks are potential,
+      not yet realised.
     type_examples:
     - delivery_risk
     - technical_risk
@@ -252,13 +255,13 @@ entity_types:
       PROJECT:
       - affects
       - could_impact
-    guidance: A risk is potential -- something that could negatively impact the project but has not yet
-      materialised. Distinguish from ISSUE, which is already occurring.
+    guidance: A risk is potential -- something that could negatively impact the project but has not yet materialised.
+      Distinguish from ISSUE, which is already occurring.
   ISSUE:
     kind: recurrent
     identity: name
-    description: An active problem, blocker, or impediment that is currently affecting the project. Issues
-      are already occurring, not merely potential.
+    description: An active problem, blocker, or impediment that is currently affecting the project. Issues are already
+      occurring, not merely potential.
     type_examples:
     - blocker
     - technical_issue
@@ -290,29 +293,18 @@ entity_types:
       - impacts
       - blocks
       - affects
-    guidance: An issue is already occurring -- an active problem or blocker, not merely potential. Distinguish
-      from RISK, which has not yet materialised.
+    guidance: An issue is already occurring -- an active problem or blocker, not merely potential. Distinguish from
+      RISK, which has not yet materialised.
   DECISION:
     kind: occurrent
     identity: occasion
-    description: A governance decision, approval, direction change, or key agreement captured in the document.
-      Decisions reflect choices made by named individuals or bodies.
-    type_examples:
-    - scope_decision
-    - go_no_go
-    - design_approval
-    - resource_decision
-    - commercial_decision
-    - escalation_outcome
-    - policy_change
-    - prioritisation
+    description: A governance decision, approval, direction change, or key agreement captured in the document. Decisions
+      reflect choices made by named individuals or bodies.
     properties:
       outcome:
         hint: the decision that was made
       rationale:
         hint: why it was made
-      made_by:
-        hint: person or body
       impact_on_project: {}
       alternatives_considered:
         hint: if mentioned
@@ -321,18 +313,39 @@ entity_types:
         temporal: valid_from
     relates_to:
       PROJECT:
-      - directs
-      - unlocks
-      - affects_scope_of
+      - {name: DIRECTS, role: about}
+      - {name: AFFECTS_SCOPE_OF, role: about}
       MILESTONE:
-      - enables
-      - delays
-      - confirms
+      - {name: ENABLES, role: about}
+      - {name: DELAYS, role: about}
+      - {name: CONFIRMS, role: about}
+      PROJECT_EVENT:
+      - {name: CAUSED_BY, role: why}
+    types:
+      scope_decision:
+        family: scope
+      prioritisation:
+        family: scope
+      go_no_go:
+        family: approval
+      design_approval:
+        family: approval
+      resource_decision:
+        family: resource
+      commercial_decision:
+        family: commercial
+      escalation_outcome:
+        family: governance
+      policy_change:
+        family: governance
+    guidance: A mention is one decision, approval or agreement the document records. Pick the one type that fits
+      best. Who made, approved or was escalated to is the MADE, APPROVED or ESCALATED_TO relationship, not a property;
+      the project or milestone it concerns is a DIRECTS, AFFECTS_SCOPE_OF, ENABLES, DELAYS or CONFIRMS relationship.
   ACTION:
     kind: recurrent
     identity: name
-    description: A specific task, next step, or follow-up item assigned to an owner with a due date or
-      implied urgency. Actions are concrete and assignable.
+    description: A specific task, next step, or follow-up item assigned to an owner with a due date or implied urgency.
+      Actions are concrete and assignable.
     type_examples:
     - investigation
     - development
@@ -365,8 +378,8 @@ entity_types:
   TECHNOLOGY:
     kind: recurrent
     identity: name
-    description: A named platform, system, tool, framework, or technical component referenced in the project
-      context — either being used, built, migrated, or replaced.
+    description: A named platform, system, tool, framework, or technical component referenced in the project context
+      — either being used, built, migrated, or replaced.
     type_examples:
     - platform
     - legacy_system
@@ -438,8 +451,8 @@ entity_types:
   LOCATION:
     kind: recurrent
     identity: name
-    description: Any place, site, office, or geographic area referenced in the governance context — where
-      work is performed, teams are based, or delivery takes place.
+    description: Any place, site, office, or geographic area referenced in the governance context — where work is
+      performed, teams are based, or delivery takes place.
     type_examples:
     - office
     - site
@@ -469,33 +482,46 @@ entity_types:
       - headquartered_at
       - operates_from
       - office_of
-  STATE_CHANGE:
+  PROJECT_EVENT:
     kind: occurrent
     identity: occasion
-    description: A change in an entity's state, status, or relationship over time — extract when the document
-      records that something became different from before (a project's RAG status shifting, a risk escalating,
-      a workstream starting or ending). Carry the date it happened.
-    type_examples:
-    - mood_shift
-    - relationship_change
-    - plan_started
-    - plan_ended
-    - status_change
+    description: 'A change or happening in a project''s life that the document records: a status or RAG shift, a
+      milestone reached, an escalation, a review meeting, a scope change or a go-live. Carry the date it happened.'
     properties:
-      what_changed:
-        hint: the entity or relationship affected
       from_state: {}
       to_state: {}
       date_or_time:
         hint: when the change occurred — anchored to the document date if relative
         temporal: valid_from
-      due_date:
-        temporal: due
     relates_to:
-      PERSON:
-      - state_of
-      - affects
-      - involves
+      PROJECT:
+      - {name: CONCERNS, role: about}
       MILESTONE:
-      - triggered_by
-      - resulted_from
+      - {name: CONCERNS, role: about}
+      RISK:
+      - {name: CONCERNS, role: about}
+      ISSUE:
+      - {name: CONCERNS, role: about}
+      LOCATION:
+      - {name: OCCURS_AT, role: where}
+      PROJECT_EVENT:
+      - {name: CAUSED_BY, role: why}
+      DECISION:
+      - {name: CAUSED_BY, role: why}
+    types:
+      status_change:
+        family: change
+      scope_change:
+        family: change
+      milestone_reached:
+        family: progress
+      go_live:
+        family: progress
+      escalation:
+        family: transition
+      review_meeting:
+        family: governance
+    guidance: A mention is one change or happening the document records for a project, milestone, risk or issue.
+      Pick the one type that fits best. Who took part is the PARTICIPATES_IN or OWNS relationship, and what it concerns
+      is the CONCERNS relationship, not a property. A risk or issue that merely exists is a RISK or ISSUE entity,
+      not an event.

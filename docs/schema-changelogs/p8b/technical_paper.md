@@ -1,0 +1,19 @@
+# technical_paper - P8b Task 8
+
+Contract issues before: 18 (roles 16, type_examples 1, types 1). After: 0. Name classes unchanged (decision 1);
+FINDING is the one occasion class. The test conftest still seeds this schema with `extraction: open`
+prepended; class names are unchanged, so seeding works.
+
+| change | before | after | why |
+|---|---|---|---|
+| FINDING types | `type_examples` (7) | closed `types:`: result (experimental_result, benchmark_result, ablation_finding, negative_result), observation (empirical_observation, key_insight), theory (theoretical_claim) | closed types with families |
+| FINDING to METHOD | produced_by, supports, challenges, validates | PRODUCED_BY, VALIDATES `about`; supports/challenges dropped | merged to the two that name the link |
+| FINDING to MODEL | describes, characterises, reported_for | DESCRIBES, REPORTED_FOR `about` | characterises folded into describes |
+| FINDING to CONCEPT | advances, clarifies, contradicts, confirms | ADVANCES, CONTRADICTS `about` | clarifies/confirms folded into advances |
+| FINDING to METRIC | quantified_by, measured_with | QUANTIFIED_BY `about` | merged |
+| APPLICATION to FINDING | motivated_by, benefits_from | same names, `about` | roles |
+| PERSON/ORGANIZATION to FINDING | none | REPORTED `who` (the authors) | who reports it |
+| guidance | none | FINDING class guidance | authors are a relationship |
+
+Judgment calls: no `#` comments, so rewritten by load/dump. `property_aliases`: none. No `admit` change; no
+`where` or `why` (no natural place or cause in a paper). Pilot: pending.

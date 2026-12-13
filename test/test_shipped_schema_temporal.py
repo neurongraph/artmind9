@@ -11,7 +11,7 @@ SCHEMAS = ROOT / "artmind" / "domains" / "schemas"
 ALL = [*sorted(SCHEMAS.glob("*_schema.yaml")),
        ROOT / "artmind" / "skills" / "artmind-create-schema" / "assets" / "personal_journal_schema.yaml"]
 DEADLINES = [("banking.risk_governance", "ACTION_ITEM", "deadline"), ("banking.cases", "REMEDIATION_ACTION", "due_date"),
-             ("project_governance", "ACTION", "due_date"), ("project_governance", "STATE_CHANGE", "due_date")]
+             ("project_governance", "ACTION", "due_date")]
 
 
 def _schema(name):
@@ -23,8 +23,8 @@ def test_deadlines_are_due_not_valid_from(name, cls, prop):
     assert _schema(name)["entity_types"][cls]["properties"][prop]["temporal"] == "due"
 
 
-def test_a_state_change_is_dated_by_when_it_happened():
-    props = _schema("project_governance")["entity_types"]["STATE_CHANGE"]["properties"]
+def test_a_project_event_is_dated_by_when_it_happened():
+    props = _schema("project_governance")["entity_types"]["PROJECT_EVENT"]["properties"]
     assert props["date_or_time"]["temporal"] == "valid_from"
 
 

@@ -11,7 +11,8 @@ ALL = sorted(p.name.removesuffix("_schema.yaml") for p in SCHEMAS.glob("*_schema
 #: Grows with each family task; Task 10 asserts it is ALL.
 DONE = {"research_papers", "banking", "banking.cases", "banking.risk_governance", "banking.policy",
         "banking.sop_guides", "banking.products", "personal_journal", "banking.communications", "banking.organization",
-        "banking.reference", "fiction", "general", "contracts"}
+        "banking.reference", "fiction", "general", "contracts", "project_governance", "sales_collateral",
+        "technical_paper"}
 
 
 @pytest.mark.parametrize("name", sorted(DONE))
