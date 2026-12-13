@@ -366,6 +366,13 @@ standard macOS install is found even though `which soffice` prints nothing. Set
 `DOCLING_LIBREOFFICE_CMD` for any other location. `artmind vault doctor` reports
 whether it is found (a warning, never a failure).
 
+**OCR for scanned pages.** docling OCRs a page with no text layer through
+RapidOCR. artmind depends on `onnxruntime` so RapidOCR runs the `.onnx` models
+it ships with. Without it, RapidOCR falls back to torch and downloads `.pth`
+weights from `modelscope.cn` on first use; a timed-out download leaves a file
+that fails its checksum, so every later conversion downloads it again. torch
+itself stays: docling's layout and table models and Whisper need it.
+
 **Page check after conversion.** docling can lose text from a pdf or pptx page
 without failing. Every conversion therefore compares each page with the file's own
 text (`pypdfium2` and `python-pptx`; artmind does not declare them, docling brings
