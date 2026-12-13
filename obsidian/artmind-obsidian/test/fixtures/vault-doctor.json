@@ -71,6 +71,12 @@
         "status": "ok",
         "detail": "found: ffmpeg",
         "fix": null
+      },
+      {
+        "name": "vocabulary",
+        "status": "ok",
+        "detail": "every linking domain with documents has accepted names",
+        "fix": null
       }
     ]
   },

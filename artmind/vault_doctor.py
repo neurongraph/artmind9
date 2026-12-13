@@ -316,6 +316,22 @@ def check_other_sync(vault_dir: Path) -> Check:
     )
 
 
+def check_vocabulary() -> Check:
+    """Linking domains with documents but no accepted vocabulary entry (P9 task 8). Reads staging,
+    schemas and vocabulary files only; never Neo4j or an LLM."""
+    from artmind.vocabulary import status
+
+    name = "vocabulary"
+    try:
+        empty = status.empty_domains(status.staged_domains())
+    except Exception as exc:  # noqa: BLE001 - a doctor row must not break the others
+        return Check(name, UNKNOWN, f"could not be read: {exc}")
+    if not empty:
+        return Check(name, OK, "every linking domain with documents has accepted names")
+    detail = "; ".join(f"{s['domain']}: no vocabulary yet ({s['documents']} documents)" for s in empty)
+    return Check(name, WARN, detail, "; ".join(status.propose_command(s["domain"]) for s in empty))
+
+
 def run(vault_dir: Path) -> dict:
     vault_dir = Path(vault_dir)
     checks = [
@@ -329,6 +345,7 @@ def run(vault_dir: Path) -> dict:
         check_other_sync(vault_dir),
         check_libreoffice(),
         check_ffmpeg(),
+        check_vocabulary(),
     ]
     return {
         "vault": str(vault_dir),

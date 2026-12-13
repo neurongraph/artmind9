@@ -84,6 +84,7 @@ def test_every_field_is_built_with_counts_and_capped_samples(graph):
     assert out["conflicts_open"]["count"] == 1 and out["summaries_missing"]["samples"][0]["name"] == "a.md"
     assert out["unembedded"]["unembedded_entities"] == 2 and out["unembedded"]["unembedded_passages"] == 3
     assert out["empty_extractions"]["count"] == 1
+    assert out["vocabulary_empty"] == {"count": 0, "samples": []}
     assert out["behind_vault"]["docs"] == 3 and out["behind_vault"]["tables"] == ["journal.trips"]
     assert out["drift"] == {"count": 1, "drift": True, "same_as_drift": True, "schema_drift": False, "samples": []}
 
@@ -228,3 +229,15 @@ def test_same_as_dangling_without_groups_runs_no_query(graph):
     out = health.build_health("journal")["health"]["same_as_dangling"]
     assert out == {"count": 0, "samples": []}
     assert graph.count("UNWIND $keys AS key") == 0
+
+
+def test_vocabulary_empty_names_linking_domains_with_documents_and_no_names(graph, monkeypatch):
+    from artmind.vocabulary import status
+
+    rows = [{"domain": "journal", "documents": 4, "empty": True},
+            {"domain": "journal.work", "documents": 3, "empty": True}]
+    monkeypatch.setattr(status, "staged_domains", lambda: ["journal", "journal.work", "other"])
+    monkeypatch.setattr(status, "safe_status", lambda d: next((r for r in rows if r["domain"] == d), None))
+    out = health.build_health("journal")["health"]["vocabulary_empty"]
+    assert out == {"count": 2, "samples": [{"domain": "journal", "documents": 4},
+                                           {"domain": "journal.work", "documents": 3}]}

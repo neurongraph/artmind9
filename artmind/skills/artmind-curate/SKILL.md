@@ -47,6 +47,17 @@ No single command gathers the queues. Run the reads that match the request, or a
 An empty queue can also mean nothing has proposed anything yet: say so, and offer the proposer
 from the matching reference.
 
+### First-run check: documents but no vocabulary
+
+Before same-as work, run `artmind vault doctor --compact`, or read the warnings of the last
+`ingest sync`. A `vocabulary` row in WARN (or a warning "no vocabulary yet") names a linking domain
+that has documents and no accepted name. Until it has names, spellings of one name stay separate.
+
+1. Run `artmind vocabulary propose --domain <d> --dryRun`. Tell the user the documents, windows and
+   LLM calls in `effect`, and that the text of the domain's documents goes to the configured provider.
+2. Run `artmind vocabulary propose --domain <d>` only after the user's yes.
+3. Review the pending names with `vocabulary list --status pending` before same-as work.
+
 ## 2. Where to go
 
 | The work | Open |

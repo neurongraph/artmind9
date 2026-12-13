@@ -296,3 +296,97 @@ def test_curate_js_uses_no_inner_html():
     js = Path(curate_routes.__file__).parent.joinpath("static", "curate.js").read_text()
     assert "innerHTML" not in js
     assert "/api/curate/sameas/unlink" in js and "/api/curate/sameas/links" in js
+
+
+# ── vocabulary pane ─────────────────────────────────────────
+def test_vocabulary_list_runs_the_pending_list_and_adds_the_status(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(curate_routes, "_cli", lambda args: seen.append(args) or {"rows": [{"id": "v-1", "name": "Ann Ex"}], "rows_total": 1})
+    monkeypatch.setattr(curate_routes, "_vocabulary_status", lambda d: {"domain": d, "documents": 4, "empty": True})
+    body = client.get("/api/curate/vocabulary", params={"domain": "demo"}).json()
+    assert seen == [["vocabulary", "list", "--domain", "demo", "--status", "pending"]]
+    assert body["rows"][0]["id"] == "v-1" and body["status"]["empty"] is True and body["rows_total"] == 1
+    assert client.get("/api/curate/vocabulary").status_code == 400
+
+
+@pytest.mark.parametrize("action,body,expected", [
+    ("accept", {"id": "v-1", "aliases": ["A. Ex"], "narrator": True},
+     ["vocabulary", "accept", "v-1", "--domain", "demo", "--alias", "A. Ex", "--narrator"]),
+    ("reject", {"id": "v-1"}, ["vocabulary", "reject", "v-1", "--domain", "demo"]),
+    ("rename", {"id": "v-1", "name": "Anne Ex"}, ["vocabulary", "rename", "v-1", "--domain", "demo", "--name", "Anne Ex"]),
+    ("merge", {"id": "v-1", "drop_id": "v-2"}, ["vocabulary", "merge", "v-1", "v-2", "--domain", "demo"]),
+    ("split", {"id": "v-1", "alias": "Al", "name": "Al Ex", "disambiguator": "brother"},
+     ["vocabulary", "split", "v-1", "--domain", "demo", "--alias", "Al", "--name", "Al Ex", "--disambiguator", "brother"]),
+])
+def test_vocabulary_action_defaults_to_a_dry_run(client, monkeypatch, action, body, expected):
+    seen = []
+    monkeypatch.setattr(curate_routes, "_cli", lambda args: seen.append(args) or {"effect": {"summary": "s"}})
+    r = client.post(f"/api/curate/vocabulary/{action}", json={"domain": "demo", **body})
+    assert r.status_code == 200 and r.json()["effect"] == {"summary": "s"}
+    client.post(f"/api/curate/vocabulary/{action}", json={"domain": "demo", **body, "dry_run": False})
+    assert seen == [[*expected, "--dryRun"], expected]
+
+
+def test_vocabulary_action_needs_its_arguments_and_a_known_name(client, monkeypatch):
+    monkeypatch.setattr(curate_routes, "_cli", lambda args: {})
+    assert client.post("/api/curate/vocabulary/rename", json={"domain": "demo", "id": "v-1"}).status_code == 400
+    assert client.post("/api/curate/vocabulary/nuke", json={"domain": "demo", "id": "v-1"}).status_code == 404
+
+
+def test_vocabulary_cli_failure_is_400(client, monkeypatch):
+    def boom(args):
+        raise ValueError("no entry v-9")
+    monkeypatch.setattr(curate_routes, "_cli", boom)
+    r = client.post("/api/curate/vocabulary/reject", json={"domain": "demo", "id": "v-9"})
+    assert r.status_code == 400 and "no entry v-9" in r.json()["detail"]
+
+
+def test_vocabulary_propose_dry_run_by_default_starts_no_job(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(curate_routes, "_cli", lambda args: seen.append(args) or {"effect": {"llm": {"calls": 3}}})
+    r = client.post("/api/curate/vocabulary/propose", json={"domain": "demo", "match": "*2026*"})
+    assert r.status_code == 200 and r.json()["effect"]["llm"]["calls"] == 3
+    assert seen == [["vocabulary", "propose", "--domain", "demo", "--match", "*2026*", "--dryRun"]]
+    assert curate_routes._propose.get("state", "idle") == "idle"
+
+
+def test_vocabulary_propose_real_run_is_a_background_job(client, monkeypatch):
+    import threading
+
+    seen, done = [], threading.Event()
+    monkeypatch.setattr(curate_routes, "_cli", lambda args: (seen.append(args), done.set(), {"stats": {"added": 2}})[2])
+    monkeypatch.setattr(curate_routes, "_propose", {"state": "idle"})
+    r = client.post("/api/curate/vocabulary/propose", json={"domain": "demo", "dry_run": False})
+    assert r.json() == {"dry_run": False, "state": "running"}
+    assert done.wait(5)
+    for _ in range(100):
+        state = client.get("/api/curate/vocabulary/propose").json()
+        if state["state"] != "running":
+            break
+        import time
+        time.sleep(0.02)
+    assert state["state"] == "done" and state["result"]["stats"]["added"] == 2
+    assert seen == [["vocabulary", "propose", "--domain", "demo"]]
+
+
+def test_vocabulary_propose_refuses_a_second_job(client, monkeypatch):
+    monkeypatch.setattr(curate_routes, "_propose", {"state": "running"})
+    assert client.post("/api/curate/vocabulary/propose", json={"domain": "demo", "dry_run": False}).status_code == 409
+
+
+def test_overview_counts_pending_vocabulary(client, monkeypatch):
+    monkeypatch.setattr(curate_routes, "_list_proposals", lambda status: [])
+    monkeypatch.setattr(curate_routes, "_open_conflicts", lambda: 0)
+    monkeypatch.setattr(curate_routes, "_projection_status", lambda: {"drift": False})
+    monkeypatch.setattr(curate_routes, "_vocabulary_pending_total", lambda: 4)
+    assert client.get("/api/curate/overview").json()["vocabulary_pending"] == 4
+
+
+def test_vocabulary_pane_is_wired_into_the_page():
+    from pathlib import Path
+
+    web = Path(curate_routes.__file__).parent
+    page = (web / "templates" / "dashboard.html").read_text()
+    js = (web / "static" / "curate_panes.js").read_text()
+    assert 'data-queue="vocabulary"' in page and 'data-queue-pane="vocabulary"' in page
+    assert "vocabulary: cpLoadVocabulary" in js

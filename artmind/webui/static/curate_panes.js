@@ -1,6 +1,6 @@
 "use strict";
 
-// Curate tab, panes 2-5 (conflicts, tables, graph health, mart) and queue switching.
+// Curate tab, panes 2-6 (conflicts, tables, graph health, mart, vocabulary) and queue switching.
 // Relies on el(), api() (dashboard.js) and curPost(), curDomainEl, curStatusEl (curate.js).
 // Every graph/corpus string goes through el()/textContent.
 
@@ -559,8 +559,88 @@ function cpMartRender(holder, d) {
   refresh();
 }
 
+// ── vocabulary ───────────────────────────────────────────────────────
+let cpVocabPoll = null;
+
+function cpVocabStatusLine(st) {
+  if (!st) return "Status could not be read for this domain.";
+  const base = `${st.documents} documents, ${st.accepted} accepted, ${st.pending} pending names.`;
+  return st.empty ? `${base} Not built yet: names written differently stay separate until it is.` : base;
+}
+
+// Propose: the dry run first (calls, cost, what leaves the machine), the real run only after a confirm.
+async function cpVocabPropose(domain, msg) {
+  msg.textContent = "Counting…";
+  try {
+    const dry = await curPost("/api/curate/vocabulary/propose", { domain, dry_run: true });
+    const effect = dry.effect || {};
+    const llm = effect.llm || {};
+    const cost = llm.est_cost_usd == null ? "" : `, about $${Number(llm.est_cost_usd).toFixed(2)}`;
+    msg.replaceChildren(
+      el("p", null, effect.summary || "Propose names."),
+      el("p", "dash-note", `${llm.calls == null ? "?" : llm.calls} LLM calls${cost}. The text of ${dry.documents} documents is sent to the configured provider.`));
+    const go = cpBtn("Send text and propose", async () => {
+      go.disabled = true;
+      try {
+        await curPost("/api/curate/vocabulary/propose", { domain, dry_run: false });
+        msg.replaceChildren(el("p", "dash-note", "Running… this can take several minutes."));
+        clearInterval(cpVocabPoll);
+        cpVocabPoll = setInterval(async () => {
+          const s = await api("/api/curate/vocabulary/propose");
+          if (s.state === "running") return;
+          clearInterval(cpVocabPoll);
+          if (s.state === "failed") { msg.replaceChildren(el("p", "dash-note", `Failed: ${s.error}`)); return; }
+          const added = s.result && s.result.stats ? s.result.stats.added : 0;
+          msg.replaceChildren(el("p", null, `Done. ${added} names added as pending.`));
+          cpLoadVocabulary();
+        }, 3000);
+      } catch (err) { msg.replaceChildren(el("p", "dash-note", `Failed: ${err.message}`)); }
+    }, false);
+    msg.appendChild(go);
+  } catch (err) { msg.textContent = `Preview failed: ${err.message}`; }
+}
+
+async function cpLoadVocabulary() {
+  const body = document.getElementById("curate-vocabulary-body");
+  const domain = curDomainEl.value;
+  if (!domain) return cpNeedDomain(body, "its vocabulary");
+  body.replaceChildren(el("p", "dash-note", "Loading…"));
+  try {
+    const d = await api(`/api/curate/vocabulary?domain=${encodeURIComponent(domain)}`);
+    const msg = el("div", "dash-note");
+    const bar = el("div", "curate-bar");
+    bar.append(cpBtn("Propose names…", () => cpVocabPropose(domain, msg)));
+    const reload = () => cpLoadVocabulary();
+    const post = (action, extra) => cpWrite(`/api/curate/vocabulary/${action}`, { domain, ...extra }, action, reload);
+    const table = el("table", "dash-table curate-table");
+    const head = el("thead"); const hr = el("tr");
+    for (const h of ["Name", "Class", "Documents", "Aliases", ""]) hr.appendChild(el("th", null, h));
+    head.appendChild(hr);
+    table.appendChild(head);
+    const tbody = el("tbody");
+    for (const r of d.rows) {
+      const tr = el("tr");
+      const aliases = [...(r.aliases || []), ...(r.proposed_aliases || [])].join(", ");
+      const acts = el("div", "curate-bar");
+      acts.append(
+        cpBtn("Accept", () => post("accept", { id: r.id, aliases: r.proposed_aliases || [] })),
+        cpBtn("Reject", () => post("reject", { id: r.id })),
+        cpBtn("Rename…", () => { const n = window.prompt("New name", r.name); if (n && n.trim()) post("rename", { id: r.id, name: n.trim() }); }),
+        cpBtn("Merge into…", () => { const k = window.prompt(`Fold ${r.name} into which entry id?`); if (k && k.trim()) post("merge", { id: k.trim(), drop_id: r.id }); }),
+        cpBtn("Split alias…", () => { const a = window.prompt("Which alias names someone else?"); if (a && a.trim()) post("split", { id: r.id, alias: a.trim() }); }));
+      tr.append(cpTd(r.name), cpTd(r.class), cpTd(r.documents), cpTd(aliases), cpTd(acts));
+      tr.title = r.id;
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    const list = d.rows.length ? el("div", "curate-scroll") : el("p", "dash-empty", "No pending names.");
+    if (d.rows.length) list.appendChild(table);
+    body.replaceChildren(el("p", null, cpVocabStatusLine(d.status)), bar, msg, list);
+  } catch (err) { body.replaceChildren(el("p", "dash-note", `${err.message}`)); }
+}
+
 // ── queue switching + deep link ──────────────────────────────────────
-const CP_LOADERS = { conflicts: cpLoadConflicts, tables: cpLoadTables, health: cpLoadHealth, mart: cpLoadMart, sameas: () => curLoadSameAs() };
+const CP_LOADERS = { conflicts: cpLoadConflicts, tables: cpLoadTables, health: cpLoadHealth, mart: cpLoadMart, vocabulary: cpLoadVocabulary, sameas: () => curLoadSameAs() };
 
 function cpShowQueue(queue) {
   if (!CP_LOADERS[queue]) queue = "sameas";

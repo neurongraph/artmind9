@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from artmind.webui.data_model_gate import data_model_gate
 
 _sweep: dict = {"state": "idle"}
+_propose: dict = {"state": "idle"}
 
 
 # ── pure helpers ─────────────────────────────────────────────────────
@@ -380,6 +381,80 @@ def _mart_vocabulary(domain: str) -> dict:
     return review.vocabulary(_mart_declaration(domain))
 
 
+VOCABULARY_ACTIONS = ("accept", "reject", "rename", "merge", "split")
+
+
+class VocabularyRequest(BaseModel):
+    domain: str
+    id: str = ""                      # the entry (merge: the one kept)
+    drop_id: str = ""                 # merge: folded into `id`
+    name: str = ""                    # rename, split
+    alias: str = ""                   # split
+    aliases: list[str] = []           # accept
+    disambiguator: str = ""           # split
+    narrator: bool = False            # accept
+    dry_run: bool = True
+
+
+class ProposeRequest(BaseModel):
+    domain: str
+    match: str = ""
+    dry_run: bool = True
+
+
+def vocabulary_args(action: str, req: VocabularyRequest) -> list[str]:
+    """The `artmind vocabulary <action>` argv for a pane request; ValueError on a missing argument."""
+    need = {"accept": ("id",), "reject": ("id",), "rename": ("id", "name"), "merge": ("id", "drop_id"),
+            "split": ("id", "alias")}[action]
+    for field in need:
+        if not str(getattr(req, field)).strip():
+            raise ValueError(f"{action} needs {field}")
+    args = ["vocabulary", action, req.id.strip()]
+    if action == "merge":
+        args.append(req.drop_id.strip())
+    args += ["--domain", req.domain]
+    if action == "accept":
+        for a in req.aliases:
+            args += ["--alias", a]
+        if req.narrator:
+            args.append("--narrator")
+    elif action == "rename":
+        args += ["--name", req.name.strip()]
+    elif action == "split":
+        args += ["--alias", req.alias.strip()]
+        if req.name.strip():
+            args += ["--name", req.name.strip()]
+        if req.disambiguator.strip():
+            args += ["--disambiguator", req.disambiguator.strip()]
+    if req.dry_run:
+        args.append("--dryRun")
+    return args
+
+
+def _vocabulary_status(domain: str):
+    from artmind.vocabulary import status
+
+    return status.safe_status(domain)
+
+
+def _vocabulary_pending_total() -> int:
+    """Pending names across every staged domain (the overview strip)."""
+    from artmind.vocabulary import status
+
+    total = 0
+    for domain in status.staged_domains():
+        s = status.safe_status(domain)
+        total += int((s or {}).get("pending") or 0)
+    return total
+
+
+def _run_propose_job(args: list[str]) -> None:
+    try:
+        _propose.update(state="done", result=_cli(args))
+    except Exception as exc:  # noqa: BLE001 - shown to the operator
+        _propose.update(state="failed", error=str(exc))
+
+
 def _run_sweep_job() -> None:
     try:
         _sweep.update(state="done", result=_run_sweep())
@@ -391,11 +466,12 @@ def register_curate_routes(app: FastAPI) -> FastAPI:
     @app.get("/api/curate/overview")
     async def overview():
         warnings: list[str] = []
-        out: dict = {"sameas_open": None, "conflicts_open": None, "drift": None}
+        out: dict = {"sameas_open": None, "conflicts_open": None, "drift": None, "vocabulary_pending": None}
         for key, label, fn, pick in (
             ("sameas_open", "same-as", lambda: _list_proposals("open"), len),
             ("conflicts_open", "conflicts", _open_conflicts, lambda v: v),
             ("drift", "projection", _projection_status, lambda v: bool(v.get("drift"))),
+            ("vocabulary_pending", "vocabulary", _vocabulary_pending_total, lambda v: v),
         ):
             try:
                 out[key] = pick(await asyncio.to_thread(fn))
@@ -647,6 +723,49 @@ def register_curate_routes(app: FastAPI) -> FastAPI:
         args = ["mart", "build", "--domain", req.domain] + (["--dryRun"] if req.dry_run else [])
         try:
             return await asyncio.to_thread(_cli, args)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # ── vocabulary ───────────────────────────────────────────────────
+    @app.get("/api/curate/vocabulary")
+    async def vocabulary_list(domain: str = ""):
+        if not domain.strip():
+            raise HTTPException(status_code=400, detail="pick a domain")
+        try:
+            listed = await asyncio.to_thread(
+                _cli, ["vocabulary", "list", "--domain", domain, "--status", "pending"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"domain": domain, "status": await asyncio.to_thread(_vocabulary_status, domain),
+                "rows": listed.get("rows") or [], "rows_total": listed.get("rows_total", 0)}
+
+    @app.post("/api/curate/vocabulary/propose", dependencies=[Depends(data_model_gate)])
+    async def vocabulary_propose(req: ProposeRequest):
+        args = ["vocabulary", "propose", "--domain", req.domain]
+        if req.match.strip():
+            args += ["--match", req.match.strip()]
+        if req.dry_run:
+            try:
+                return await asyncio.to_thread(_cli, [*args, "--dryRun"])
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if _propose.get("state") == "running":
+            raise HTTPException(status_code=409, detail="a proposal is already running")
+        _propose.clear()
+        _propose.update(state="running", domain=req.domain)
+        threading.Thread(target=_run_propose_job, args=(args,), daemon=True).start()
+        return {"dry_run": False, "state": "running"}
+
+    @app.get("/api/curate/vocabulary/propose")
+    async def vocabulary_propose_status():
+        return dict(_propose)
+
+    @app.post("/api/curate/vocabulary/{action}", dependencies=[Depends(data_model_gate)])
+    async def vocabulary_decide(action: str, req: VocabularyRequest):
+        if action not in VOCABULARY_ACTIONS:
+            raise HTTPException(status_code=404, detail=f"no vocabulary action {action!r}")
+        try:
+            return await asyncio.to_thread(_cli, vocabulary_args(action, req))
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

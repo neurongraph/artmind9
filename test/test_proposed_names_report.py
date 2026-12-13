@@ -1,6 +1,7 @@
 """Proposed names on the job row, in job-status and in `ingest sync` (P4b Task 7). Counts only."""
 import json
 
+import paths
 import artmind.ingest as ing
 import artmind.worker as worker_module
 from artmind.vocabulary import model, promote
@@ -139,3 +140,44 @@ def test_a_retry_clears_job_warnings(tmp_path, monkeypatch):
     conn.close()
     jobs._retry_job("j1")
     assert "warnings" not in jobs._get_job_status("j1")
+
+
+def _sync_empty(monkeypatch, tmp_path, *, pending):
+    """Like `_sync`, but the vocabulary holds no accepted entry and three documents are staged."""
+    from click.testing import CliRunner
+    import artmind.cli as cli
+
+    if pending:
+        model.save(Vocabulary("general", [Entry("v-00000001", "Name 1", "PERSON", "pending")]))
+    for i in range(3):
+        d = paths.KG_DIR / "general" / f"doc{i}"
+        d.mkdir(parents=True)
+        (d / "document.json").write_text(json.dumps({"id": f"doc{i}"}))
+    monkeypatch.setattr(cli, "ingest_file", lambda *a, **k: {"status": "ok", "domain": "general", "proposed_names": 0})
+    monkeypatch.setattr(cli, "ingest_to_kg", lambda *a, **k: True)
+    monkeypatch.setattr(cli, "kg_work_was_done", lambda r: True)
+    monkeypatch.setattr(cli, "load_env", lambda: {})
+    monkeypatch.setattr(cli, "resolve_llm_model", lambda env: "m")
+    monkeypatch.setattr(promote, "run_hook", lambda d, **kw: [])
+    monkeypatch.setattr(ing, "rebuild_projection", lambda d: {})
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.md").write_text("x")
+    result = CliRunner().invoke(cli.ingest_sync, [str(docs), "--domain", "general", "--compact"])
+    assert result.exit_code == 0, result.output
+    return json.loads([ln for ln in result.stdout.splitlines() if ln.startswith("{")][-1])
+
+
+def test_sync_flags_an_empty_vocabulary(voc_home, monkeypatch, tmp_path):
+    payload = _sync_empty(monkeypatch, tmp_path, pending=0)
+    assert payload["vocabulary"] == {"general": {"pending": 0, "proposed_names": 0, "empty": True}}
+    assert payload["warnings"] == [
+        "general: no vocabulary yet (3 documents); names written differently stay separate until it is "
+        "built: artmind vocabulary propose --domain general --dryRun"]
+    assert payload["next"] == "artmind vocabulary propose --domain general --dryRun"
+
+
+def test_sync_empty_with_pending_still_points_to_propose_dry_run(voc_home, monkeypatch, tmp_path):
+    payload = _sync_empty(monkeypatch, tmp_path, pending=1)
+    assert payload["vocabulary"]["general"]["empty"] is True
+    assert payload["next"] == "artmind vocabulary propose --domain general --dryRun"

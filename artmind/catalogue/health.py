@@ -21,7 +21,7 @@ SAMPLES_MAX = 10
 HEALTH_TTL_DEFAULT_S = 3600.0
 
 FIELDS = ("twins", "same_as_open", "same_as_dangling", "conflicts_open", "summaries_missing", "unembedded",
-          "empty_extractions", "behind_vault", "drift")
+          "empty_extractions", "vocabulary_empty", "behind_vault", "drift")
 
 _TWINS_CYPHER = f"""
 MATCH (e:Entity)
@@ -160,6 +160,16 @@ def _empty_extractions(domain: str) -> dict:
     return _field([{"path": n.get("path"), "domain": n.get("domain"), "chars": n.get("chars")} for n in notes])
 
 
+def _vocabulary_empty(domain: str) -> dict:
+    """Linking domains of this family with documents but no accepted vocabulary entry: names
+    written differently stay apart until `artmind vocabulary propose` has run. Staging, schemas and
+    the vocabulary file only. Samples name the domain and its staged document count."""
+    from artmind.vocabulary import status
+
+    found = status.empty_domains([d for d in status.staged_domains() if _in_family(d, domain)])
+    return _field([{"domain": s["domain"], "documents": s["documents"]} for s in found])
+
+
 def _behind_vault(domain: str) -> dict:
     """What the graph and the structured store still have to apply from the vault. The
     document count is vault-wide (git cannot attribute it to a domain); tables are this
@@ -191,7 +201,8 @@ _READERS = {
     "twins": _twins, "same_as_open": _same_as_open, "same_as_dangling": _same_as_dangling,
     "conflicts_open": _conflicts_open,
     "summaries_missing": _summaries_missing, "unembedded": _unembedded,
-    "empty_extractions": _empty_extractions, "behind_vault": _behind_vault, "drift": _drift,
+    "empty_extractions": _empty_extractions, "vocabulary_empty": _vocabulary_empty,
+    "behind_vault": _behind_vault, "drift": _drift,
 }
 
 

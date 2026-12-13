@@ -50,7 +50,8 @@ async function curLoadOverview() {
   const o = await api("/api/curate/overview");
   strip.replaceChildren();
   for (const [label, value] of [["same-as open", o.sameas_open], ["conflicts open", o.conflicts_open],
-                                ["projection drift", o.drift === null ? null : (o.drift ? "yes" : "no")]]) {
+                                ["projection drift", o.drift === null ? null : (o.drift ? "yes" : "no")],
+                                ["vocabulary pending", o.vocabulary_pending === undefined ? null : o.vocabulary_pending]]) {
     const box = el("div", "curate-count");
     box.appendChild(el("b", null, value === null ? "?" : String(value)));
     box.appendChild(el("span", null, label));

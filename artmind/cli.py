@@ -1333,7 +1333,8 @@ def ingest_sync(
             summary = rebuild_projection(deferred_domain)
             logger.info("Projection rebuilt for {}: {}", deferred_domain, summary)
 
-    vocabulary_report, vocabulary_next = _vocabulary_report(proposed_by_domain)
+    vocabulary_report, vocabulary_next, empty_warnings = _vocabulary_report(proposed_by_domain)
+    promote_warnings.extend(empty_warnings)
 
     elapsed = time.monotonic() - t_batch
     logger.info(
@@ -1352,14 +1353,19 @@ def ingest_sync(
     }, compact)
 
 
-def _vocabulary_report(proposed_by_domain: dict[str, int]) -> tuple[dict, str | None]:
+def _vocabulary_report(proposed_by_domain: dict[str, int]) -> tuple[dict, str | None, list[str]]:
     """`ingest sync`'s `vocabulary` block: per linking domain the run touched, the pending entries
     (after promotion) and the document-scoped names it proposed; plus the `next` that lists them.
-    Counts only. Never raises: a domain whose schema or vocabulary cannot be read is left out."""
+    A domain with documents and no accepted entry carries `empty: true`, a warning and, when
+    nothing is pending to review, `next` = the `vocabulary propose` dry run. Counts only. Never
+    raises: a domain whose schema or vocabulary cannot be read is left out."""
     from artmind.vocabulary import model as vocab_model
+    from artmind.vocabulary import status as vocab_status
 
     report: dict[str, dict] = {}
     next_step = None
+    empty_next = None
+    warnings: list[str] = []
     for domain in sorted(proposed_by_domain):
         try:
             pending = sum(1 for e in vocab_model.load_for(domain).entries if e.status == "pending")
@@ -1367,9 +1373,15 @@ def _vocabulary_report(proposed_by_domain: dict[str, int]) -> tuple[dict, str | 
             logger.warning("{}: vocabulary report skipped: {}", domain, e)
             continue
         report[domain] = {"pending": pending, "proposed_names": proposed_by_domain[domain]}
-        if pending and next_step is None:
+        st = vocab_status.safe_status(domain)
+        if st and st["empty"]:
+            report[domain]["empty"] = True
+            warnings.append(vocab_status.warning_text(st))
+            if empty_next is None:
+                empty_next = vocab_status.propose_command(domain)
+        elif pending and next_step is None:
             next_step = f"artmind vocabulary list --domain {domain} --status pending"
-    return report, next_step
+    return report, next_step or empty_next, warnings
 
 
 @ingest.command("async")

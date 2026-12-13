@@ -217,6 +217,7 @@
         <button type="button" class="tab" data-queue="tables">Tables</button>
         <button type="button" class="tab" data-queue="health">Health actions</button>
         <button type="button" class="tab" data-queue="mart">Mart</button>
+        <button type="button" class="tab" data-queue="vocabulary">Vocabulary</button>
       </div>
       <div id="curate-sameas" data-queue-pane="sameas">
         <h3>Same-as proposals</h3>
@@ -261,6 +262,11 @@
         <h3>Mart</h3>
         <p class="dash-note">LLM guesses below the confidence threshold wait here. Search, filter and page the list; edit a level to correct it, then Accept (a user record, which always wins) or Reject (drops the guess; enrich won't ask again). Rebuild the mart afterwards.</p>
         <div id="curate-mart-body"></div>
+      </div>
+      <div id="curate-vocabulary" data-queue-pane="vocabulary" hidden>
+        <h3>Vocabulary</h3>
+        <p class="dash-note">The names a domain's extraction links to. Pending names wait for a decision; every change previews first. Building the vocabulary sends the domain's document text to the configured LLM provider.</p>
+        <div id="curate-vocabulary-body"></div>
       </div>
       <div id="curate-pane-preview" class="dash-note"></div>
 

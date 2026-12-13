@@ -424,3 +424,28 @@ def test_a_tracked_termy_agent_context_is_reported_with_the_untrack_command(repo
     assert check["status"] == "fail"
     assert check["fix"] == "git rm -r --cached -- .obsidian/plugins/termy/agent-context"
     assert ".obsidian/plugins/termy/agent-context/obsidian-context.json" in _git(repo, "ls-files")
+
+
+def test_vocabulary_row_warns_for_an_empty_domain(tmp_path, monkeypatch):
+    import json
+
+    import paths
+    from artmind import vault_doctor as doc
+
+    kg = tmp_path / "kg"
+    for n in range(3):
+        d = kg / "journal" / f"d{n}"
+        d.mkdir(parents=True)
+        (d / "document.json").write_text(json.dumps({"id": f"d{n}"}))
+    schemas = tmp_path / "schemas"
+    schemas.mkdir()
+    (schemas / "journal_schema.yaml").write_text("domain: journal\nentity_types: {}\n")
+    monkeypatch.setattr(paths, "KG_DIR", kg)
+    monkeypatch.setattr(paths, "DOMAIN_SCHEMAS_DIR", schemas)
+    monkeypatch.setattr(paths, "DOMAIN_VOCABULARY_DIR", tmp_path / "vocabulary")
+    check = doc.check_vocabulary()
+    assert check.status == doc.WARN
+    assert "journal: no vocabulary yet (3 documents)" in check.detail
+    assert check.fix == "artmind vocabulary propose --domain journal --dryRun"
+    monkeypatch.setattr(paths, "KG_DIR", tmp_path / "none")
+    assert doc.check_vocabulary().status == doc.OK
