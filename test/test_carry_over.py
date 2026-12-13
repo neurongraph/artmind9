@@ -161,11 +161,43 @@ def test_refuses_a_source_that_is_not_a_vault(vaults, tmp_path):
     assert "not an artmind vault" in r.output
 
 
+def test_an_empty_registry_is_still_fresh(vaults):
+    """`vault new` runs setup and a sync bookmark, which create an empty registry."""
+    import sqlite3
+
+    v1, v2 = vaults
+    db = v2 / ".artmind/data/document_registry.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE documents (id INTEGER)")
+    con.execute("CREATE TABLE ingestion_jobs (id INTEGER)")
+    con.commit()
+    con.close()
+    run("--from", str(v1), "--dryRun", expect=0)
+
+    con = sqlite3.connect(db)
+    con.execute("INSERT INTO documents VALUES (1)")
+    con.commit()
+    con.close()
+    r = run("--from", str(v1), "--dryRun", expect=1)
+    assert "not a fresh vault" in r.output
+
+
 @pytest.mark.parametrize("marker", [".artmind/data/document_registry.db", ".artmind/data/kg/journal/d/document.json",
                                     ".artmind/same_as.yaml", ".artmind/data/curation/x/1.json"])
 def test_refuses_a_target_that_is_not_fresh(vaults, marker):
     v1, v2 = vaults
-    write(v2 / marker, "x")
+    if marker.endswith(".db"):
+        import sqlite3
+
+        (v2 / marker).parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(v2 / marker)
+        con.execute("CREATE TABLE ingestion_jobs (id INTEGER)")
+        con.execute("INSERT INTO ingestion_jobs VALUES (1)")
+        con.commit()
+        con.close()
+    else:
+        write(v2 / marker, "x")
     r = run("--from", str(v1), expect=1)
     assert "not a fresh vault" in r.output
     assert not (v2 / "Notes").exists()

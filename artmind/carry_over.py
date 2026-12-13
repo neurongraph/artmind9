@@ -55,9 +55,30 @@ class Plan:
 
 # ── refusals ─────────────────────────────────────────────────────────────────
 
+def _registry_used(db: Path) -> bool:
+    """True when the registry holds a document or a job. `vault new` creates an empty one
+    (setup and the first sync bookmark), which is still fresh; an unreadable file is used."""
+    if not db.exists():
+        return False
+    import sqlite3
+
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("documents", "ingestion_jobs"):
+                if table in tables and con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    return True
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return True
+    return False
+
+
 def _fresh_problem(layout: VaultLayout) -> str | None:
-    if layout.registry_db.exists():
-        return "it has a registry"
+    if _registry_used(layout.registry_db):
+        return "its registry holds documents or jobs"
     if layout.kg_dir.is_dir() and any(layout.kg_dir.glob("*/*")):
         return "it holds staged documents"
     if layout.curation_dir.is_dir() and any(layout.curation_dir.iterdir()):
