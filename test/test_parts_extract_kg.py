@@ -82,12 +82,6 @@ def test_a_linking_schema_with_no_part_class_makes_no_parts_call(run_extract):
     assert not any("_part_kind" in o for o in result.observations)
 
 
-def test_open_mode_makes_no_parts_call(run_extract):
-    schema = {**SCHEMA, "extraction": "open"}
-    result = run_extract(POLICY, schema=schema, parts=ANSWER, name="policy", entities=[])
-    assert result.parts_calls == 0 and "parts" not in result.file_result
-
-
 def test_a_failed_batch_refuses_the_file_and_keeps_the_previous_staging(run_extract):
     state = {"fail": False}
 

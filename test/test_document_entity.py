@@ -138,14 +138,16 @@ def test_extract_kg_stages_one_name_for_the_documents_own_entity(ingest_env, mon
     schemas = vault / "schemas"
     schemas.mkdir(exist_ok=True)
     (schemas / "contracts_schema.yaml").write_text(
-        "name: contracts\nextraction: open\nsubject: contracts\ndocument_entity:\n  classes: [AMENDMENT]\n"
-        "entity_types:\n  AMENDMENT:\n    kind: occurrent\n    description: A change to a contract.\n"
-        "  PARTY:\n    kind: recurrent\n    description: A party.\n"
+        "name: contracts\nsubject: contracts\ndocument_entity:\n  classes: [AMENDMENT]\n"
+        "entity_types:\n  AMENDMENT:\n    kind: occurrent\n    identity: name\n    description: A change to a contract.\n"
+        "  PARTY:\n    kind: recurrent\n    identity: name\n    description: A party.\n"
     )
     monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas)
-    note = vault / "contracts" / "CN12 Harbour Programme Amendment.md"
+    # The file name differs from every extracted name: linking drops a name equal to the file stem.
+    note = vault / "contracts" / "CN12 Harbour Programme Amendment signed.md"
     note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text("# One\n\n" + "The parties agree. " * 30 + "\n\n# Two\n\n" + "The term ends. " * 30 + "\n")
+    note.write_text("# One\n\nCN012 Harbour Programme Amendment 2026-01-01 and Alpha Ltd. " + "The parties agree. " * 30
+                    + "\n\n# Two\n\nCN12 Harbour Programme Amendment and Alpha Ltd. " + "The term ends. " * 20 + "\n")
     names = {1: "CN012 Harbour Programme Amendment 2026-01-01", 2: "CN12 Harbour Programme Amendment"}
 
     def llm(step_name, model, prompt, debug_dir):
@@ -153,13 +155,15 @@ def test_extract_kg_stages_one_name_for_the_documents_own_entity(ingest_env, mon
             return {"summary": "A change.", "identifiers": []}, True
         seq = int(step_name.split("_")[1])
         if step_name.endswith("_entities"):
-            return [{"id": "a1", "entity_class": "AMENDMENT", "name": names[seq]},
-                    {"id": "p1", "entity_class": "PARTY", "name": "Alpha Ltd"}], True
+            return {"mentions": [
+                {"m": 1, "span": names[seq], "proposed": {"name": names[seq], "class": "AMENDMENT"}},
+                {"m": 2, "span": "Alpha Ltd", "proposed": {"name": "Alpha Ltd", "class": "PARTY"}}]}, True
+        if step_name.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
     monkeypatch.setattr(ing, "_llm_extract", llm)
-    monkeypatch.setattr(ing, "canonicalize_document", lambda entities, **k: {e["name"]: e["name"] for e in entities})
 
     result = ing.ingest_file(note, "m", "contracts", chunk_size=700)
     assert result["chunk_count"] == 2
@@ -272,18 +276,19 @@ def test_extract_kg_dates_the_documents_own_entity_from_the_document(ingest_env,
     schemas = vault / "schemas"
     schemas.mkdir(exist_ok=True)
     (schemas / "contracts_schema.yaml").write_text(
-        "name: contracts\nextraction: open\nsubject: contracts\n"
+        "name: contracts\nsubject: contracts\n"
         "temporal:\n  document:\n    valid_from: [Dated]\n"
         "document_entity:\n  classes: [AMENDMENT]\n  date_labels: [Amendment Date]\n"
-        "entity_types:\n  AMENDMENT:\n    kind: occurrent\n    description: A change to a contract.\n"
+        "entity_types:\n  AMENDMENT:\n    kind: occurrent\n    identity: name\n    description: A change to a contract.\n"
         "    properties:\n      effective_date:\n        temporal: valid_from\n"
     )
     monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas)
     note = vault / "contracts" / "CN12 Harbour Programme Amendment.md"
     note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(
-        "Dated 12/12/2025\n\n# Definitions\n\n" + definition + " " + "The parties agree. " * 30
-        + "\n\n# Term\n\n" + "The contract term commences on 17/06/2024. " * 14 + "\n"
+        "Dated 12/12/2025\n\n# Definitions\n\nCN012 Harbour Programme Amendment. " + definition + " "
+        + "The parties agree. " * 30
+        + "\n\n# Term\n\nCN012 Harbour Programme Amendment. " + "The contract term commences on 17/06/2024. " * 14 + "\n"
     )
 
     def llm(step_name, model, prompt, debug_dir):
@@ -291,14 +296,16 @@ def test_extract_kg_dates_the_documents_own_entity_from_the_document(ingest_env,
             return {"summary": "A change.", "identifiers": []}, True
         seq = int(step_name.split("_")[1])
         if step_name.endswith("_entities"):
-            return [{"id": "a1", "entity_class": "AMENDMENT", "name": "CN012 Harbour Programme Amendment"}], True
+            name = "CN012 Harbour Programme Amendment"
+            return {"mentions": [{"m": 1, "span": name, "proposed": {"name": name, "class": "AMENDMENT"}}]}, True
         if step_name.endswith("_properties"):
-            return ([{"id": "a1", "properties": {"effective_date": "2024-06-17"}}] if seq == 2 else []), True
+            return ([{"id": "m1", "properties": {"effective_date": "2024-06-17"}}] if seq == 2 else []), True
+        if step_name.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
     monkeypatch.setattr(ing, "_llm_extract", llm)
-    monkeypatch.setattr(ing, "canonicalize_document", lambda entities, **k: {e["name"]: e["name"] for e in entities})
 
     result = ing.ingest_file(note, "m", "contracts", chunk_size=700)
     assert result["chunk_count"] == 2

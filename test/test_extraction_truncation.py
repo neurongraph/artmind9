@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from _fake_credentials import FAKE_CREDENTIAL
-from test_ingest_concurrency import _setup_extract_env
+from test_ingest_concurrency import _setup_extract_env, thing_answer
 
 import artmind.extraction as extraction
 import artmind.ingest as ing
@@ -173,37 +173,43 @@ def test_a_chunk_too_small_to_split_returns_no_pieces():
 
 
 def _real_entity_list_builders(monkeypatch):
-    """The prompt builders as far as they crashed: through entities_list_text."""
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda text, schema, vocabulary=None: text)
+    """The properties prompt builder as far as it crashed: through entities_list_text."""
     monkeypatch.setattr(
         ing, "build_properties_prompt",
         lambda text, ents, schema, vocabulary=None, anchor_date=None: "PROPS\n" + entities_list_text(ents),
     )
-    monkeypatch.setattr(
-        ing, "build_relationships_prompt",
-        lambda text, ents, schema: "RELS\n" + entities_list_text(ents),
-    )
 
 
-def _entity(i, **extra):
-    return {"id": f"t{i}", "entity_class": "Thing", "type": "t", "name": f"Thing {i}", **extra}
+def _mention(span, m=1, *, name=None, cls="THING"):
+    """One proposed mention of the linking answer; `span` is written in the chunk text."""
+    return {"m": m, "span": span, "proposed": {"name": name or span, "class": cls}}
+
+
+def _answer(*mentions):
+    return {"mentions": list(mentions)}
+
+
+def _quiet(step_name):
+    """The answer of a step that has nothing to say, in the shape its step expects."""
+    return ({"relationships": []} if step_name.endswith("_relationships") else [], True)
 
 
 def test_an_entity_missing_id_name_or_class_is_dropped_and_the_file_completes(monkeypatch, tmp_path):
     file_result = _setup_extract_env(monkeypatch, tmp_path, 1)
+    Path(file_result["chunks_dir"], "chunk_001.md").write_text("Thing 1, No class and No type.", encoding="utf-8")
     _real_entity_list_builders(monkeypatch)
     prompts = []
 
     def llm(step_name, model, prompt, debug_dir):
         prompts.append(prompt)
         if step_name.endswith("_entities"):
-            return ([
-                _entity(1),
-                {"id": "t2", "name": "No class", "type": "t"},  # no entity_class
-                {"id": "t3", "entity_class": "Thing", "type": "t", "name": "  "},  # blank name
-                {"id": "t4", "entity_class": "Thing", "name": "No type"},  # type is optional: kept
-            ], True)
-        return ([], True)
+            return (_answer(
+                _mention("Thing 1", 1),
+                {"m": 2, "span": "No class", "proposed": {"name": "No class"}},  # no class
+                {"m": 3, "span": "  ", "proposed": {"name": "  ", "class": "THING"}},  # blank name
+                _mention("No type", 4),  # nothing else is needed: kept
+            ), True)
+        return _quiet(step_name)
 
     monkeypatch.setattr(ing, "_llm_extract", llm)
 
@@ -212,7 +218,7 @@ def test_an_entity_missing_id_name_or_class_is_dropped_and_the_file_completes(mo
     assert doc_kg_dir is not None
     observations = json.loads((doc_kg_dir / "observations.json").read_text())
     assert sorted(o["name"] for o in observations) == ["No type", "Thing 1"]
-    assert not any("No class" in p for p in prompts)
+    assert not any("No class" in p.split("TEXT:", 1)[0] for p in prompts), "a dropped mention is never offered on"
 
 
 def test_a_cut_off_entities_answer_is_split_and_the_pieces_merged(monkeypatch, tmp_path):
@@ -225,12 +231,13 @@ def test_a_cut_off_entities_answer_is_split_and_the_pieces_merged(monkeypatch, t
 
     def llm(step_name, model, prompt, debug_dir):
         if "_entities" not in step_name:  # a split piece is "chunk_001_entities_p1"
-            return ([], True)
+            return _quiet(step_name)
         answered.append(prompt)
-        if len(prompt) > 800:  # the whole chunk is too long to answer, each half is not
+        text = prompt.split("TEXT:\n<<<\n", 1)[1].rsplit("\n>>>", 1)[0]
+        if len(text) > 800:  # the whole chunk is too long to answer, each half is not
             raise TruncatedAnswer("cut off")
-        clause = strip_document_context(prompt).split()[0]  # the piece's own first clause
-        return ([_entity(1, name=f"Entity of {clause}")], True)  # local id "t1" in every piece
+        clause = strip_document_context(text).split()[0]  # the piece's own first clause
+        return (_answer(_mention(clause)), True)  # local id "m1" in every piece
 
     monkeypatch.setattr(ing, "_llm_extract", llm)
 
@@ -239,7 +246,7 @@ def test_a_cut_off_entities_answer_is_split_and_the_pieces_merged(monkeypatch, t
     assert doc_kg_dir is not None
     assert len(answered) == 3  # the whole chunk, then its two halves
     names = sorted(o["name"] for o in json.loads((doc_kg_dir / "observations.json").read_text()))
-    assert names == ["Entity of Clause0", "Entity of Clause3"]  # the shared local id did not collide
+    assert names == ["Clause0", "Clause3"]  # the shared local id did not collide
     assert ing._get_chunk_statuses(file_result["sha256"])[1]["entities_status"] == "ok"
 
 
@@ -250,7 +257,7 @@ def test_a_cut_off_answer_that_cannot_split_fails_only_its_chunk(monkeypatch, tm
     def llm(step_name, model, prompt, debug_dir):
         if step_name == "chunk_001_entities":
             raise TruncatedAnswer("cut off")
-        return ([_entity(2)], True) if step_name.endswith("_entities") else ([], True)
+        return (thing_answer(step_name), True) if step_name.endswith("_entities") else _quiet(step_name)
 
     monkeypatch.setattr(ing, "_llm_extract", llm)
 
@@ -271,7 +278,7 @@ def test_one_chunk_raising_leaves_the_others_cached_and_the_file_resumable(monke
         asked.append(step_name)
         if step_name == "chunk_003_entities" and broken["on"]:
             raise RuntimeError("provider exploded")
-        return ([_entity(1)], True) if step_name.endswith("_entities") else ([], True)
+        return (thing_answer(step_name), True) if step_name.endswith("_entities") else _quiet(step_name)
 
     monkeypatch.setattr(ing, "_llm_extract", llm)
 
@@ -316,7 +323,7 @@ def test_a_step_is_marked_ok_only_once_the_chunk_json_is_on_disk(monkeypatch, tm
     monkeypatch.setattr(
         ing, "_llm_extract",
         lambda step_name, model, prompt, debug_dir: (
-            ([_entity(1)], True) if step_name.endswith("_entities") else ([], True)
+            (thing_answer(step_name), True) if step_name.endswith("_entities") else _quiet(step_name)
         ),
     )
 

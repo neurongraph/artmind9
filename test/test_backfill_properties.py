@@ -5,17 +5,19 @@ import pytest
 
 import artmind.ingest as ing
 from artmind import backfill
-from test_document_dates import JOURNAL_SCHEMA, _extract, _folder, _stub_llm, _vault
+from test_document_dates import JOURNAL_SCHEMA, _extract, _folder, _stub_llm, _vault, mentions_answer
 
 HEADER = JOURNAL_SCHEMA.split("entity_types:")[0]
 SCHEMA_V1 = HEADER + """entity_types:
   EMOTION:
     kind: occurrent
+    identity: name
     description: A feeling.
     properties:
       intensity: {}
   PERSON:
     kind: recurrent
+    identity: name
     description: A person.
     properties:
       role: {}
@@ -26,7 +28,7 @@ SCHEMA_V3 = SCHEMA_V2.replace("      trigger: {}\n", "      trigger: {}\n      f
 
 @pytest.fixture()
 def staged(tmp_path, monkeypatch):
-    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "Felt uneasy before the review with Alex.\n")
+    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "Unease before the review with Alex.\n")
     monkeypatch.setattr(ing, "LOGS_DIR", tmp_path / "logs")
     schema_file = ing.DOMAIN_SCHEMAS_DIR / "journal_schema.yaml"
     schema_file.write_text(SCHEMA_V1)
@@ -34,10 +36,11 @@ def staged(tmp_path, monkeypatch):
 
     def llm(step, model, prompt, debug_dir):
         if step.endswith("_entities"):
-            return [{"id": "e1", "entity_class": "EMOTION", "name": "Unease"},
-                    {"id": "e2", "entity_class": "PERSON", "name": "Alex"}], True
+            return mentions_answer(("Unease", "EMOTION"), ("Alex", "PERSON")), True
         if step.endswith("_properties"):
-            return [{"id": "e1", "properties": {"intensity": "mild"}}, {"id": "e2", "properties": {"role": "lead"}}], True
+            return [{"id": "m1", "properties": {"intensity": "mild"}}, {"id": "m2", "properties": {"role": "lead"}}], True
+        if step.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     monkeypatch.setattr(ing, "_llm_extract", llm)

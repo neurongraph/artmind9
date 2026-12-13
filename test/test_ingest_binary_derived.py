@@ -562,7 +562,10 @@ def test_a_domain_change_extracts_into_the_new_domain_and_drops_the_old_folder(i
     (old / "summaries.json").write_text(json.dumps({"chunks": {}, "document": None}))
     _no_docling(monkeypatch)
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "_llm_extract", lambda *a, **k: ([], True))
+    monkeypatch.setattr(
+        ing, "_llm_extract",
+        lambda step_name, *a, **k: ({"mentions": []} if step_name.endswith("_entities") else [], True),
+    )
     seen = {}
 
     def summarise(chunks, *, prior, **k):

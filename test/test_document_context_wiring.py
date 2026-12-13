@@ -13,6 +13,12 @@ from conftest import strip_document_context
 OPENING = "CHANGE CONTROL NOTE CCN001. Effective 2026-03-01. Parties: Alpha Ltd and Beta plc."
 
 
+def _prompt_text(prompt: str) -> str:
+    """The text between `TEXT:\\n<<<` and `>>>` of a linking prompt; any other prompt as it is."""
+    head, sep, rest = prompt.partition("TEXT:\n<<<\n")
+    return rest.rsplit("\n>>>", 1)[0] if sep else prompt
+
+
 def _harness(monkeypatch, tmp_path, *, schema_extra=None, n_chunks=3):
     file_result = _setup_extract_env(monkeypatch, tmp_path, n_chunks)
     chunks = Path(file_result["chunks_dir"])
@@ -25,7 +31,7 @@ def _harness(monkeypatch, tmp_path, *, schema_extra=None, n_chunks=3):
         "001": {"header_path": ""}, "002": {"header_path": "Schedule 2 > Rates"}, "003": {"header_path": ""},
     }))
     schema = {
-        "extraction": "open", "subject": "contracts", "entity_types": {"AGREEMENT": {
+        "subject": "contracts", "entity_types": {"AGREEMENT": {
             # A declared property, so the properties step runs (spec 2026-11-15 §2.3).
             "kind": "recurrent", "description": "A contract.", "properties": {"reference": {}}}},
         **(schema_extra or {}),
@@ -34,18 +40,23 @@ def _harness(monkeypatch, tmp_path, *, schema_extra=None, n_chunks=3):
     seen = {}
     calls = []
 
+    spans = {"001": "Alpha Ltd", "002": "Clause", "003": "parties"}
+
     def llm(step_name, model, prompt, debug_dir):
-        seen[step_name] = prompt
+        # What a chunk step was given: the text of the linking / relationships prompt (the
+        # passage with its document-context block), the whole prompt for the other calls.
+        seen[step_name] = _prompt_text(prompt)
         calls.append(step_name)
         if step_name == "document_summary":
             return {"summary": "A change notice for Alpha.", "identifiers": ["CCN001", "Alpha Ltd"]}, True
-        if step_name.endswith("_entities"):
-            return [{"id": "e1", "entity_class": "AGREEMENT", "type": "t", "name": step_name}], True
+        if "_entities" in step_name:
+            span = spans[step_name.split("_")[1]]
+            return {"mentions": [{"m": 1, "span": span, "proposed": {"name": span, "class": "AGREEMENT"}}]}, True
+        if "_relationships" in step_name:
+            return {"relationships": []}, True
         return [], True
 
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda text, schema, vocabulary=None: text)
     monkeypatch.setattr(ing, "build_properties_prompt", lambda text, ents, schema, vocabulary=None, anchor_date=None: text)
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda text, ents, schema: text)
     monkeypatch.setattr(ing, "_llm_extract", llm)
     return file_result, seen, calls
 
@@ -178,9 +189,9 @@ def test_a_split_piece_keeps_the_context(monkeypatch, tmp_path):
 
     def llm(step_name, model, prompt, debug_dir):
         if step_name.startswith("chunk_002_entities"):
-            if len(strip_document_context(prompt)) > 800:
+            if len(strip_document_context(_prompt_text(prompt))) > 800:
                 raise TruncatedAnswer("cut off")
-            pieces.append(prompt)
+            pieces.append(_prompt_text(prompt))
         return real(step_name, model, prompt, debug_dir)
 
     monkeypatch.setattr(ing, "_llm_extract", llm)

@@ -5,6 +5,18 @@ from pathlib import Path
 import artmind.db as db
 import artmind.ingest as ing
 
+THING_SCHEMA = (
+    "entity_types:\n  THING:\n    kind: recurrent\n    identity: name\n    description: A thing.\n"
+)
+
+
+def thing_answer(step_name: str) -> dict:
+    """The linking answer for `chunk_NNN_entities` over the text `chunk body N`: one proposed
+    name, the whole chunk text, so every chunk contributes exactly one distinct entity."""
+    seq = int(step_name.split("_")[1])
+    span = f"chunk body {seq}"
+    return {"mentions": [{"m": 1, "span": span, "proposed": {"name": span, "class": "THING"}}]}
+
 
 # ── _resolve_ingest_workers: the fan-out width decision ─────────────────────
 
@@ -65,7 +77,7 @@ def _setup_extract_env(monkeypatch, tmp_path: Path, n_chunks: int) -> dict:
     # Redirect all path globals extract_kg reads.
     schemas_dir = tmp_path / "schemas"
     schemas_dir.mkdir(parents=True)
-    (schemas_dir / "testdom_schema.yaml").write_text("extraction: open\nentities_prompt: p\n", encoding="utf-8")
+    (schemas_dir / "testdom_schema.yaml").write_text(THING_SCHEMA, encoding="utf-8")
     monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas_dir)
     monkeypatch.setattr(ing, "KG_DIR", tmp_path / "kg")
     monkeypatch.setattr(ing, "MARKDOWNS_DIR", tmp_path / "markdowns")  # empty → no frontmatter
@@ -81,13 +93,13 @@ def _setup_extract_env(monkeypatch, tmp_path: Path, n_chunks: int) -> dict:
     # Deterministic, side-effect-free stand-ins for the network calls. One entity
     # per chunk lets us assert every chunk's work landed in the merge.
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda text, schema, vocabulary=None: "p")
     monkeypatch.setattr(ing, "build_properties_prompt", lambda text, ents, schema, vocabulary=None, anchor_date=None: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda text, ents, schema: "p")
 
     def fake_llm_extract(step_name, model, prompt, debug_dir):
         if step_name.endswith("_entities"):
-            return ([{"id": "e1", "entity_class": "Thing", "name": step_name}], True)
+            return (thing_answer(step_name), True)
+        if step_name.endswith("_relationships"):
+            return ({"relationships": []}, True)
         return ([], True)
 
     monkeypatch.setattr(ing, "_llm_extract", fake_llm_extract)

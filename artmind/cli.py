@@ -1383,14 +1383,12 @@ def _vocabulary_report(proposed_by_domain: dict[str, int]) -> tuple[dict, str | 
     """`ingest sync`'s `vocabulary` block: per linking domain the run touched, the pending entries
     (after promotion) and the document-scoped names it proposed; plus the `next` that lists them.
     Counts only. Never raises: a domain whose schema or vocabulary cannot be read is left out."""
-    from artmind.vocabulary import model as vocab_model, promote as vocab_promote
+    from artmind.vocabulary import model as vocab_model
 
     report: dict[str, dict] = {}
     next_step = None
     for domain in sorted(proposed_by_domain):
         try:
-            if not vocab_promote.is_linking(domain):
-                continue
             pending = sum(1 for e in vocab_model.load_for(domain).entries if e.status == "pending")
         except Exception as e:
             logger.warning("{}: vocabulary report skipped: {}", domain, e)

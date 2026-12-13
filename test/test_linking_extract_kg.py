@@ -413,45 +413,6 @@ def test_interpreted_text_turns_a_stated_edge_into_interpreted(run_extract, monk
     assert {r.get("_derivation") for r in result.relationships if r["rel_type"] == "PARTICIPATES_IN"} == {"interpreted"}
 
 
-# ── the open path is untouched ───────────────────────────────────────────────
-
-# What `extract_kg` sent (the entities, relationships and canonicalisation prompts) and staged
-# (observations.json, relationships.json) for NOTE under this schema without `extraction:`,
-# captured on the code before the linking path changed anything it shares (test/data holds it
-# verbatim: the prompts are long).
-GOLDEN_OPEN = json.loads((Path(__file__).parent / "data" / "linking_open_golden.json").read_text(encoding="utf-8"))
-
-
-@pytest.fixture()
-def open_ingest_prompts(run_extract):
-    open_schema = {**_linking.SCHEMA, "extraction": "open"}
-    result = run_extract(NOTE, schema=open_schema, entities=[{"id": "e1", "name": "Mara Quill", "entity_class": "PERSON"},
-                                   {"id": "e2", "name": "harbour meeting", "entity_class": "EVENT"}],
-                         properties=[{"id": "e2", "properties": {"held_on": "2025-01-05"}}],
-                         document_date="2025-03-12")
-    return SimpleNamespace(prompts=[p for _, p in result.prompts], result=result)
-
-
-def _golden(result) -> dict:
-    """What an open run sends and stages, with the document's random id made constant."""
-    doc_id = result.file_result["artmind_id"]
-    raw = json.dumps({
-        "prompts": [p for _, p in result.prompts], "canonicalisation": result.other_prompts,
-        "observations": result.observations, "relationships": result.relationships,
-    }, sort_keys=True)
-    golden = json.loads(raw.replace(doc_id, "DOC"))
-    for obs in golden["observations"]:
-        obs.pop("id")  # a hash of the chunk id, so of the document's random id
-    return golden
-
-
-def test_open_schema_is_unchanged(open_ingest_prompts):
-    assert open_ingest_prompts.prompts == GOLDEN_OPEN["prompts"]
-    assert _golden(open_ingest_prompts.result) == GOLDEN_OPEN
-    assert open_ingest_prompts.result.drops_file_exists is False
-    assert "drops" not in open_ingest_prompts.result.file_result
-
-
 # ── role edges resolve by observation id (final review) ──────────────────────
 
 def _same_what_call1(text):

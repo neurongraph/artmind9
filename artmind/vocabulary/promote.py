@@ -41,12 +41,6 @@ def _schema(domain: str) -> dict:
     return load_schema(domain, schemas_dir=Path(_paths.DOMAIN_SCHEMAS_DIR))
 
 
-def is_linking(domain: str) -> bool:
-    from artmind.schema_validate import extraction_mode
-
-    return extraction_mode(_schema(domain)) == "linking"
-
-
 def _read(path: Path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -139,8 +133,6 @@ def run_hook(domain: str, *, in_worker: bool = False, rebuild: bool = False) -> 
     (`rebuild=False`); after an incremental commit there is no later rebuild, so `rebuild=True`
     rebuilds only if something was rekeyed. Never raises; returns what went wrong as warning lines."""
     try:
-        if not is_linking(domain):
-            return []
         done = promote_domain(domain, dry_run=False, rebuild=rebuild, check_worker=not in_worker)
         if done["new_entries"] or done["observations"]:
             logger.info("Promoted {} names in {}: {} observations rekeyed in {} documents",

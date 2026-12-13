@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable
 from pathlib import Path
 
 from artmind.atomic_dir import is_scratch
@@ -50,17 +49,7 @@ def document_folders(domain_dir: Path) -> list[Path]:
     return out
 
 
-def extraction_mode_of(domain: str) -> str:
-    """The domain's own schema's `extraction:` mode (`open` when absent)."""
-    from artmind import temporal
-    from artmind.schema_validate import extraction_mode
-
-    return extraction_mode(temporal.load_schema(domain))
-
-
-def summarise_drops(domain: str, *, kg_dir: Path, logs_dir: Path,
-                    mode_of: Callable[[str], str | None] | None = None, samples: int = 0) -> dict:
-    mode_of = mode_of or extraction_mode_of
+def summarise_drops(domain: str, *, kg_dir: Path, logs_dir: Path, samples: int = 0) -> dict:
     kg_dir, logs_dir = Path(kg_dir), Path(logs_dir)
     warnings: list[str] = []
     per_domain: list[dict] = []
@@ -69,10 +58,7 @@ def summarise_drops(domain: str, *, kg_dir: Path, logs_dir: Path,
     picked: dict[str, list] = defaultdict(list)
     kept_total = 0
     for name in family_domains(kg_dir, domain):
-        mode = mode_of(name) or "open"
-        if mode != "linking":
-            warnings.append(f"{name}: extracts in open mode; only linking mode logs drops (spec §6.8)")
-        row = {"domain": name, "mode": mode, "documents": 0, "logged": 0,
+        row = {"domain": name, "mode": "linking", "documents": 0, "logged": 0,
                "kept": {"observations": 0, "relationships": 0}, "dropped": 0, "adjusted": 0}
         for folder in document_folders(kg_dir / name):
             row["documents"] += 1

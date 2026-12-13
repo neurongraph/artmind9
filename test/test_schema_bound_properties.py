@@ -73,16 +73,17 @@ def test_declared_order_can_leave_out_own_keys():
 
 NO_PROPS_SCHEMA = """\
 name: journal
-extraction: open
 subject: a journal
 entity_types:
   EVENT:
     kind: occurrent
+    identity: name
     description: Something that happened.
     properties:
       outcome: {}
   PLACE:
     kind: recurrent
+    identity: name
     description: A place.
 """
 
@@ -90,14 +91,17 @@ entity_types:
 def _run_extract(tmp_path, monkeypatch, entities):
     from test_document_dates import _stub_llm, _vault
 
-    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "At the park.\n")
+    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "At the Park, a Walk.\n")
     (ing.DOMAIN_SCHEMAS_DIR / "journal_schema.yaml").write_text(NO_PROPS_SCHEMA, encoding="utf-8")
     _stub_llm(monkeypatch)
     steps, shown = [], []
 
     def llm(step, model, prompt, debug_dir):
         steps.append(step)
-        return (entities, True) if step.endswith("_entities") else ([], True)
+        if step.endswith("_entities"):
+            return {"mentions": [{"m": i, "span": e["name"], "proposed": {"name": e["name"], "class": e["entity_class"]}}
+                                 for i, e in enumerate(entities, start=1)]}, True
+        return ({"relationships": []} if step.endswith("_relationships") else []), True
 
     monkeypatch.setattr(ing, "_llm_extract", llm)
     monkeypatch.setattr(ing, "build_properties_prompt",

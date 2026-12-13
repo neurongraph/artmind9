@@ -14,7 +14,6 @@ import artmind.ingest as ing
 
 JOURNAL_SCHEMA = """\
 name: journal
-extraction: open
 subject: a personal journal
 temporal:
   document:
@@ -29,6 +28,7 @@ temporal:
 entity_types:
   EVENT:
     kind: occurrent
+    identity: name
     description: Something that happened.
     properties:
       date_or_time:
@@ -66,6 +66,18 @@ def _folder(stem):
     return ing._staging_dir("journal", document_key(f"journal/{stem}.md"))
 
 
+def mentions_answer(*named):
+    """The linking answer proposing each `(name, class)` as a document-scoped name (`m1`, `m2`, ...);
+    the name must be written in the chunk text. A name-identity entity takes the document's date
+    unless a property of its own dates it."""
+    return {"mentions": [{"m": i, "span": name, "proposed": {"name": name, "class": cls}}
+                         for i, (name, cls) in enumerate(named, start=1)]}
+
+
+def event_answer(name="Governance Call"):
+    return mentions_answer((name, "EVENT"))
+
+
 def _stub_llm(monkeypatch, date_or_time="today"):
     """One EVENT per chunk; records every properties prompt's anchor."""
     anchors: list = []
@@ -76,17 +88,16 @@ def _stub_llm(monkeypatch, date_or_time="today"):
 
     def llm(step_name, model, prompt, debug_dir):
         if step_name.endswith("_entities"):
-            return [{"id": "e1", "entity_class": "EVENT", "name": "Governance Call"}], True
+            return event_answer(), True
         if step_name.endswith("_properties"):
-            return [{"id": "e1", "properties": {"date_or_time": date_or_time}}], True
+            return [{"id": "m1", "properties": {"date_or_time": date_or_time}}], True
+        if step_name.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda *a, **k: "entities")
     monkeypatch.setattr(ing, "build_properties_prompt", properties_prompt)
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda *a, **k: "relationships")
     monkeypatch.setattr(ing, "_llm_extract", llm)
-    monkeypatch.setattr(ing, "canonicalize_document", lambda entities, **k: {})
     return anchors
 
 
@@ -116,7 +127,7 @@ def test_a_daily_note_is_dated_by_its_filename(tmp_path, monkeypatch):
 
 
 def test_a_resolved_date_property_dates_the_fact(tmp_path, monkeypatch):
-    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "Yesterday's call ran long.\n")
+    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "The Governance Call ran long yesterday.\n")
     _stub_llm(monkeypatch, date_or_time="2026-01-06 (yesterday)")
 
     _document, (obs,) = _extract(doc)
@@ -126,7 +137,7 @@ def test_a_resolved_date_property_dates_the_fact(tmp_path, monkeypatch):
 
 
 def test_an_undated_note_keeps_its_first_ingestion_date_and_gets_no_anchor(tmp_path, monkeypatch):
-    doc = _vault(tmp_path, monkeypatch, "musings.md", "No date anywhere.\n")
+    doc = _vault(tmp_path, monkeypatch, "musings.md", "Governance Call, no date anywhere.\n")
     anchors = _stub_llm(monkeypatch)
     folder = _folder("musings")
 
@@ -138,7 +149,7 @@ def test_an_undated_note_keeps_its_first_ingestion_date_and_gets_no_anchor(tmp_p
     # date first recorded instead of re-stamping today's.
     staged = json.loads((folder / "document.json").read_text())
     (folder / "document.json").write_text(json.dumps({**staged, "_valid_from": "2026-10-02"}))
-    doc.write_text("No date anywhere. Still.\n", encoding="utf-8")
+    doc.write_text("Governance Call, no date anywhere. Still.\n", encoding="utf-8")
     document, (obs,) = _extract(doc)
     assert document["_valid_from"] == "2026-10-02"
     assert obs["_valid_from"] == "2026-10-02"
@@ -146,7 +157,7 @@ def test_an_undated_note_keeps_its_first_ingestion_date_and_gets_no_anchor(tmp_p
 
 def test_a_month_header_gives_the_document_and_its_undated_facts_month_precision(tmp_path, monkeypatch):
     """Spec 2026-11-15 §2: a partial document date is stored as its first day with its precision."""
-    doc = _vault(tmp_path, monkeypatch, "plans.md", "| Date | 2026-03 |\n\nPlans for the spring.\n")
+    doc = _vault(tmp_path, monkeypatch, "plans.md", "| Date | 2026-03 |\n\nGovernance Call plans for the spring.\n")
     _stub_llm(monkeypatch)
 
     document, (obs,) = _extract(doc)
@@ -157,7 +168,7 @@ def test_a_month_header_gives_the_document_and_its_undated_facts_month_precision
 
 
 def test_a_default_dated_document_has_precision_none(tmp_path, monkeypatch):
-    doc = _vault(tmp_path, monkeypatch, "musings.md", "No date anywhere.\n")
+    doc = _vault(tmp_path, monkeypatch, "musings.md", "Governance Call, no date anywhere.\n")
     _stub_llm(monkeypatch)
 
     document, (obs,) = _extract(doc)
@@ -167,16 +178,15 @@ def test_a_default_dated_document_has_precision_none(tmp_path, monkeypatch):
 
 
 def _context_prompts(monkeypatch):
-    """Entities prompts as the model sees them (the passage carries the context block)."""
+    """The text of each linking prompt as the model sees it (the passage carries the context block)."""
     prompts: list = []
     inner = ing._llm_extract
 
     def llm(step_name, model, prompt, debug_dir):
         if step_name.endswith("_entities"):
-            prompts.append(prompt)
+            prompts.append(prompt.split("TEXT:\n<<<\n", 1)[1].rsplit("\n>>>", 1)[0])
         return inner(step_name, model, prompt, debug_dir)
 
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda text, schema, vocabulary=None: text)
     monkeypatch.setattr(ing, "_llm_extract", llm)
     return prompts
 
@@ -189,7 +199,7 @@ def test_the_context_shows_a_date_line_only_for_a_date_the_note_carries(tmp_path
     assert prompts and "Date: 2026-01-07" in prompts[0]
 
     undated = dated.parent / "musings.md"
-    undated.write_text("No date anywhere.\n", encoding="utf-8")
+    undated.write_text("Governance Call, no date anywhere.\n", encoding="utf-8")
     prompts.clear()
     _extract(undated)
     assert prompts and all("Title:" in p for p in prompts), "the context block is there, just undated"
@@ -356,8 +366,6 @@ def test_redo_properties_reextracts_only_properties_with_the_anchor(tmp_path, mo
     obs_file = folder / "observations.json"
     staged = json.loads(obs_file.read_text())
     obs_file.write_text(json.dumps([{**o, "canonical_name": "Governance Sync"} for o in staged]))
-    monkeypatch.setattr(ing, "canonicalize_document",
-                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("identity must not be re-decided")))
     prompts = _redo_answers(monkeypatch, [{"id": "o1", "properties": {"date_or_time": "2026-01-07 (afternoon)"}}])
 
     report = retime_domain("journal", redo_properties=True, text_model="m", embed_model="e")
@@ -427,32 +435,31 @@ def test_redo_properties_drops_a_mention_that_was_folded_away(tmp_path, monkeypa
     the first extraction did."""
     from artmind.retime import retime_domain
 
-    doc = _vault(tmp_path, monkeypatch, "2026-01-21.md", "Met Amitesh. Ami joined later.\n")
+    doc = _vault(tmp_path, monkeypatch, "2026-01-21.md", "Met Amitesh Mishra. Mishra joined later.\n")
+    schema_file = ing.DOMAIN_SCHEMAS_DIR / "journal_schema.yaml"
+    schema_file.write_text(JOURNAL_SCHEMA + "surname_classes: [EVENT]\n", encoding="utf-8")
     anchors = _stub_llm(monkeypatch)
 
     def llm(step_name, model, prompt, debug_dir):
         if step_name.endswith("_entities"):
-            return [{"id": "e1", "entity_class": "EVENT", "name": "Amitesh"},
-                    {"id": "e2", "entity_class": "EVENT", "name": "Ami"}], True
+            return mentions_answer(("Amitesh Mishra", "EVENT"), ("Mishra", "EVENT")), True
+        if step_name.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     monkeypatch.setattr(ing, "_llm_extract", llm)
-    monkeypatch.setattr(ing, "canonicalize_document",
-                        lambda entities, **k: {"Amitesh": "Amitesh Mishra", "Ami": "Amitesh Mishra"})
     _, first = _extract(doc)
-    assert [(o["name"], o["canonical_name"]) for o in first] == [("Amitesh", "Amitesh Mishra")]
+    assert [(o["name"], o["canonical_name"]) for o in first] == [("Amitesh Mishra", "Amitesh Mishra")]
 
     monkeypatch.setattr(ing, "commit_to_graph", lambda *a, **k: True)
     monkeypatch.setattr(ing, "rebuild_projection", lambda domain: {})
-    monkeypatch.setattr(ing, "canonicalize_document",
-                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("identity must not be re-decided")))
     prompts = _redo_answers(monkeypatch, [{"id": "o1", "properties": {"date_or_time": "2026-01-21"}},
                                           {"id": "o2", "properties": {"date_or_time": "2026-01-21"}}])
     retime_domain("journal", redo_properties=True, text_model="m", embed_model="e")
 
     redone = json.loads((_folder("2026-01-21") / "observations.json").read_text())
     assert [o["id"] for o in redone] == [o["id"] for o in first]
-    assert prompts and "Ami)" not in prompts[0] and ": Ami\n" not in prompts[0], "the folded mention is not asked"
+    assert prompts and "Mishra)" not in prompts[0] and ": Mishra\n" not in prompts[0], "the folded mention is not asked"
 
 
 # ── `exclusive: true`: a property only its declaring classes may carry ─────
@@ -462,6 +469,7 @@ EXCLUSIVE_SCHEMA = JOURNAL_SCHEMA.replace(
     "      date_or_time:\n        temporal: valid_from\n        exclusive: true\n",
 ) + """  PERSON:
     kind: recurrent
+    identity: name
     description: A person.
     properties:
       role: {}
@@ -471,11 +479,12 @@ EXCLUSIVE_SCHEMA = JOURNAL_SCHEMA.replace(
 def _two_class_llm(monkeypatch):
     def llm(step_name, model, prompt, debug_dir):
         if step_name.endswith("_entities"):
-            return [{"id": "e1", "entity_class": "EVENT", "name": "Call"},
-                    {"id": "e2", "entity_class": "PERSON", "name": "Srinath"}], True
+            return mentions_answer(("Call", "EVENT"), ("Srinath", "PERSON")), True
         if step_name.endswith("_properties"):
-            return [{"id": "e1", "properties": {"date_or_time": "2026-01-07 (evening)"}},
-                    {"id": "e2", "properties": {"date_or_time": "2026-01-07", "role": "chair"}}], True
+            return [{"id": "m1", "properties": {"date_or_time": "2026-01-07 (evening)"}},
+                    {"id": "m2", "properties": {"date_or_time": "2026-01-07", "role": "chair"}}], True
+        if step_name.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     _stub_llm(monkeypatch)
@@ -598,9 +607,11 @@ def test_extraction_and_retime_normalize_property_keys(tmp_path, monkeypatch):
 
     def llm(step_name, model, prompt, debug_dir):
         if step_name.endswith("_entities"):
-            return [{"id": "e2", "entity_class": "PERSON", "name": "Srinath"}], True
+            return mentions_answer(("Srinath", "PERSON")), True
         if step_name.endswith("_properties"):
-            return [{"id": "e2", "properties": {"roles": "chair", "narrative_function": "host"}}], True
+            return [{"id": "m1", "properties": {"roles": "chair", "narrative_function": "host"}}], True
+        if step_name.endswith("_relationships"):
+            return {"relationships": []}, True
         return [], True
 
     monkeypatch.setattr(ing, "_llm_extract", llm)

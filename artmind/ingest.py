@@ -45,9 +45,7 @@ from artmind.setup import _setup_neo4j
 from artmind.vault_git import current_commit as _vault_current_commit
 from artmind import extraction as _extraction
 from artmind.extraction import (
-    build_entities_prompt,
     build_properties_prompt,
-    build_relationships_prompt,
     embed_text as _embed_text,
     call_llm as _call_llm_text,
     extract_with_retry as _llm_extract_shared,
@@ -58,7 +56,6 @@ from artmind.extraction import (
     describe_image,
     image_timeout,
 )
-from artmind.canonicalize import canonicalize_document
 from artmind.jobs import _update_job_file_status, _update_job_status
 from artmind.md_tables import (
     is_table_row as _is_table_row,
@@ -3158,15 +3155,6 @@ def _extract_splitting(label: str, text: str, run, merge, depth: int = 0) -> tup
         return merge(parts), True
 
 
-def _merge_entity_pieces(parts: list[tuple[int, list]]) -> list:
-    """Entity ids are local to one answer ("prd_001" in each piece): prefix each
-    piece's so the merged list has no collisions."""
-    return [
-        {**e, "id": f"p{number}_{e['id']}"} if isinstance(e, dict) and "id" in e else e
-        for number, items in parts for e in items
-    ]
-
-
 def _merge_property_pieces(parts: list[tuple[int, list]]) -> list:
     """One entry per entity id, its `properties` objects combined across pieces."""
     merged: dict = {}
@@ -3180,10 +3168,6 @@ def _merge_property_pieces(parts: list[tuple[int, list]]) -> list:
             if isinstance(item.get("properties"), dict):
                 into["properties"].update(item["properties"])
     return [*merged.values(), *loose]
-
-
-def _merge_relationship_pieces(parts: list[tuple[int, list]]) -> list:
-    return [r for _, items in parts for r in items]
 
 
 def _rewrite_entity_ids(
@@ -3446,30 +3430,6 @@ def embed_missing_entity_embeddings(
             count, failed,
         )
     return count
-
-
-def _name_candidates(entities: list[dict], *, domain: str, schema: dict, embed_model: str) -> dict:
-    """`canonicalize.lookup_name_candidates` in its own read session; `{}` when
-    turned off (`ARTMIND_NAME_LOOKUP=off`) or on any failure -- the lookup only
-    improves names, it never fails an extraction."""
-    from artmind import canonicalize
-
-    if not canonicalize.name_lookup_enabled():
-        return {}
-    cache = _entity_embedding_cache()
-    try:
-        from artmind.graph_query import read_session
-
-        with read_session() as session:
-            return canonicalize.lookup_name_candidates(
-                session, entities, domain=domain, schema=schema, embed_model=embed_model, cache=cache,
-            )
-    except Exception as e:
-        logger.warning("Name lookup unavailable, canonicalizing without it ({})", e)
-        return {}
-    finally:
-        if cache is not None:
-            cache.close()
 
 
 def _entity_embedding_cache():
@@ -4429,10 +4389,6 @@ def _date_counts_line(counts: dict) -> str:
             f"{counts.get('unparsed', 0)} unparsed")
 
 
-class _ChunksOnly(Exception):
-    """Internal: leaves a fail-open `try` block that a chunks-only domain skips."""
-
-
 class _PartsFailed(Exception):
     """A part classification batch that failed or could not be read (the file is refused)."""
 
@@ -4831,11 +4787,6 @@ def extract_kg(
     # `graph_extraction: false` (spec 2026-10-30-chunks-only-domains-design.md):
     # chunks + embeddings only, no LLM step of any kind.
     chunks_only = not graph_extraction_enabled(schema)
-    # `extraction: linking` (spec 2026-12-10 §6, P4a): the linking and relationships calls
-    # replace the entities and relationships prompts; an open schema runs exactly as before.
-    from artmind.schema_validate import extraction_mode
-
-    linking = extraction_mode(schema) == "linking" and not chunks_only
     if not chunks_only:
         # Once per file, not once per chunk: a meta.yaml that predates the model fails every
         # entities prompt the same way (spec 2026-11-15 §8).
@@ -4853,12 +4804,6 @@ def extract_kg(
     doc_kg_dir = _document_staging_dir(domain, registered_path, file_result.get("artmind_id") or "")
     doc_kg_dir.mkdir(parents=True, exist_ok=True)
     llm_debug_dir = _llm_debug_dir(doc_kg_dir)
-    if not linking:
-        # A domain switched from linking back to open: its earlier drops are not this run's.
-        try:
-            (llm_debug_dir / "drops.json").unlink(missing_ok=True)
-        except OSError:
-            pass
     # Scoped by doc_sha256 (not just the file stem) so a genuine resume of an
     # interrupted run — same content, same sha256 — still hits this cache and
     # skips already-ok steps, while a re-ingest with *changed* content lands in
@@ -4914,16 +4859,9 @@ def extract_kg(
 
     anchor_date = relative_anchor_date(schema, document_dates)
 
-    # ── name vocabulary, retrieved ONCE before any chunk extracts ─────────
-    # Cross-document drift control: showing the extractor names already in use
-    # stops a new document coining a fresh one for something the graph knows.
-    # Restricted to `canonicalize.named_classes` (identity `name` or `category`)
-    # — an occasion is keyed by its day, and offering existing happening names
-    # invites folding two distinct days into one. Never fatal: no vocabulary is the pre-redesign
-    # behaviour, so a down embed service costs quality, not the ingest.
-    vocabulary: list = []
+    # ── the domain vocabulary, read ONCE before any chunk extracts ────────
     linking_vocab = None
-    if linking:
+    if not chunks_only:
         # The domain vocabulary file, once; a file that cannot be read fails this document.
         from artmind.vocabulary import model as vocab_model
 
@@ -4943,26 +4881,7 @@ def extract_kg(
                  if "." in domain else ""),
                 domain,
             )
-    interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if linking else False
-    try:
-        if chunks_only or linking:
-            raise _ChunksOnly
-        from artmind.canonicalize import retrieve_vocabulary
-        from artmind.graph_query import read_session
-
-        seed_text = "\n\n".join(
-            f.read_text(encoding="utf-8")[:1500] for f in sorted(chunks_dir.glob("chunk_*.md"))[:3]
-        )
-        note_text = "\n\n".join(f.read_text(encoding="utf-8") for f in sorted(chunks_dir.glob("chunk_*.md")))
-        with read_session() as vocab_session:
-            vocabulary = retrieve_vocabulary(
-                vocab_session, domain=domain, schema=schema,
-                seed_text=seed_text, embed_model=embed_model, note_text=note_text,
-            )
-    except _ChunksOnly:
-        pass
-    except Exception as e:
-        logger.warning("Name vocabulary unavailable, extracting without it ({})", e)
+    interpreted = (_chunks_interpreted(chunks_dir) or _prepared_note(md_file)) if not chunks_only else False
 
     chunk_files = sorted(chunks_dir.glob("chunk_*.md"))
     chunk_count = len(chunk_files)
@@ -5149,16 +5068,9 @@ def extract_kg(
                 return [], False
 
         # ── entities ──────────────────────────────────────────────────────────
-        if entities_status != "ok" and linking:
+        if entities_status != "ok":
             logger.info("  Chunk {} — linking", seq)
             raw_entities, ok = _linking_entities(seq, chunk_text, data, _step)
-        elif entities_status != "ok":
-            logger.info("  Chunk {} — entities", seq)
-            raw_entities, ok = _step(
-                "entities",
-                lambda text: build_entities_prompt(text, schema, vocabulary=vocabulary),
-                _merge_entity_pieces,
-            )
         if entities_status != "ok":
             marks["entities"] = "ok" if ok else "failed"
             if ok:
@@ -5223,16 +5135,8 @@ def extract_kg(
         # ── relationships ─────────────────────────────────────────────────────
         relationships_status = status.get("relationships_status", "pending")
         if has_entities and entities_status == "ok" and relationships_status != "ok":
-            if linking:
-                logger.info("  Chunk {} — relationships (linking)", seq)
-                raw_rels, ok = _linking_relationships(seq, chunk_text, data, _step)
-            else:
-                logger.info("  Chunk {} — relationships", seq)
-                raw_rels, ok = _step(
-                    "relationships",
-                    lambda text: build_relationships_prompt(text, data.get("raw_entities", []), schema),
-                    _merge_relationship_pieces,
-                )
+            logger.info("  Chunk {} — relationships (linking)", seq)
+            raw_rels, ok = _linking_relationships(seq, chunk_text, data, _step)
             marks["relationships"] = "ok" if ok else "failed"
             if ok:
                 raw_rels = _filter_valid_items(raw_rels, seq, "relationship")
@@ -5350,7 +5254,7 @@ def extract_kg(
     all_properties: list[dict] = []
     all_relationships: list[dict] = []
     document_drops = None
-    if linking:
+    if not chunks_only:
         from artmind.linking.check import Drops
 
         document_drops = Drops()
@@ -5391,7 +5295,7 @@ def extract_kg(
         all_relationships.extend(data.get("relationships", []))
         if document_drops is not None:
             document_drops.extend(Drops.from_json(data.get("drops")))
-    if linking:
+    if not chunks_only:
         _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
 
     # Build document node from markdown frontmatter (`meta`, read above)
@@ -5483,13 +5387,8 @@ def extract_kg(
     if chunks_only:
         canonical_names = {}
     else:
-        # A linking document makes no canonicalisation call (P4a; its names are linked or
-        # proposed by the linking call, folding them is P4b).
-        canonical_names = {} if linking else canonicalize_document(
-            all_entities, schema=schema, vocabulary=vocabulary,
-            model=text_model, debug_dir=llm_debug_dir,
-            candidates=_name_candidates(all_entities, domain=domain, schema=schema, embed_model=embed_model),
-        )
+        # No canonicalisation call: names are linked or proposed by the linking call.
+        canonical_names = {}
         # The document's own entity, folded in code where the schema opts in
         # (`document_entity:`): every chunk names the document it sits in its
         # own way, and the LLM pass above does not reliably fold them.
@@ -5509,7 +5408,7 @@ def extract_kg(
     # Linking mode: the document's name variants fold by code, and one narrowed call settles
     # described people and the short names code left ambiguous (spec §6.7).
     document_reveals: dict[str, str] = {}
-    if linking and not chunks_only:
+    if not chunks_only:
         folded, document_reveals, call_drops = _document_names(
             all_entities, schema, model=text_model, debug_dir=llm_debug_dir,
             context_block=_document_context(1),
@@ -5551,16 +5450,16 @@ def extract_kg(
     unstorable_props: list[tuple[str, str, str]] = []
     all_observations, dropped_props = _build_observations(
         all_entities, all_properties, canonical_names, schema, document, counts=date_counts,
-        entity_observation_ids=entity_obs_ids if linking else None,
-        scope_token=_document_scope_token(doc_kg_dir.name) if linking else None,
-        unstorable=unstorable_props if linking else None,
+        entity_observation_ids=entity_obs_ids if not chunks_only else None,
+        scope_token=_document_scope_token(doc_kg_dir.name) if not chunks_only else None,
+        unstorable=unstorable_props if not chunks_only else None,
     )
-    if linking and unstorable_props:
+    if not chunks_only and unstorable_props:
         # A declared value that cannot be stored is removed, the entity kept (spec §6.8).
         for cls, key, name in unstorable_props:
             document_drops.add("unstorable_value", item=f"{cls}.{key} ({name})")
         _write_drops(document_drops, llm_debug_dir, file_result, registered_path.name)
-    if linking and document_reveals:
+    if not chunks_only and document_reveals:
         # A described person the document names: the key of the named person's observation.
         for obs in all_observations:
             if not obs.get("_described") or obs.get("name") not in document_reveals:
@@ -5571,7 +5470,7 @@ def extract_kg(
                               and canonical_names.get(o.get("name"), o.get("name")) == target), None)
             if named_obs is not None:
                 obs["_reveals"] = named_obs["key"]
-    if linking:
+    if not chunks_only:
         # Two occasions of one chunk can share a name: a linked edge names its endpoints by
         # observation id, never by (chunk, name) (the commit would pick the first).
         for rel in all_relationships:
@@ -5581,7 +5480,7 @@ def extract_kg(
                 rel["source_observation_id"], rel["target_observation_id"] = src, tgt
     if dropped_props:
         file_result["dropped_property_values"] = dropped_props
-    if linking:
+    if not chunks_only:
         # The document-scoped names this extraction proposed: distinct keys carrying a scope token.
         from artmind.observations import SCOPE_SEP
         from artmind.schema_validate import class_identity
@@ -5619,7 +5518,7 @@ def extract_kg(
         from artmind import structure
 
         structure_nodes = structure.parse(current_body)
-    if linking and structure_nodes is not None:
+    if not chunks_only and structure_nodes is not None:
         from artmind.parts.classify import part_classes
 
         if part_classes(schema):

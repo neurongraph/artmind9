@@ -67,7 +67,7 @@ def test_a_repeated_entity_in_one_chunk_is_counted_once():
 def test_extract_kg_reports_the_date_counts(tmp_path, monkeypatch):
     from test_document_dates import _stub_llm, _vault
 
-    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "2026-01-07\n\nA call in the morning.\n")
+    doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "2026-01-07\n\nA Governance Call in the morning.\n")
     _stub_llm(monkeypatch, date_or_time="2026-01-07 to 2026-01-09")
     result = ing.ingest_file(doc, "gemma4:e4b", "journal", chunk_size=6000)
     assert ing.extract_kg(result, "journal", max_workers=1) is not None

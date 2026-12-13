@@ -110,12 +110,6 @@ atexit.register(shutil.rmtree, _TEST_HOME_ROOT, ignore_errors=True)
 _PKG_SCHEMAS = Path(__file__).resolve().parent.parent / "artmind" / "domains" / "schemas"
 if _PKG_SCHEMAS.is_dir():
     shutil.copytree(_PKG_SCHEMAS, Path(_TEST_RUN_ROOT) / "domains" / "schemas")
-    # Linking is the default mode (2026-12-13); the hermetic ingest tests stub the open-mode LLM
-    # answers against `general` and `technical_paper`, so its seeded copies say `extraction: open` until P8c removes it.
-    for _name in ("general", "technical_paper"):
-        _seeded = Path(_TEST_RUN_ROOT) / "domains" / "schemas" / f"{_name}_schema.yaml"
-        if _seeded.is_file() and "\nextraction:" not in _seeded.read_text(encoding="utf-8"):
-            _seeded.write_text("extraction: open\n" + _seeded.read_text(encoding="utf-8"), encoding="utf-8")
 
 # Same reasoning for the meta-schema contract (domains/meta.yaml, one level
 # above schemas/) -- artmind.prompt_builder/schema_validate read it via

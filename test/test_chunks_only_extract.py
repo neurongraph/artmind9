@@ -20,11 +20,11 @@ def chunks_only(ingest_env, monkeypatch, tmp_path):
         raise AssertionError("an LLM seam was called in a chunks-only domain")
 
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    for name in ("_llm_extract", "_summarise_document", "canonicalize_document"):
+    for name in ("_llm_extract", "_summarise_document", "_document_names"):
         monkeypatch.setattr(ing, name, forbidden)
-    import artmind.canonicalize as canon
+    import artmind.vocabulary.model as vocab_model
 
-    monkeypatch.setattr(canon, "retrieve_vocabulary", forbidden)
+    monkeypatch.setattr(vocab_model, "load_for", forbidden)
     return vault
 
 

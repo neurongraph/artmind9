@@ -1,5 +1,5 @@
 """Vocabulary upkeep (plan P4b task 8): extraction reads through `load_for`, `propose` lets a bug
-propagate, an open-mode extraction removes a stale `drops.json`. Invented names only."""
+propagate, Invented names only."""
 from artmind.vocabulary import model as vocab_model, sources
 
 from _vocabulary_cli import run, stage, voc_home  # noqa: F401
@@ -24,9 +24,3 @@ def test_linking_extraction_reads_the_vocabulary_through_load_for(run_extract, m
     assert seen == ["journal"]
 
 
-def test_an_open_mode_extraction_removes_a_stale_drops_file(run_extract):
-    first = run_extract("Mara walked.", call1={"mentions": [{"m": 1, "span": "Zed", "link": "@Mara Quill"}]})
-    assert first.drops_file_exists
-    open_schema = {"domain": "journal", "entity_types": {"PERSON": {"identity": "name", "description": "A person."}}}
-    second = run_extract("Mara walked far.", schema=open_schema, entities=[])
-    assert second.drops_file_exists is False

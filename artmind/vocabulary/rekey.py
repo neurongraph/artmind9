@@ -316,9 +316,7 @@ def family_domains(vocab_domain: str) -> list[str]:
 
 def linking_targets(domain: str, vocab_domain: str) -> list[str]:
     """`domain` and the domains sharing `vocab_domain`'s file whose schema is `extraction: linking`."""
-    from artmind.vocabulary import promote
-
-    return [d for d in dict.fromkeys([domain, *family_domains(vocab_domain)]) if promote.is_linking(d)]
+    return list(dict.fromkeys([domain, *family_domains(vocab_domain)]))
 
 
 def failed_family(domain: str, vocab_domain: str) -> dict[str, list[str]]:

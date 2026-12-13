@@ -202,11 +202,6 @@ def test_promoting_twice_changes_nothing_the_second_time(voc_home, linking):
     commit.assert_not_called()
 
 
-def test_a_domain_that_is_not_linking_is_left_alone(voc_home, monkeypatch):
-    monkeypatch.setattr(ing, "KG_DIR", voc_home / "kg")
-    assert promote.run_hook("journal") == []
-
-
 # --- the hooks -----------------------------------------------------------------------------
 
 def test_the_worker_promotes_before_each_rebuild(voc_home, linking, monkeypatch):

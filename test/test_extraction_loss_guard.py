@@ -106,18 +106,31 @@ def _schemas(vault, monkeypatch):
     schemas = vault / "schemas"
     schemas.mkdir(exist_ok=True)
     src = Path(ing.__file__).parent / "domains" / "schemas" / "general_schema.yaml"
-    (schemas / "general_schema.yaml").write_text("extraction: open\n" + src.read_text())
+    (schemas / "general_schema.yaml").write_text(src.read_text())
     monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas)
 
 
+def _linking_answer(step_name, answer):
+    """`llm(step_name)`'s `(entities as [{name, entity_class}], ok)` as the linking answer the
+    step expects: each entity a proposed mention (its name is written in the notes below), an
+    empty list the empty answer (`{"mentions": []}` / `{"relationships": []}`)."""
+    items, ok = answer
+    if not ok or not step_name.rsplit("_", 1)[-1] in ("entities", "relationships") or not isinstance(items, list):
+        return items, ok
+    if step_name.endswith("_relationships"):
+        return {"relationships": items}, ok
+    return {"mentions": [{"m": i, "span": e["name"], "proposed": {"name": e["name"], "class": e["entity_class"]}}
+                         for i, e in enumerate(items, start=1)]}, ok
+
+
 def _seams(monkeypatch, llm):
-    """No embedder, no real prompts; `llm(step_name)` answers every LLM step."""
+    """No embedder; `llm(step_name)` answers every LLM step (entities in the old list form,
+    turned into the linking answer by `_linking_answer`)."""
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda text, schema, vocabulary=None: "p")
     monkeypatch.setattr(ing, "build_properties_prompt",
                         lambda text, ents, schema, vocabulary=None, anchor_date=None: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda text, ents, schema: "p")
-    monkeypatch.setattr(ing, "_llm_extract", lambda step_name, model, prompt, debug_dir: llm(step_name))
+    monkeypatch.setattr(ing, "_llm_extract",
+                        lambda step_name, model, prompt, debug_dir: _linking_answer(step_name, llm(step_name)))
 
 
 def _note(vault, text="A synthetic note about Alpha meeting Beta.\n"):
@@ -195,13 +208,13 @@ def test_a_crash_outside_the_chunk_steps_still_restores_the_cache(ingest_env, mo
     vault, _ = ingest_env
     result, folder = _previously_extracted(vault, monkeypatch)
     before_files = _snapshot(folder)
-    _seams(monkeypatch, lambda step: ([{"id": "e1", "entity_class": "Thing", "name": "A"}], True)
+    _seams(monkeypatch, lambda step: ([{"id": "e1", "entity_class": "Thing", "name": "Alpha"}], True)
            if step.endswith("_entities") else ([], True))
 
     def crash(*a, **k):
         raise RuntimeError("merge down")
 
-    monkeypatch.setattr(ing, "canonicalize_document", crash)
+    monkeypatch.setattr(ing, "_document_names", crash)
     with pytest.raises(RuntimeError, match="merge down"):
         ing.extract_kg(result, "general", max_workers=1)
 
@@ -378,7 +391,6 @@ def test_a_staged_extraction_writes_the_summary_sidecar_with_it(ingest_env, monk
     result = ing.ingest_file(_two_chunk_note(vault), "m", "general", chunk_size=400)
     _summary_seams(monkeypatch, lambda step: (
         [{"id": "e1", "entity_class": "Thing", "name": "Alpha"}], True) if step.endswith("_entities") else ([], True))
-    monkeypatch.setattr(ing, "canonicalize_document", lambda entities, **k: {})
 
     folder = ing.extract_kg(result, "general", max_workers=1)
 

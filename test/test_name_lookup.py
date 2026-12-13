@@ -1,7 +1,7 @@
 """The per-name lookup between extraction and canonicalization (plan 2026-11-15 task 3)."""
 from _neo4j_recorder import Recorder
 
-from artmind import canonicalize, ingest
+from artmind import canonicalize
 from artmind.observations import aggregate_key, key_string
 
 SCHEMA = {"entity_types": {
@@ -97,7 +97,6 @@ def test_candidates_reach_the_canonicalization_prompt_under_existing_names():
 def test_lookup_is_off_by_env(monkeypatch):
     monkeypatch.setenv("ARTMIND_NAME_LOOKUP", "off")
     assert canonicalize.name_lookup_enabled() is False
-    assert ingest._name_candidates(ENTITIES, domain="bank", schema=SCHEMA, embed_model="m") == {}
     monkeypatch.setenv("ARTMIND_NAME_LOOKUP", "on")
     assert canonicalize.name_lookup_enabled() is True
 

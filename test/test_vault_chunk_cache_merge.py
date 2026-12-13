@@ -53,14 +53,15 @@ def _seams(monkeypatch, seen):
     """No LLM, no embedder: record the chunk text each extraction sees."""
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
 
-    def entities_prompt(text, schema, vocabulary=None):
-        seen.append(strip_document_context(text))  # the passage, not the context around it
-        return "p"
+    def llm(step_name, model, prompt, debug_dir):
+        if step_name.endswith("_entities"):
+            text = prompt.split("TEXT:\n<<<\n", 1)[1].rsplit("\n>>>", 1)[0]
+            seen.append(strip_document_context(text))  # the passage, not the context around it
+            return {"mentions": []}, True
+        return [], True
 
-    monkeypatch.setattr(ing, "build_entities_prompt", entities_prompt)
     monkeypatch.setattr(ing, "build_properties_prompt", lambda text, ents, schema, vocabulary=None, anchor_date=None: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda text, ents, schema: "p")
-    monkeypatch.setattr(ing, "_llm_extract", lambda step_name, model, prompt, debug_dir: ([], True))
+    monkeypatch.setattr(ing, "_llm_extract", llm)
 
 
 def _sync(note):

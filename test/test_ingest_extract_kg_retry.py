@@ -109,10 +109,8 @@ def test_extract_kg_does_not_crash_on_the_cli_retry_file_result(tmp_path, monkey
 
     monkeypatch.setattr(ing, "KG_DIR", tmp_path / "kg")
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda text, schema, vocabulary=None: "p")
     monkeypatch.setattr(ing, "build_properties_prompt", lambda text, ents, schema, vocabulary=None, anchor_date=None: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda text, ents, schema: "p")
-    monkeypatch.setattr(ing, "_llm_extract", lambda step_name, model, prompt, debug_dir: ([], True))
+    monkeypatch.setattr(ing, "_llm_extract", _no_mentions)
 
     file_result = ing._build_file_result_from_db("retry_doc.md", "general")
     assert file_result is not None
@@ -173,12 +171,15 @@ def test_build_file_result_from_db_finds_a_doc_registered_under_a_different_doma
 # made the next `ingest sync` of the unchanged binary convert it again.
 
 
+def _no_mentions(step_name, *a, **k):
+    """The answer of a linking step that finds nothing (any other call: an empty list)."""
+    return ({"mentions": []} if step_name.endswith("_entities") else [], True)
+
+
 def _stub_extraction(monkeypatch):
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda *a, **k: "p")
     monkeypatch.setattr(ing, "build_properties_prompt", lambda *a, **k: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda *a, **k: "p")
-    monkeypatch.setattr(ing, "_llm_extract", lambda *a, **k: ([], True))
+    monkeypatch.setattr(ing, "_llm_extract", _no_mentions)
 
 
 def _no_docling(*a, **k):
@@ -292,13 +293,11 @@ def test_extract_kg_retry_resumes_from_the_cache_instead_of_re_extracting(tmp_pa
     _v, _doc, first = _ingest_vault_doc(tmp_path, monkeypatch)
     calls: list = []
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda *a, **k: "p")
     monkeypatch.setattr(ing, "build_properties_prompt", lambda *a, **k: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda *a, **k: "p")
     # the document summary (one call per document) is not a chunk step
     monkeypatch.setattr(
         ing, "_llm_extract",
-        lambda step, *a: (calls.append(step) if step != "document_summary" else None) or ([], True),
+        lambda step, *a: (calls.append(step) if step != "document_summary" else None) or _no_mentions(step),
     )
     assert ing.extract_kg(first, "general", max_workers=1) is not None
     assert calls == ["chunk_001_entities"]

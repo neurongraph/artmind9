@@ -79,18 +79,6 @@ def test_accept_without_a_name_change_rekeys_nothing(voc_home, linking):
     commit.assert_not_called()
 
 
-def test_an_open_mode_domain_rekeys_nothing(voc_home, monkeypatch):
-    schema = voc_home / "schemas" / "journal_schema.yaml"
-    schema.write_text("extraction: open\n" + schema.read_text())
-    monkeypatch.setattr(ingest, "KG_DIR", voc_home / "kg")
-    boom = MagicMock(side_effect=AssertionError("rekeyed"))
-    monkeypatch.setattr(rekey, "rekey_domain", boom)
-    seed(voc_home, MARA)
-    out = run(*RENAME)
-    assert [c["kind"] for c in out["effect"]["changes"]] == ["vocabulary_entry"]
-    boom.assert_not_called()
-
-
 def test_a_failed_commit_keeps_the_vocabulary_and_names_the_retry(voc_home, linking):
     folder, commit, rebuild = linking
     commit.return_value = False

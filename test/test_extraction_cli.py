@@ -27,7 +27,6 @@ def _vault(tmp_path, monkeypatch):
                                                "items": [{"reason": "bad_link", "item": "C4"}]}))
     monkeypatch.setattr(paths, "KG_DIR", kg)
     monkeypatch.setattr(paths, "LOGS_DIR", logs)
-    monkeypatch.setattr("artmind.extraction_check.drops.extraction_mode_of", lambda d: "linking")
     monkeypatch.setattr("artmind.extraction_check.sample._graph_extraction", lambda d: True)
     return logs
 

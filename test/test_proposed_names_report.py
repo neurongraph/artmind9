@@ -87,7 +87,7 @@ def test_the_worker_forwards_proposed_names(monkeypatch, tmp_path):
     assert finished and finished[-1]["proposed_names"] == 4
 
 
-def _sync(monkeypatch, tmp_path, proposed, *, pending, linking=True):
+def _sync(monkeypatch, tmp_path, proposed, *, pending):
     from click.testing import CliRunner
     import artmind.cli as cli
 
@@ -103,7 +103,6 @@ def _sync(monkeypatch, tmp_path, proposed, *, pending, linking=True):
     monkeypatch.setattr(cli, "kg_work_was_done", lambda r: True)
     monkeypatch.setattr(cli, "load_env", lambda: {})
     monkeypatch.setattr(cli, "resolve_llm_model", lambda env: "m")
-    monkeypatch.setattr(promote, "is_linking", lambda d: linking)
     monkeypatch.setattr(promote, "run_hook", lambda d, **kw: [])
     monkeypatch.setattr(ing, "rebuild_projection", lambda d: {})
     docs = tmp_path / "docs"
@@ -125,11 +124,6 @@ def test_sync_has_no_next_without_pending(voc_home, monkeypatch, tmp_path):
     payload = _sync(monkeypatch, tmp_path, [1, 0], pending=0)
     assert payload["vocabulary"] == {"general": {"pending": 0, "proposed_names": 1}}
     assert payload["next"] is None
-
-
-def test_sync_of_an_open_mode_domain_has_no_vocabulary_block(voc_home, monkeypatch, tmp_path):
-    payload = _sync(monkeypatch, tmp_path, [0, 0], pending=1, linking=False)
-    assert "vocabulary" not in payload
 
 
 def test_a_retry_clears_job_warnings(tmp_path, monkeypatch):

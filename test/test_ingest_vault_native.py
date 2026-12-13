@@ -374,10 +374,11 @@ def test_a_truly_new_note_looks_in_no_staging_folder(vault, monkeypatch):
 
 def _stub_llm(monkeypatch):
     monkeypatch.setattr(ing, "_embed_text", lambda model, text: [0.0, 0.1])
-    monkeypatch.setattr(ing, "build_entities_prompt", lambda *a, **k: "p")
     monkeypatch.setattr(ing, "build_properties_prompt", lambda *a, **k: "p")
-    monkeypatch.setattr(ing, "build_relationships_prompt", lambda *a, **k: "p")
-    monkeypatch.setattr(ing, "_llm_extract", lambda *a, **k: ([], True))
+    monkeypatch.setattr(
+        ing, "_llm_extract",
+        lambda step_name, *a, **k: ({"mentions": []} if step_name.endswith("_entities") else [], True),
+    )
 
 
 def _ingest_and_extract(doc, domain="general"):

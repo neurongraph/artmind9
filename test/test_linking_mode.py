@@ -11,10 +11,6 @@ def test_default_is_linking():
     assert extraction_mode({"extraction": "bogus"}) == "linking"
 
 
-def test_open_is_still_read_until_p8c():
-    assert extraction_mode({"extraction": "open"}) == "open"
-
-
 def test_linking_is_read():
     assert extraction_mode(SCHEMA) == "linking"
     assert EXTRACTION_MODES == ("open", "linking")
