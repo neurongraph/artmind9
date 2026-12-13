@@ -49,4 +49,11 @@ Extraction check on the same 5 chunks, the old schema against the new one:
 - Drop log over the 4 notes that logged one: 26 dropped (unlinked_endpoint 20, not_admitted 3,
   undeclared_relationship 2, described_not_who 1), none adjusted.
 
+Insights (`insights refresh --noNarrate`, after the 5-note re-extraction, with DETECTORS_VERSION 6):
+
+- The narrator holds stated relations to 107 PERSON and 44 ORGANIZATION entities. These are read as
+  `relationship_to_anchor`, beside the v1 `relationship_to_diarist` property that the older notes still carry.
+- 69 same-as pairs scored. 15 of them have a relation to the narrator on both sides, so the new key
+  takes part in their agreement. 37 same-as findings were reported.
+
 Not yet run: a full re-extraction of the vault, and the two-run class and type agreement check.
