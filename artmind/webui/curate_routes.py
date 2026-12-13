@@ -733,7 +733,7 @@ def register_curate_routes(app: FastAPI) -> FastAPI:
             raise HTTPException(status_code=400, detail="pick a domain")
         try:
             listed = await asyncio.to_thread(
-                _cli, ["vocabulary", "list", "--domain", domain, "--status", "pending"])
+                _cli, ["vocabulary", "list", "--domain", domain, "--status", "pending", "--limit", "5000"])
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"domain": domain, "status": await asyncio.to_thread(_vocabulary_status, domain),

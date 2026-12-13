@@ -653,7 +653,8 @@ async function cpLoadVocabulary() {
         x.tr.hidden = !ok;
         if (ok) shown++;
       }
-      count.textContent = `${shown} of ${rowEls.length} shown`;
+      count.textContent = `${shown} of ${rowEls.length} shown` +
+        (d.rows_total > rowEls.length ? ` (list cut: ${d.rows_total} pending in total)` : "");
     };
     if (classes.includes(cpVocabFilter.cls)) clsSel.value = cpVocabFilter.cls;
     txt.value = cpVocabFilter.text;
