@@ -32,7 +32,24 @@ from artmind.insights.stats import days_between, levenshtein
 from artmind.schema_validate import identity_tools_apply, role_classes
 
 #: Relations to the anchor that say who someone is; two different ones mean two people.
-KIN_RELATIONS = frozenset({"spouse_of", "partner_of", "sibling_of", "parent_of", "child_of"})
+KIN_WORDS = frozenset({"spouse", "partner", "sibling", "parent", "child"})
+_KIN_SYNONYMS = {"wife": "spouse", "husband": "spouse", "son": "child", "daughter": "child", "father": "parent",
+                 "mother": "parent", "brother": "sibling", "sister": "sibling"}
+
+
+def _kin_words(ctx, cls: str, eid: str) -> set[str]:
+    """The relation words of one entity from any `relationship_to_*` property (a v1 `spouse`, a v2 `spouse_of`,
+    a comma list), lowercased, `_of` stripped, kin synonyms folded (`wife` = `spouse`)."""
+    words = set()
+    for (c, p), by_entity in ctx.entity_props.items():
+        if c != cls or not p.startswith("relationship_to"):
+            continue
+        value = by_entity.get(eid)
+        for w in str(value or "").split(","):
+            w = w.strip().casefold().removesuffix("_of")
+            if w:
+                words.add(_KIN_SYNONYMS.get(w, w))
+    return words
 
 ALIASES_FILE = Path(__file__).resolve().parent.parent / "aliases.yaml"
 _PUNCT = re.compile(r"[^\w\s]")
@@ -226,22 +243,20 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
         co = 0 if occasion else len(set(ea.days) & set(eb.days))
         overlap = _span_overlap(ea.days, eb.days)
         agree = disagree = 0
-        pairs_to_compare = [(ea.type, eb.type)] + [
-            (ctx.entity_props.get((cls, p), {}).get(a), ctx.entity_props.get((cls, p), {}).get(b)) for p in props
-        ]
-        for va, vb in pairs_to_compare:
+        for va, vb in [(ea.type, eb.type)]:
             if va and vb:
                 if norm(va) == norm(vb):
                     agree += 1
                 else:
                     disagree += 1
-        ra = ctx.entity_props.get((cls, "relationship_to_anchor"), {})
-        if a in ra and b in ra:  # sets of relations: shared one agrees, different kin disagrees
-            sa, sb = (set(ra[x].split(", ")) for x in (a, b))
-            if sa & sb:
-                agree += 1
-            elif sa & KIN_RELATIONS and sb & KIN_RELATIONS:
-                disagree += 1
+        # One comparison over the relation words from every `relationship_to_*` key, so a v1 `spouse` meets
+        # a v2 `spouse_of`.
+        ka = _kin_words(ctx, cls, a)
+        kb = _kin_words(ctx, cls, b)
+        if ka & kb:
+            agree += 1
+        elif ka & KIN_WORDS and kb & KIN_WORDS:
+            disagree += 1
         z = (-2.0 + 2.5 * strength + 2.0 * nb - 1.5 * min(1.0, co / 2) + 0.5 * overlap
              + 0.6 * min(agree, 2) - 0.8 * min(disagree, 2))
         score = round(1 / (1 + math.exp(-z)), 4)

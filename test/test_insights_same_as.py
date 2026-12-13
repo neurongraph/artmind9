@@ -200,3 +200,23 @@ def test_relations_to_the_anchor_compare_as_sets():
     assert (f.stats["agree"], f.stats["disagree"]) == (1, 0)
     f = _anchor_pair("friend_of", "worries_about")             # different, but not kin: no signal
     assert (f.stats["agree"], f.stats["disagree"]) == (0, 0)
+
+
+def _mixed_pair(v1, v2):
+    """One twin carries a v1 `relationship_to_diarist`, the other a v2 `relationship_to_anchor`."""
+    ents = [ent("p1", "PERSON", days(1, 3), name="Asha Bose"), ent("p2", "PERSON", days(2, 3), name="Asha")]
+    props = {("PERSON", "relationship_to_diarist"): {"p1": v1}, ("PERSON", "relationship_to_anchor"): {"p2": v2}}
+    ctx = make_ctx(ents, entity_props=props, config={"detectors": {"same_as_candidates": {"min_score": 0.01}}})
+    found = SAME_AS_CANDIDATES.run(ctx, "PERSON")
+    assert len(found) == 1
+    return found[0]
+
+
+def test_a_v1_relation_agrees_with_the_v2_relation_to_the_anchor():
+    f = _mixed_pair("spouse", "spouse_of")
+    assert (f.stats["agree"], f.stats["disagree"]) == (1, 0)
+
+
+def test_a_v1_relation_disagrees_with_a_different_v2_kin_relation():
+    f = _mixed_pair("spouse", "child_of")
+    assert (f.stats["agree"], f.stats["disagree"]) == (0, 1)
