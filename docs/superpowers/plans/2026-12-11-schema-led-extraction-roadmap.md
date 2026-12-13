@@ -39,9 +39,18 @@ after P1 + P4; its part-specific bits wait for P5.
 3. **No relationship properties.** Where the difference matters, the schema declares distinct relationship
    names with the same role (`ORGANISED` / `ATTENDED` as `who`; contracts `MANAGES` / `EXECUTES`). Call 2
    already returns no properties; the 4 `(properties: ...)` lines in journal, fiction and contracts go.
-4. **Split:** P8a = code (validator gate, switch removal, legacy fallbacks deleted, relationship-name
-   syntax, `artmind-create-schema` skill); P8b = the 17 packaged schemas rewritten family by family, each
-   with a changelog table and a pilot.
+4. **Split into three, so every step leaves `init`, `vault new` and the suite working** (the survey found a
+   hard gate before the schemas are rewritten breaks `init` and the default `general` seed):
+   - **P8a, code ahead of the schemas:** the new §11.5 checks (as warnings), relationship names only
+     (the `(properties: ...)` form warned), `artmind update` and `review reextract` moved to the linking
+     calls (vocabulary, checks, drop log, like ingest), the `artmind-create-schema` skill and references.
+   - **P8b, the 17 packaged schemas** rewritten family by family, each with a changelog table and a pilot.
+   - **P8c, removal:** `extraction:` switch and open mode removed (ingest refuses a schema that fails the
+     contract), the contract checks become errors (`test_shipped_schemas_validate` is the gate), the 16
+     legacy fallbacks deleted (v1 vaults answer with less detail until replaced; user, 2026-12-13), dead
+     code removed (`canonicalize.py` except `named_classes`, the open entity/relationship prompts,
+     `domains entities-prompt|relationships-prompt`, `ARTMIND_NAME_LOOKUP`).
+   The properties prompt stays (shared by linking, backfill and retime).
 
 ## Undated occasion twins: decisions (user, 2026-12-12)
 
