@@ -49,6 +49,43 @@ MARKER = ".artmind"
 MANIFEST = "vault.yaml"
 
 
+#: A `KEY=value` line of a config.env (an optional `export`).
+CONFIG_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def _config_value(raw: str) -> str:
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        quote = raw[0]
+        end = raw.find(quote, 1)
+        return raw[1:end] if end > 0 else raw[1:]
+    return raw.split("#", 1)[0].strip()
+
+
+def config_port(vault_dir: "Path | str", key: str) -> int | None:
+    """`key` from the vault's `.artmind/config.env` as a port, or None when absent or
+    not a port. Quotes and trailing comments are tolerated."""
+    try:
+        lines = (Path(vault_dir) / MARKER / "config.env").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        match = CONFIG_LINE.match(line)
+        if match and match.group(1) == key:
+            try:
+                port = int(_config_value(match.group(2)))
+            except ValueError:
+                return None
+            return port if 0 < port <= 65535 else None
+    return None
+
+
+def serve_port_from_config(vault_dir: "Path | str") -> int | None:
+    """The vault's own `ARTMIND_SERVE_PORT` (written by `artmind init` from the machine
+    vault registry), read without loading `paths`: `_entry` picks the serve with it."""
+    return config_port(vault_dir, "ARTMIND_SERVE_PORT")
+
+
 def is_vault(path: Path) -> bool:
     """Is `path` the root of an artmind vault?"""
     return (Path(path) / MARKER / MANIFEST).is_file()

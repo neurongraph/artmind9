@@ -31,7 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from artmind.vault import MANIFEST, MARKER, is_vault
+from artmind.vault import CONFIG_LINE as _CONFIG_LINE, MANIFEST, MARKER, config_port, is_vault
 
 #: The three command defaults, never allocated (plan A1): a UI that is not running holds
 #: no listener, so without the reservation a vault registered meanwhile could take its port.
@@ -180,36 +180,6 @@ def allocate_port(*, base: int, used: set[int], in_use=None) -> int:
         if port > 65535:
             raise RegistryError("no free port above the defaults")
     return port
-
-
-_CONFIG_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
-
-
-def _parse_value(raw: str) -> str:
-    raw = raw.strip()
-    if raw[:1] in ("'", '"'):
-        quote = raw[0]
-        end = raw.find(quote, 1)
-        return raw[1:end] if end > 0 else raw[1:]
-    return raw.split("#", 1)[0].strip()
-
-
-def config_port(vault_dir: Path, key: str) -> int | None:
-    """`key` from the vault's `.artmind/config.env` as a port, or None when absent or
-    not a port. Quotes and trailing comments are tolerated."""
-    try:
-        lines = (Path(vault_dir) / MARKER / "config.env").read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return None
-    for line in lines:
-        match = _CONFIG_LINE.match(line)
-        if match and match.group(1) == key:
-            try:
-                port = int(_parse_value(match.group(2)))
-            except ValueError:
-                return None
-            return port if 0 < port <= 65535 else None
-    return None
 
 
 def _write_config_ports(vault_dir: Path, values: dict[str, int]) -> None:

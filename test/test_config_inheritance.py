@@ -150,7 +150,7 @@ def test_entry_drops_an_inherited_serve_port(monkeypatch):
     monkeypatch.setenv("ARTMIND_CONFIG_KEYS", "ARTMIND_SERVE_PORT")
     monkeypatch.setattr(sys, "argv", ["artmind", "query", "--help"])
     seen = {}
-    monkeypatch.setattr(_entry, "_daemon_alive", lambda url: seen.setdefault("url", url) and False)
+    monkeypatch.setattr(_entry, "_served_vault", lambda url: (seen.setdefault("url", url) and False, None))
 
     import artmind.cli
 
