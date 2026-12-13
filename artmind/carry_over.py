@@ -250,6 +250,42 @@ def _plan_tables(plan: Plan) -> None:
 
 # ── vocabulary seeding ───────────────────────────────────────────────────────
 
+def display_names(source: Path) -> dict[tuple[str, str, str], str]:
+    """Aggregate key -> display name from v1 staging (read-only): the most frequent
+    `canonical_name`, else `name`; ties go to the longest, then the first seen."""
+    import json
+
+    from artmind.observations import normalize_identity
+
+    counts: dict[tuple, dict[str, list]] = {}  # key -> name -> [count, first_seen]
+    order = 0
+    kg = VaultLayout(source).kg_dir
+    for f in sorted(kg.glob("*/*/observations.json")) if kg.is_dir() else []:
+        try:
+            rows = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or not isinstance(row.get("key"), str):
+                continue
+            parts = row["key"].split("|")
+            if len(parts) != 3:
+                continue
+            key = (normalize_identity(parts[0]), parts[1].strip(), parts[2].strip())
+            for rank, field_name in ((0, "canonical_name"), (1, "name")):
+                value = row.get(field_name)
+                if isinstance(value, str) and value.strip():
+                    slot = counts.setdefault((rank, key), {}).setdefault(value.strip(), [0, order])
+                    slot[0] += 1
+                    order += 1
+                    break
+    out: dict[tuple[str, str, str], str] = {}
+    for rank in (0, 1):
+        for (r, key), names in counts.items():
+            if r == rank and key not in out:
+                out[key] = min(names, key=lambda n: (-names[n][0], -len(n), names[n][1]))
+    return out
+
 def _plan_vocabulary(plan: Plan, schemas: dict[str, dict]) -> None:
     from artmind.same_as import parse_groups_with_modes
     from artmind.schema_validate import class_identity
@@ -257,7 +293,8 @@ def _plan_vocabulary(plan: Plan, schemas: dict[str, dict]) -> None:
     src = VaultLayout(plan.source)
     report = {"groups_read": 0, "groups_carried": 0, "entries_created": 0, "entries_merged": 0,
               "aliases_added": 0, "dropped": {}, "by_domain": {}, "carried_modes": {}, "rejections": REJECTION_NOTE,
-              "names_note": "names come from the v1 aggregate keys (normalised, lower case)", "sample": []}
+              "names_from_key": 0,
+              "names_note": "names are the display form from v1 staging; a key not found there falls back to its lower-cased key name (names_from_key)", "sample": []}
     plan.report["vocabulary"] = report
     if not src.same_as.is_file():
         return
@@ -271,6 +308,14 @@ def _plan_vocabulary(plan: Plan, schemas: dict[str, dict]) -> None:
 
     def drop(reason: str) -> None:
         dropped[reason] = dropped.get(reason, 0) + 1
+
+    display = display_names(plan.source)
+
+    def shown(key) -> str:
+        if key in display:
+            return display[key]
+        report["names_from_key"] += 1
+        return key[0]
 
     vocabs: dict[str, vmodel.Vocabulary] = {}
     touched: set[str] = set()
@@ -296,11 +341,11 @@ def _plan_vocabulary(plan: Plan, schemas: dict[str, dict]) -> None:
             plan.warnings.append(f"vocabulary: {domain}: {exc}")
             drop("vocabulary_unreadable")
             continue
-        name = group[0][0]
-        seen = {name.strip().casefold()}
+        name = shown(group[0]).strip()
+        seen = {name.casefold()}
         aliases = []
         for key in group[1:]:
-            alias = key[0].strip()
+            alias = shown(key).strip()
             if alias and alias.casefold() not in seen:
                 seen.add(alias.casefold())
                 aliases.append(alias)

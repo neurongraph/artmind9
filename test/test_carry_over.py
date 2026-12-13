@@ -85,10 +85,11 @@ def test_vocabulary_entries_are_accepted_carry_over_with_aliases_and_dropped_gro
     assert "rejected same-as pairs" in voc["rejections"]
     vocab = model.load("journal")
     by_name = {e.name: e for e in vocab.entries}
-    asha = by_name["asha bose"]
+    asha = by_name["Asha Bose"]
     assert asha.status == "accepted" and asha.source == "carry-over" and asha.entity_class == "PERSON"
-    assert asha.aliases == ["ab"] and asha.documents == 0
-    assert by_name["dev rao"].aliases == ["d rao"]  # DEV RAO folds into the name, case-insensitively
+    assert asha.aliases == ["AB"] and asha.documents == 0
+    assert by_name["Dev Rao"].aliases == ["d rao"]  # "d rao" is not staged: the key's lower case is used
+    assert voc["names_from_key"] == 1  # only "d rao" is not staged; DEV RAO folds onto the staged key
 
 
 def test_a_group_joins_an_existing_entry_and_keeps_its_status(vaults):
@@ -100,8 +101,8 @@ def test_a_group_joins_an_existing_entry_and_keeps_its_status(vaults):
     out = run("--from", str(v1))
     assert out["vocabulary"]["entries_merged"] == 1 and out["vocabulary"]["entries_created"] == 1
     entries = {e.name: e for e in model.load("journal").entries}
-    assert "asha bose" not in entries
-    assert entries["AB"].status == "pending" and entries["AB"].aliases == ["Asha B", "asha bose"]
+    assert "Asha Bose" not in entries
+    assert entries["AB"].status == "pending" and entries["AB"].aliases == ["Asha B", "Asha Bose"]
 
 
 def test_an_alias_conflict_is_a_warning_not_a_failure(vaults):

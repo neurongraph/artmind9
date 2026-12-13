@@ -70,6 +70,16 @@ def vaults(tmp_path, monkeypatch):
         {"canonical": "ana|PERSON|nodomain", "members": ["ana|PERSON|nodomain", "an|PERSON|nodomain"]},
     ]}
     write(v1 / ".artmind" / "same_as.yaml", yaml.safe_dump(groups))
+    # v1 staging holds the display form (read-only for carry-over)
+    import json
+    obs = [
+        {"key": "asha bose|PERSON|journal", "canonical_name": "Asha Bose", "name": "asha", "entity_class": "PERSON", "_domain": "journal"},
+        {"key": "asha bose|PERSON|journal", "canonical_name": "Asha Bose", "name": "Asha", "entity_class": "PERSON", "_domain": "journal"},
+        {"key": "asha bose|PERSON|journal", "canonical_name": "ASHA BOSE", "name": "x", "entity_class": "PERSON", "_domain": "journal"},
+        {"key": "ab|PERSON|journal", "canonical_name": "AB", "name": "ab", "entity_class": "PERSON", "_domain": "journal"},
+        {"key": "dev rao|PERSON|journal", "canonical_name": "Dev Rao", "name": "Dev", "entity_class": "PERSON", "_domain": "journal"},
+    ]
+    write(v1 / ".artmind" / "data" / "kg" / "journal" / "doc" / "observations.json", json.dumps(obs))
     # the target's seeded schema
     write(v2 / ".artmind" / "domains" / "schemas" / "journal_schema.yaml", V1_SCHEMA.format(d="journal"))
     write(v2 / ".artmind" / "domains" / "meta.yaml", "{}\n")
