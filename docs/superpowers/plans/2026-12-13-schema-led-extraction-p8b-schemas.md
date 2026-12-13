@@ -75,6 +75,18 @@ reopen them.
 - **Privacy:** public text only (banking corpus, fiction, sales, `test/data/docs`). The journal and contracts
   pilots report counts only.
 
+## Which tests to run (user, 2026-12-13)
+
+Family tasks edit schema files only, so run only the tests that read them (about 80 s, not about 6 min):
+
+```bash
+git grep -lE "domains/schemas|_schema\.yaml|DOMAIN_SCHEMAS_DIR|load_schema\(|scaffold_run_folder|skills/artmind-create-schema" -- 'test/*.py' > /tmp/p8b_schema_tests.txt
+uv run --group dev pytest $(cat /tmp/p8b_schema_tests.txt) -q -p no:randomly -p no:cacheprovider
+```
+
+Add any test file that reads a name you removed (git grep for it). The full suite runs twice: after Task 9
+(code change) and in Task 10.
+
 ## Pilot method (every family)
 
 1. Copy the rewritten schema into the pilot vault's `.artmind/domains/schemas/`. This is a vault file, not
