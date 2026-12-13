@@ -873,6 +873,11 @@ def reserved_relationship_warnings(schema: dict, schema_name: str = "") -> list[
     return warnings
 
 
+#: The codes `contract_issues` returns (each opens its text in `contract_warnings`).
+CONTRACT_CODES = ("identity", "roles", "types", "family", "type_examples", "part_free_text",
+                  "rel_properties", "mode")
+
+
 def _families_read(domain: str) -> set[str]:
     """Classes whose type families a mart declaration or a saved view of `domain` reads. Any
     read error gives an empty set: a check never fails validation by itself."""

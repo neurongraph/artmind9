@@ -760,6 +760,33 @@ def get_relationships(compact: bool, domain_name: str):
     _echo_domain_prompt(domain_name, assemble_relationships_prompt(data), compact)
 
 
+def _is_contract_text(text: str) -> bool:
+    from artmind.schema_validate import CONTRACT_CODES
+
+    return text.startswith("[") and text[1:text.find("]")] in CONTRACT_CODES if "]" in text else False
+
+
+def _contract_issues_for(domain: str | None, warnings: dict) -> dict[str, list[dict]]:
+    """{schema: [{code, text}]} for the schemas `domains validate` just warned about, from
+    `contract_issues` (one call per schema)."""
+    import yaml
+
+    from artmind.schema_validate import contract_issues, schema_parse_error
+
+    out: dict[str, list[dict]] = {}
+    files = ([DOMAIN_SCHEMAS_DIR / f"{domain}_schema.yaml"] if domain
+             else sorted(DOMAIN_SCHEMAS_DIR.glob("*_schema.yaml")))
+    for path in files:
+        if not path.is_file() or schema_parse_error(path):
+            continue
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        name = domain or data.get("name", path.name.removesuffix("_schema.yaml"))
+        issues = [{"code": c, "text": t} for c, t in contract_issues(data, name)]
+        if issues:
+            out[name] = issues
+    return out
+
+
 @domains.command("validate")
 @click.option("--domain", default=None, help="Validate one schema by name. Default: all schemas.")
 @compact_option
@@ -802,9 +829,19 @@ def domains_validate(domain: str | None, compact: bool):
 
     # Warnings are not failures (shipped schemas declare a few), but each is an
     # edge the write path will drop.
+    # The contract issues are the bulk (about 470 on the packaged schemas), so they print last
+    # under one line and travel structured, with their codes (plan P8a Task 2).
     for found in warnings.values():
         for w in found:
-            click.echo(f"WARN   {w}", err=True)
+            if not _is_contract_text(w):
+                click.echo(f"WARN   {w}", err=True)
+    contract = _contract_issues_for(domain, warnings)
+    contract_total = sum(len(v) for v in contract.values())
+    if contract_total:
+        click.echo(f"contract (schema-led extraction, P8): {contract_total} warning(s)", err=True)
+        for name, issues in contract.items():
+            for issue in issues:
+                click.echo(f"WARN   [{issue['code']}] {issue['text']}", err=True)
 
     # `warnings` is the envelope's own key, so the schema warnings keep their
     # per-domain shape under `schema_warnings`.
@@ -864,6 +901,8 @@ def domains_validate(domain: str | None, compact: bool):
         "ok": not violations and not mart_failed and not refs_failed and not bindings_failed,
         "violations": {name: list(errors) for name, errors in violations.items()},
         "schema_warnings": {name: list(found) for name, found in warnings.items() if found},
+        "contract_warnings": contract,
+        "contract_count": contract_total,
         "mart": mart_report,
         "property_references": refs,
         "meta_warnings": meta_warnings,

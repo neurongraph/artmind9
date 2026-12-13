@@ -169,3 +169,36 @@ class TestJsonOutput:
         monkeypatch.setattr(cli_module, "harmonize_all", lambda dry_run=False: [])
         result = runner.invoke(cli, ["domains", "harmonize", "--compact"])
         assert _envelope_of(result)["results"] == [] and "No child schemas found." in result.stderr
+
+
+class TestValidateContractWarnings:
+    """`domains validate` lists the schema-led contract issues on their own (plan P8a Task 2)."""
+
+    _MOOD = ("name: {n}\nentity_types:\n  MOOD:\n    kind: recurrent\n    identity: category\n"
+             "    description: how a person felt\n")
+
+    def _write(self, folder, name):
+        (folder / f"{name}_schema.yaml").write_text(self._MOOD.format(n=name))
+
+    def test_one_domain_lists_codes_and_count(self, runner, clean_domain):
+        self._write(clean_domain, "d")
+        result = runner.invoke(cli, ["domains", "validate", "--domain", "d", "--compact"])
+        payload = _envelope_of(result)
+        assert result.exit_code == 0 and payload["ok"] is True
+        assert payload["contract_count"] == 1
+        issues = payload["contract_warnings"]["d"]
+        assert [i["code"] for i in issues] == ["types"] and "MOOD" in issues[0]["text"]
+        assert any(w.startswith("[types] d.entity_types.MOOD") for w in payload["schema_warnings"]["d"])
+        assert "contract (schema-led extraction, P8): 1 warning(s)" in result.stderr
+
+    def test_all_domains_sum_their_issues(self, runner, clean_domain):
+        self._write(clean_domain, "d")
+        self._write(clean_domain, "e")
+        payload = _envelope_of(runner.invoke(cli, ["domains", "validate", "--compact"]))
+        assert set(payload["contract_warnings"]) == {"d", "e"}
+        assert payload["contract_count"] == 2
+
+    def test_a_clean_schema_has_none(self, runner, domain_added):
+        payload = _envelope_of(runner.invoke(cli, ["domains", "validate", "--domain", DOMAIN_NAME, "--compact"]))
+        assert "contract_count" in payload
+        assert payload["contract_count"] == len(payload["contract_warnings"].get(DOMAIN_NAME, []))
