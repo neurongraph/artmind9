@@ -26,7 +26,7 @@ contracts pilots run on private vaults, so they report counts.
 | banking.reference | [banking.reference.md](banking.reference.md) | schema done (roles, admit); piloted |
 | personal_journal | [personal_journal.md](personal_journal.md) | schema done (one HAPPENING class); 5-note pilot |
 | fiction | [fiction.md](fiction.md) | schema done (STATE_CHANGE is a type); piloted |
-| general | [general.md](general.md) | schema done (closed EVENT and CLAIM types, roles); pilot pending |
+| general | [general.md](general.md) | schema done (closed EVENT and CLAIM types, roles); piloted |
 | contracts | [contracts.md](contracts.md) | schema done (part: TERM; rel_properties gone); dry run and parts trial (private vault, counts only) |
 | project_governance | [project_governance.md](project_governance.md) | schema done (STATE_CHANGE becomes PROJECT_EVENT, closed DECISION types, roles); pilot pending |
 | sales_collateral | [sales_collateral.md](sales_collateral.md) | schema done (closed EVENT types, roles, vendor-claims guidance); pilot pending |

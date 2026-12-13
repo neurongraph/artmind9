@@ -26,4 +26,16 @@ The test conftest still seeds this schema with `extraction: open` prepended; unc
 | guidance | schema `relationships`; EVENT and CLAIM class guidance | rewritten for the new names; says who makes a claim is a relationship | removed relationships |
 
 Judgment calls: the file had no `#` comments, so it was rewritten by a load/dump script (key order kept).
-`property_aliases`: the schema has none. Pilot pending.
+`property_aliases`: the schema has none.
+
+## Pilot (kgx_story_sales, 2026-12-13)
+
+The 2 public files from `test/data/docs/general` (a nursery rhyme and an investment deck), first ingest
+under the new schema (linking mode). The deck's images got no description, because no local image model
+was running. This does not affect the schema.
+
+- Classes: CONCEPT 34, EVENT 10, CLAIM 6, PERSON 3, METRIC 2, ORGANIZATION 1, THING 1.
+- EVENT: all 10 typed, 3 with a `who` or `where`, 3 dated. CLAIM: all 6 typed, none with a claimant (the
+  deck states its claims without naming who makes them).
+- Roles: about 25, who 3, why 3, none 35 (66 relationships).
+- Drops: 1 (undeclared_relationship), none adjusted.
