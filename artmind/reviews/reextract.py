@@ -1,17 +1,16 @@
-"""Dry-run re-extraction (spec 2026-10-11 §7.4): re-run the entities,
-properties and relationships prompts on a few evidence chunks under a
-proposed schema and/or meta.yaml, and diff the result against the chunks'
-current staging. Writes nothing (no staging, graph, registry); every LLM call
-is appended to the LLM audit log as usual.
+"""Dry-run re-extraction (spec 2026-10-11 §7.4): re-run the linking calls (spec 2026-12-10
+§6.4: call 1, properties, call 2, with the code checks) on a few evidence chunks under a
+proposed schema and/or meta.yaml, and diff the result against the chunks' current staging.
+Writes nothing (no staging, graph, registry); every LLM call is appended to the LLM audit log
+as usual.
 
-Like-for-like as far as the vocabularies go: the proposed side skips the
-graph-derived name/property vocabularies and the per-document canonicalization
-pass, so it is compared with staging's pre-canonical `name`s. It is not
-like-for-like on document context: staging was extracted with the document
-context block (metadata, outline, summary) in each chunk prompt and these chunk
-prompts carry none. Run once with neither --schema nor --meta to see how much
-the diff moves from that difference and LLM variance alone; the diff of the
-proposed run against that baseline is the signal.
+Like `extract_kg` for the vocabulary (the domain's vocabulary file, candidates by the chunk's
+text) and the checks; the proposed side skips the document-level steps (document summary,
+document names, parts) and carries no document context block, which staging was extracted
+with. Run once with neither --schema nor --meta to see how much the diff moves from that
+difference and LLM variance alone; the diff of the proposed run against that baseline is the
+signal. `meta` only reaches the properties prompt: the linking prompts are built from the
+schema.
 """
 
 import json
@@ -34,43 +33,35 @@ def _cf(value) -> str:
 
 
 def extract_chunk(text: str, schema: dict, *, model: str, meta: dict | None = None,
-                  anchor_date: str | None = None) -> dict:
+                  anchor_date: str | None = None, domain: str = "", vocab=None) -> dict:
     from artmind import extraction
+    from artmind.linking import run as linking_run
+    from artmind.observations import declared_property_keys
 
-    failed: list[str] = []
-    raw, ok = extraction.extract_with_retry(f"{STEP_PREFIX}_entities", model,
-                                            extraction.build_entities_prompt(text, schema, meta=meta))
-    if not ok:
-        failed.append("entities")
-    entities = [dict(e) for e in raw or [] if isinstance(e, dict) and e.get("id") and e.get("name")]
-    for entity in entities:
-        entity.setdefault("entity_class", entity.get("type") or "")
-    relationships: list[dict] = []
-    props: dict[str, dict] = {}
-    if entities:
-        from artmind.observations import declared_property_keys
+    if vocab is None:
+        from artmind.vocabulary import model as vocab_model
 
-        # Only classes that declare a property are asked, as `extract_kg` does (spec 2026-11-15 §2.3).
-        with_props = {c for c, keys in declared_property_keys(schema).items() if keys}
-        prop_entities = [e for e in entities if e.get("entity_class") in with_props]
-        raw_props, ok = ([], True) if not prop_entities else extraction.extract_with_retry(
+        vocab = vocab_model.load_for(domain) if domain else vocab_model.Vocabulary(domain, [])
+
+    def step(name: str, build) -> tuple[list, bool]:
+        return extraction.extract_with_retry(f"{STEP_PREFIX}_{name}", model, build(text))
+
+    # Only classes that declare a property are asked, as `extract_kg` does (spec 2026-11-15 §2.3).
+    with_props = {c for c, keys in declared_property_keys(schema).items() if keys}
+
+    def properties_step(linked: list[dict]) -> tuple[list, bool]:
+        prop_entities = [e for e in linked if e.get("entity_class") in with_props]
+        if not prop_entities:
+            return [], True
+        return extraction.extract_with_retry(
             f"{STEP_PREFIX}_properties", model,
             extraction.build_properties_prompt(text, prop_entities, schema, anchor_date=anchor_date, meta=meta))
-        if not ok:
-            failed.append("properties")
-        for item in raw_props or []:
-            if isinstance(item, dict) and item.get("id"):
-                props[item["id"]] = item.get("properties") or {}
-        raw_rels, ok = extraction.extract_with_retry(
-            f"{STEP_PREFIX}_relationships", model,
-            extraction.build_relationships_prompt(text, entities, schema, meta=meta))
-        if not ok:
-            failed.append("relationships")
-        relationships = [r for r in raw_rels or []
-                         if isinstance(r, dict) and r.get("source_id") and r.get("target_id") and r.get("rel_type")]
-    for entity in entities:
-        entity["properties"] = props.get(entity["id"], {})
-    return {"entities": entities, "relationships": relationships, "failed_steps": failed}
+
+    out = linking_run.extract_text(text, schema, domain=domain, vocab=vocab, step=step, anchor=anchor_date,
+                                   properties_step=properties_step)
+    props = {p["id"]: p.get("properties") or {} for p in out.properties if p.get("id")}
+    entities = [{**e, "properties": props.get(e["id"], {})} for e in out.entities]
+    return {"entities": entities, "relationships": out.relationships, "failed_steps": out.failed}
 
 
 def _node_label(name, cls) -> str:
@@ -166,7 +157,8 @@ def reextract(*, trace_id: str | None = None, domain: str | None = None, chunk_i
             continue
         doc = staged["document"]
         anchor = relative_anchor_date(schema, {k: doc.get(k) for k in ("_valid_from", "_valid_to", "_valid_time_source")})
-        proposed = extract_chunk(staged["chunk"]["text"], schema, model=model, meta=meta, anchor_date=anchor)
+        proposed = extract_chunk(staged["chunk"]["text"], schema, model=model, meta=meta, anchor_date=anchor,
+                                 domain=domain)
         if proposed["failed_steps"]:
             # A failed step leaves the proposed side empty; diffing it would read as
             # "the proposal removes everything". Report the failure instead.
