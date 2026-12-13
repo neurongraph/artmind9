@@ -1,6 +1,6 @@
 import { BOOTSTRAP_STEP, type Busy, type BusyKey, type RowId, type StateInputs, type Tone, behindParts, failureTag, plural, problemText } from "./state";
 import { curatePath } from "./admin";
-import { AUTO_PULL_HINT, LABELS, NOTICE, ROW_TITLES, count, countOf, curateSummary, ingestLabel, waitingText } from "./texts";
+import { AUTO_PULL_HINT, LABELS, NOTICE, ROW_TITLES, count, countOf, curateSummary, ingestLabel, vocabularyLine, waitingText } from "./texts";
 import type { JobStatus, TablePending, TableToReview } from "./types";
 
 export type { RowId } from "./state";
@@ -25,6 +25,7 @@ export type RowAction =
   | { type: "synthesize" }
   | { type: "findDuplicates" }
   | { type: "detectConflicts" }
+  | { type: "proposeNames" }
   | { type: "commitPush" };
 
 /** Which busy flag an action raises while it runs, or null when it only
@@ -84,6 +85,7 @@ export type CommandId =
   | "synthesize"
   | "findDuplicates"
   | "detectConflicts"
+  | "proposeNames"
   | "commitPush"
   | "tables"
   | "resolve"
@@ -208,6 +210,7 @@ const WRITE_OF: Partial<Record<BusyKey, string>> = {
   synthesize: "projection synthesize",
   findDuplicates: "sameas propose",
   detectConflicts: "ingest detect-conflicts",
+  proposeNames: "vocabulary propose",
 };
 
 /** Busy actions whose write is queued behind another one that is running. */
@@ -312,6 +315,13 @@ export function checklist(inputs: StateInputs): Checklist {
       neo4jUnreachable ? "Neo4j unreachable" : null,
       curate === null ? "Not counted yet: press ↻" : null,
       curate && curate.domains.length >= 2 ? null : "Needs two or more mapped domains: conflicts are found across domains",
+    ),
+    proposeNames: first(
+      cannotRun,
+      inputs.busy.proposeNames ? "Already proposing names" : null,
+      running ? "Propose names after the ingest finishes" : null,
+      curate === null ? "Not counted yet: press ↻" : null,
+      curate?.vocabulary.some((v) => v.empty) ? null : "Every domain with documents already has a vocabulary",
     ),
     commitPush: first(
       inputs.busy.commitPush ? "Already committing" : null,
@@ -486,14 +496,31 @@ export function checklist(inputs: StateInputs): Checklist {
   // ── 5 Curate (optional: the review queues of the artmind-curate skill) ──
   const sameAsOpen = curate?.sameAsOpen ?? 0;
   const conflictsOpen = curate?.conflictsOpen ?? 0;
+  const vocabulary = curate?.vocabulary ?? [];
+  const namesPending = vocabulary.reduce((sum, v) => sum + v.pending, 0);
+  const notBuilt = vocabulary.filter((v) => v.empty).length;
+  const vocabularyLines = vocabulary
+    .map((v) => vocabularyLine(v, vocabulary.length > 1))
+    .filter((line): line is string => line !== null);
   const curateButtons = [
     ...(sameAsOpen ? [button({ type: "adminPage", path: curatePath("sameas") }, LABELS.reviewSameAs, blocked.admin)] : []),
     ...(conflictsOpen ? [button({ type: "adminPage", path: curatePath("conflicts") }, LABELS.adjudicate, blocked.admin)] : []),
+    ...(namesPending ? [button({ type: "adminPage", path: curatePath("vocabulary") }, LABELS.reviewNames, blocked.admin)] : []),
+    ...(notBuilt ? [button({ type: "proposeNames" }, LABELS.proposeNames, blocked.proposeNames)] : []),
     button({ type: "findDuplicates" }, LABELS.findDuplicates, blocked.findDuplicates),
     button({ type: "detectConflicts" }, LABELS.detectConflicts, blocked.detectConflicts),
   ];
   let curateRow: Row;
-  if (inputs.busy.findDuplicates || inputs.busy.detectConflicts) {
+  if (inputs.busy.proposeNames) {
+    curateRow = makeRow("curate", {
+      state: "running",
+      glyph: "◌",
+      tone: "spinner",
+      summary: waitingOn.proposeNames ?? "proposing names…",
+      detail: vocabularyLines,
+      buttons: curateButtons,
+    });
+  } else if (inputs.busy.findDuplicates || inputs.busy.detectConflicts) {
     curateRow = makeRow("curate", {
       state: "running",
       glyph: "◌",
@@ -506,12 +533,13 @@ export function checklist(inputs: StateInputs): Checklist {
   } else if (curate === null) {
     curateRow = makeRow("curate", { state: "optional", glyph: "◇", tone: "grey", summary: "not counted yet", buttons: curateButtons });
   } else {
-    const waiting = sameAsOpen + conflictsOpen > 0;
+    const waiting = sameAsOpen + conflictsOpen + namesPending + notBuilt > 0;
     curateRow = makeRow("curate", {
       state: waiting ? "optional" : "done",
       glyph: waiting ? "◇" : "✓",
       tone: waiting ? "blue" : "grey",
-      summary: curateSummary(sameAsOpen, conflictsOpen),
+      summary: curateSummary(sameAsOpen, conflictsOpen, namesPending, notBuilt),
+      detail: vocabularyLines,
       buttons: curateButtons,
     });
   }

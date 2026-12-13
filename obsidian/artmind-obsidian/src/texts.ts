@@ -1,5 +1,5 @@
 import { type RowId, behindParts, plural } from "./state";
-import type { JobStatus, ProjectionStatus, RebuildResult, SyncResult, TableReport, VaultStatus } from "./types";
+import type { JobStatus, ProjectionStatus, RebuildResult, SyncResult, TableReport, VaultStatus, VocabularyProposeDryRun, VocabularySummary } from "./types";
 import type { Checklist } from "./checklist";
 
 /** The words of every notice (spec §3.3), from the JSON the CLI printed. */
@@ -77,6 +77,9 @@ export const LABELS = {
   detectConflicts: "Detect conflicts…",
   findDuplicatesRun: "Find duplicates",
   detectConflictsRun: "Detect conflicts",
+  proposeNames: "Propose names…",
+  proposeNamesRun: "Propose names",
+  reviewNames: "Review names ↗",
   cancel: "Cancel",
 } as const;
 
@@ -93,6 +96,7 @@ export const PENDING_LABELS = {
   synthesize: "Synthesizing…",
   findDuplicates: "Finding duplicates…",
   detectConflicts: "Detecting conflicts…",
+  proposeNames: "Proposing names…",
   commitPush: "Committing…",
 } as const;
 
@@ -110,6 +114,7 @@ const WRITE_NAMES: Record<string, string> = {
   "projection synthesize": "synthesize",
   "sameas propose": "find duplicates",
   "ingest detect-conflicts": "detect conflicts",
+  "vocabulary propose": "propose names",
   "ingest supersede": "supersede",
   "ingest unsupersede": "undo supersession",
   "docs retire": "retire",
@@ -194,12 +199,51 @@ export function conflictsPrompt(open: number): string {
   return `Adjudicate the ${plural(open, "open conflict")}: show each pair of claims with its evidence and help me resolve or dismiss it.`;
 }
 
-export function curateSummary(sameAs: number, conflicts: number): string {
+export function curateSummary(sameAs: number, conflicts: number, names = 0, notBuilt = 0): string {
   const parts = [
     sameAs ? `${plural(sameAs, "same-as proposal")} to review` : null,
     conflicts ? `${plural(conflicts, "open conflict")}` : null,
+    names ? `${plural(names, "name")} to review` : null,
+    notBuilt ? `vocabulary not built (${plural(notBuilt, "domain")})` : null,
   ].filter((part): part is string => part !== null);
   return parts.join(" · ") || "nothing to review";
+}
+
+/** The Curate row's vocabulary line for one domain, or null when there is nothing to say. */
+export function vocabularyLine(v: VocabularySummary, several: boolean): string | null {
+  const parts = [
+    v.empty ? `not built (${plural(v.documents, "document")})` : null,
+    v.pending ? `${plural(v.pending, "name")} to review` : null,
+  ].filter((part): part is string => part !== null);
+  if (!parts.length) return null;
+  return `Vocabulary${several ? ` (${v.domain})` : ""}: ${parts.join(" · ")}`;
+}
+
+/** The confirm text of Propose names: what the dry runs counted, and where the text goes. */
+export function proposeNamesText(runs: VocabularyProposeDryRun[]): string {
+  const calls = runs.reduce((sum, r) => sum + (r.effect?.llm?.calls ?? 0), 0);
+  const documents = runs.reduce((sum, r) => sum + (r.documents ?? 0), 0);
+  const costs = runs.map((r) => r.effect?.llm?.est_cost_usd);
+  const cost =
+    runs.length && costs.every((c) => typeof c === "number")
+      ? ` (about $${(costs as number[]).reduce((a, b) => a + b, 0).toFixed(2)})`
+      : "";
+  const models = [...new Set(runs.map((r) => r.effect?.llm?.model).filter((m): m is string => Boolean(m)))].join(", ") || "the configured model";
+  const domains = runs.map((r) => r.domain).join(", ");
+  return (
+    `Propose names for ${domains}: reads ${plural(documents, "document")}, ${plural(calls, "LLM call")}${cost}. ` +
+    `The text of those documents is sent to the configured provider (${models}). ` +
+    `Names are added as pending; nothing is accepted until you review them.`
+  );
+}
+
+export function proposedNamesText(added: number, domains: number): string {
+  return `Proposed ${plural(added, "name")} in ${plural(domains, "domain")}: review them in the admin console.`;
+}
+
+export function vocabularyEmptyText(empty: VocabularySummary[]): string {
+  const names = empty.map((v) => `${v.domain} (${plural(v.documents, "document")})`).join(", ");
+  return `No vocabulary yet for ${names}: names written differently stay separate. Use "Propose names" in the Curate row.`;
 }
 
 export function proposedText(report: { candidates: number; same_as_proposals: string[] }): string {

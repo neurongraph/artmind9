@@ -10,7 +10,8 @@ export type NoticeKind =
   | "resolveDone"
   | "rebuildDone"
   | "synthesizeDone"
-  | "curateDone";
+  | "curateDone"
+  | "vocabularyEmpty";
 
 export interface ArtmindSettings {
   /** Path to the `artmind` executable; empty means auto-detect. */
@@ -52,6 +53,7 @@ export const DEFAULT_SETTINGS: ArtmindSettings = {
     rebuildDone: true,
     synthesizeDone: true,
     curateDone: true,
+    vocabularyEmpty: true,
   },
   adminUiUrl: "http://127.0.0.1:8379",
   adminUiPid: 0,
@@ -71,6 +73,7 @@ export const NOTICE_LABELS: Record<NoticeKind, string> = {
   rebuildDone: "Rebuild graph finishes",
   synthesizeDone: "Synthesize finishes",
   curateDone: "Find duplicates or Detect conflicts finishes",
+  vocabularyEmpty: "An ingest leaves a domain with documents and no vocabulary",
 };
 
 /** Saved data over the defaults; a missing or malformed field keeps its default. */

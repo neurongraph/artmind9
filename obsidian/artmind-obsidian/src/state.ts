@@ -8,6 +8,7 @@ import type {
   StoreReport,
   TablePending,
   VaultStatus,
+  VocabularySummary,
 } from "./types";
 
 /** Why artmind itself cannot be used (spec §8). */
@@ -65,6 +66,7 @@ export const BUSY_KEYS = [
   "synthesize",
   "findDuplicates",
   "detectConflicts",
+  "proposeNames",
   "commitPush",
 ] as const;
 export type BusyKey = (typeof BUSY_KEYS)[number];
@@ -79,6 +81,8 @@ export interface CurateReading {
   sameAsOpen: number;
   /** `query graph conflicts` (status open), over the mapped domains. */
   conflictsOpen: number;
+  /** `vocabulary list` per mapped domain (summary counts); a domain whose read failed is left out. */
+  vocabulary: VocabularySummary[];
 }
 
 /** Everything `checklist` decides from. */

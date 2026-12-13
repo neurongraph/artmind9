@@ -93,6 +93,9 @@ export const TIMEOUTS_MS: Record<string, number> = {
   // One LLM call per candidate pair, up to the pair cap.
   "sameas propose": 60 * 60_000,
   "ingest detect-conflicts": 60 * 60_000,
+  // One LLM call per window of text; the dry run reads only.
+  "vocabulary propose": 60 * 60_000,
+  "vocabulary list": 60_000,
 };
 export const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 /** `projection synthesize --dryRun` shares its key with the real run, but
@@ -111,6 +114,7 @@ const WRITE_COMMANDS = new Set([
   "projection synthesize",
   "sameas propose",
   "ingest detect-conflicts",
+  "vocabulary propose",
   "ingest supersede",
   "ingest unsupersede",
   "docs retire",
@@ -411,6 +415,16 @@ export class ArtmindCli {
   }
   sameasPropose(domain: string, maxPairs: number) {
     return this.run(["sameas", "propose", "--domain", domain, "--maxPairs", String(maxPairs)]);
+  }
+  /** Counts only (`--limit 1`): the Curate row's vocabulary part. Reads staging and the vocabulary file. */
+  vocabularyStatus(domain: string) {
+    return this.run(["vocabulary", "list", "--domain", domain, "--status", "pending", "--limit", "1"]);
+  }
+  vocabularyProposeDryRun(domain: string) {
+    return this.run(["vocabulary", "propose", "--domain", domain, "--dryRun"]);
+  }
+  vocabularyPropose(domain: string) {
+    return this.run(["vocabulary", "propose", "--domain", domain]);
   }
   detectConflicts(domains: string[], maxPairs: number) {
     return this.run(["ingest", "detect-conflicts", ...domains.flatMap((d) => ["--domain", d]), "--maxPairs", String(maxPairs)]);

@@ -118,7 +118,7 @@ describe("the Synthesize… modal (checklist spec §3.4)", () => {
 });
 
 describe("the curate modals", () => {
-  const reading = { domains: ["general", "habits"], sameAsOpen: 0, conflictsOpen: 0 };
+  const reading = { domains: ["general", "habits"], sameAsOpen: 0, conflictsOpen: 0, vocabulary: [] };
 
   it("Find duplicates: every domain ticked, a cap per domain, the worst case in the total", () => {
     const root = document.createElement("div");

@@ -17,7 +17,7 @@ function inputs(overrides: Partial<StateInputs> = {}): StateInputs {
     tablesReview: NO_REVIEW,
     projection: READY,
     synthesis: [],
-    curate: { domains: ["general"], sameAsOpen: 0, conflictsOpen: 0 },
+    curate: { domains: ["general"], sameAsOpen: 0, conflictsOpen: 0, vocabulary: [] },
     git: { ahead: 0, artmindChanges: [] },
     obsidianGit: { autoPullMinutes: 10 },
     ...overrides,

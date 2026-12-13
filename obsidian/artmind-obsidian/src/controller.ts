@@ -26,6 +26,8 @@ import {
   ingestDoneText,
   newFilesText,
   projectedText,
+  proposeNamesText,
+  proposedNamesText,
   proposedText,
   pulledText,
   rebuiltText,
@@ -33,6 +35,7 @@ import {
   retriedText,
   stalledText,
   synthesizedText,
+  vocabularyEmptyText,
   withNext,
 } from "./texts";
 import type {
@@ -55,6 +58,10 @@ import type {
   TablePending,
   TableReport,
   VaultStatus,
+  VocabularyList,
+  VocabularyProposeDryRun,
+  VocabularyProposeResult,
+  VocabularySummary,
 } from "./types";
 import { MIN_ARTMIND_VERSION, atLeast, formatVersion, parseVersion } from "./version";
 import type { ConfirmRequest } from "./views/confirmModal";
@@ -87,6 +94,9 @@ export interface CliLike {
   openConflicts(domains: string[]): Promise<CliResult>;
   sameasPropose(domain: string, maxPairs: number): Promise<CliResult>;
   detectConflicts(domains: string[], maxPairs: number): Promise<CliResult>;
+  vocabularyStatus(domain: string): Promise<CliResult>;
+  vocabularyProposeDryRun(domain: string): Promise<CliResult>;
+  vocabularyPropose(domain: string): Promise<CliResult>;
 }
 
 export interface GitLike {
@@ -435,11 +445,13 @@ export class Controller {
     this.lastHeavyAt = this.now();
     const { cli } = this.deps;
     const domains = [...new Set(this.deps.domains())].sort();
-    const [projection, review, sameAs, conflicts, ...dryRuns] = await Promise.all([
+    const [projection, review, sameAs, conflicts, vocabularies, ...dryRuns] = await Promise.all([
       cli.projectionStatus(),
       cli.dbReview(),
       cli.sameasList(),
       domains.length ? cli.openConflicts(domains) : Promise.resolve(null),
+      // Staging and the vocabulary file only: no Neo4j, no LLM.
+      Promise.all(domains.map((domain) => cli.vocabularyStatus(domain))),
       ...domains.map((domain) => cli.synthesizeDryRun(domain)),
     ]);
     const errors: string[] = [];
@@ -448,6 +460,16 @@ export class Controller {
       if (result.ok) continue;
       errors.push(`artmind ${result.args.join(" ")}: ${result.error}`);
       this.record(result);
+    }
+    // A vocabulary read that fails leaves its domain out of the row; it is a note, not a failed row.
+    const vocabulary: VocabularySummary[] = [];
+    for (const result of vocabularies) {
+      if (!result.ok) {
+        this.record(result);
+        continue;
+      }
+      const summary = (result.json as VocabularyList).summary;
+      if (summary) vocabulary.push(summary);
     }
     this.heavyErrors = errors;
     const counted: DomainSynthesis[] = dryRuns
@@ -462,6 +484,7 @@ export class Controller {
             domains,
             sameAsOpen: (sameAs.json as SameAsList).proposals?.length ?? 0,
             conflictsOpen: conflicts ? ((conflicts.json as ConflictsList).rows?.length ?? 0) : 0,
+            vocabulary,
           }
         : null;
     return {
@@ -516,6 +539,7 @@ export class Controller {
     await this.refresh({ heavy: true });
     if (current.finalize?.state === "failed") this.notify("error", ingestDoneText(current), "graph");
     else this.notify("ingestDone", withNext(ingestDoneText(current), this.checklist), "documents");
+    this.noticeEmptyVocabulary();
     const queued = this.applyQueued;
     this.applyQueued = null;
     if (queued) queued();
@@ -610,6 +634,9 @@ export class Controller {
         return;
       case "detectConflicts":
         this.openCurate("conflicts");
+        return;
+      case "proposeNames":
+        void this.proposeNames();
         return;
       case "commitPush":
         this.commitPush();
@@ -928,6 +955,64 @@ export class Controller {
       this.setBusy("detectConflicts", false);
     }
     this.finishCurate(failures, "detect conflicts", text);
+  }
+
+  /** One notice after an ingest while a domain has documents and no vocabulary (P9 task 8). Read
+   * from the refresh that follows the job: the same `empty` fact `ingest sync` prints. */
+  private noticeEmptyVocabulary(): void {
+    const empty = (this.inputs.curate?.vocabulary ?? []).filter((v) => v.empty);
+    if (empty.length) this.notify("vocabularyEmpty", vocabularyEmptyText(empty), "curate");
+  }
+
+  /** Propose names: the dry run of each empty domain first, then a confirm that says what a real
+   * run reads, calls and costs and that document text goes to the provider. Nothing is written
+   * before the user confirms. */
+  async proposeNames(): Promise<void> {
+    if (!this.guard("proposeNames", "curate")) return;
+    const domains = (this.inputs.curate?.vocabulary ?? []).filter((v) => v.empty).map((v) => v.domain);
+    this.setBusy("proposeNames", true);
+    const runs: VocabularyProposeDryRun[] = [];
+    const failures: string[] = [];
+    try {
+      for (const domain of domains) {
+        const result = await this.deps.cli.vocabularyProposeDryRun(domain);
+        this.record(result);
+        if (result.ok) runs.push(result.json as VocabularyProposeDryRun);
+        else failures.push(`${domain}: ${result.error}`);
+      }
+    } finally {
+      this.setBusy("proposeNames", false);
+    }
+    this.setActionError("curate", failures.length ? failures.join("; ") : null);
+    if (failures.length) this.notify("error", failedText("propose names", failures[0]), "curate");
+    if (!runs.length) return;
+    this.deps.views.confirm({
+      text: proposeNamesText(runs),
+      choices: [
+        { label: LABELS.proposeNamesRun, run: () => void this.runProposeNames(runs.map((r) => r.domain)) },
+        { label: LABELS.cancel, run: () => undefined },
+      ],
+    });
+  }
+
+  private async runProposeNames(domains: string[]): Promise<void> {
+    if (!this.guard("proposeNames", "curate")) return;
+    this.setBusy("proposeNames", true);
+    const failures: string[] = [];
+    let added = 0;
+    try {
+      for (const domain of domains) {
+        const result = await this.deps.cli.vocabularyPropose(domain);
+        this.record(result);
+        if (result.ok) added += (result.json as VocabularyProposeResult).stats?.added ?? 0;
+        else failures.push(`${domain}: ${result.error}`);
+      }
+      this.setActionError("curate", failures.length ? failures.join("; ") : null);
+      await this.refresh({ heavy: true });
+    } finally {
+      this.setBusy("proposeNames", false);
+    }
+    this.finishCurate(failures, "propose names", proposedNamesText(added, domains.length - failures.length));
   }
 
   private finishCurate(failures: string[], what: string, doneText: string): void {

@@ -674,6 +674,24 @@ def s_projection_synthesize_dry_run(vault):
         return vault.run("projection", "synthesize", "--domain", "general", "--dryRun", "--compact")
 
 
+def s_vocabulary_list_empty(vault):
+    """A linking domain with three staged documents and no vocabulary: `summary.empty`."""
+    for name in ("alpha", "beta", "gamma"):
+        vault.kg_doc(name, f"general/{name}")
+    return vault.run("vocabulary", "list", "--domain", "general", "--status", "pending", "--compact")
+
+
+def s_vocabulary_propose_dry_run(vault):
+    for name in ("alpha", "beta", "gamma"):
+        vault.kg_doc(name, f"general/{name}")
+        vault.write(f".artmind/data/kg/general/{name}/chunks.json",
+                    json.dumps([{"id": f"{name}_0", "text": f"Ann Lee met Bo Chan at Acme ({name})."}]))
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("ARTMIND_KG_LLM_PROVIDER", "ollama")
+        mp.setenv("ARTMIND_KG_LLM_MODEL", "ministral-3:14b")
+        return vault.run("vocabulary", "propose", "--domain", "general", "--dryRun", "--compact")
+
+
 def s_db_review(vault):
     _table_registered_and_mapped(vault)
     return vault.run("db", "review", "--compact")
@@ -789,7 +807,7 @@ def fixture_name(scenario: str) -> str:
     for command in ("vault-status", "vault-sync", "vault-resolve", "vault-doctor", "ingest-pending",
                     "ingest-async", "ingest-job-status", "ingest-job-results", "ingest-jobs-active", "ingest-retry-job",
                     "table2graph", "projection-status", "projection-rebuild", "projection-synthesize", "db-review",
-                    "sameas-list", "query-graph-conflicts"):
+                    "sameas-list", "query-graph-conflicts", "vocabulary-list", "vocabulary-propose"):
         if scenario == command:
             return command
         if scenario.startswith(command + "-"):

@@ -5605,8 +5605,13 @@ def vocabulary_list(domain: str, status: str | None, entity_class: str | None, l
             and (entity_class is None or e.entity_class == entity_class.strip().upper())]
     order = {"pending": 0, "accepted": 1, "rejected": 2}
     rows.sort(key=lambda e: (order[e.status], e.entity_class, e.name.casefold()))
+    from artmind.vocabulary import status as vocab_status
+
+    # `summary`: the domain's counts over all entries whatever the filters (documents, accepted,
+    # pending, empty); null when they cannot be read. The Obsidian plugin's Curate row reads it.
     _echo_json({"domain": domain, "rows": [e.to_json() for e in rows[:limit]], "rows_total": len(rows),
-                "truncated": len(rows) > limit, "warnings": [], "next": None}, compact)
+                "truncated": len(rows) > limit, "summary": vocab_status.safe_status(domain),
+                "warnings": [], "next": None}, compact)
 
 
 @vocabulary_group.command("show")

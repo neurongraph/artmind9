@@ -18,6 +18,7 @@ describe("settings (spec §7)", () => {
       "resolveDone",
       "synthesizeDone",
       "table2graphDone",
+      "vocabularyEmpty",
     ]);
     expect(Object.values(DEFAULT_SETTINGS.notices).every(Boolean)).toBe(true);
   });

@@ -300,6 +300,42 @@ export interface ConflictsList {
   rows: ConflictRow[];
 }
 
+/** One domain's vocabulary counts (`summary` of `artmind vocabulary list`). `empty`: a linking
+ * domain with at least three staged documents and no accepted name. */
+export interface VocabularySummary {
+  domain: string;
+  documents: number;
+  entries: number;
+  accepted: number;
+  pending: number;
+  file: boolean;
+  empty: boolean;
+}
+
+/** `artmind vocabulary list --domain D --status pending --limit 1 --compact`. `summary` is null
+ * when the counts could not be read. */
+export interface VocabularyList {
+  domain: string;
+  rows_total: number;
+  summary: VocabularySummary | null;
+}
+
+/** `artmind vocabulary propose --domain D --dryRun --compact`: what a real run would read and cost. */
+export interface VocabularyProposeDryRun {
+  domain: string;
+  documents: number;
+  windows: number;
+  dry_run: true;
+  effect: { llm: { calls: number; model: string | null; est_cost_usd: number | null } };
+}
+
+/** `artmind vocabulary propose --domain D --compact`. */
+export interface VocabularyProposeResult {
+  domain: string;
+  documents: number;
+  stats?: { added: number; updated: number; previously_rejected: number; document_scoped: number };
+}
+
 /** `artmind sameas propose` and `ingest detect-conflicts`: how many pairs
  * were compared and what was written (ids of the Conflict nodes and the
  * SameAsProposals). */

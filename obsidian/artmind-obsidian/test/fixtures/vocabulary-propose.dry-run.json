@@ -1,0 +1,68 @@
+{
+  "args": [
+    "vocabulary",
+    "propose",
+    "--domain",
+    "general",
+    "--dryRun",
+    "--compact"
+  ],
+  "exit_code": 0,
+  "json": {
+    "command": "vocabulary propose",
+    "warnings": [],
+    "next": "artmind vocabulary list --domain general --status pending",
+    "domain": "general",
+    "path": "/artmind-home/domains/vocabulary/general.yaml",
+    "classes": [
+      "CONCEPT",
+      "LOCATION",
+      "METRIC",
+      "OBJECT",
+      "ORGANIZATION",
+      "PERSON",
+      "SOURCE",
+      "THING"
+    ],
+    "documents": 4,
+    "sources": {
+      "staged": 3,
+      "vault": 1,
+      "unconverted": 0,
+      "unreadable": 0
+    },
+    "windows": 1,
+    "effect": {
+      "summary": "propose names for general from 4 documents in 1 windows (1 LLM calls); recurring names are added to /artmind-home/domains/vocabulary/general.yaml as pending",
+      "changes": [
+        {
+          "kind": "vocabulary_proposal",
+          "count": 4,
+          "sample": [
+            "Notes/welcome.md",
+            "alpha",
+            "beta",
+            "gamma"
+          ]
+        }
+      ],
+      "stale": {
+        "topics": [],
+        "views": []
+      },
+      "llm": {
+        "calls": 1,
+        "model": "ministral-3:14b",
+        "est_cost_usd": 0.0135
+      },
+      "reversible": true,
+      "undo": null,
+      "travels": true,
+      "records": [
+        "/artmind-home/domains/vocabulary/general.yaml"
+      ]
+    },
+    "dry_run": true
+  },
+  "stderr": null
+}

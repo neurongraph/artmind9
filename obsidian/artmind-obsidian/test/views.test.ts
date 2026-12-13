@@ -24,7 +24,7 @@ function readyInputs(overrides: Partial<StateInputs> = {}): StateInputs {
     tablesReview: { query_type: "structured", command: "db review", pending_count: 0, tables: [] },
     projection: fixture("projection-status.ready").json,
     synthesis: [],
-    curate: { domains: ["general"], sameAsOpen: 0, conflictsOpen: 0 },
+    curate: { domains: ["general"], sameAsOpen: 0, conflictsOpen: 0, vocabulary: [] },
     git: { ahead: 0, artmindChanges: [] },
     ...overrides,
   };

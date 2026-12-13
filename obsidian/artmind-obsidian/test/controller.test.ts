@@ -40,6 +40,19 @@ function dryRun(domain: string): CliResult {
   return result(["projection", "synthesize", "--domain", domain, "--dryRun", "--compact"], 0, { ...f.json, domain });
 }
 
+/** `vocabulary list` for a domain: the captured fixture, its summary replaced. */
+function vocabularyList(domain: string, summary: Record<string, unknown> | null = {}): CliResult {
+  const f = fixture("vocabulary-list.empty");
+  const base = { domain, documents: 0, entries: 0, accepted: 0, pending: 0, file: false, empty: false };
+  return result(["vocabulary", "list", "--domain", domain, "--compact"], 0, { ...f.json, domain, summary: summary === null ? null : { ...base, ...summary } });
+}
+
+/** The captured dry run of `vocabulary propose`, for `domain`. */
+function proposeDryRun(domain: string): CliResult {
+  const f = fixture("vocabulary-propose.dry-run");
+  return result(["vocabulary", "propose", "--domain", domain, "--dryRun", "--compact"], 0, { ...f.json, domain });
+}
+
 const NO_REVIEW = { query_type: "structured", command: "db review", pending_count: 0, tables: [] };
 const MODEL: string = fixture("projection-synthesize.dry-run").json.model;
 const REBUILT: number = fixture("projection-rebuild.sweep").json.rebuilt;
@@ -141,6 +154,19 @@ class FakeCli implements CliLike {
       "sameasPropose",
       () => result(["sameas", "propose", "--domain", domain, "--maxPairs", String(maxPairs), "--compact"], 0, DETECTED),
       `${domain} --maxPairs ${maxPairs}`,
+    );
+  }
+  vocabularyStatus(domain: string) {
+    return this.answer("vocabularyStatus", () => vocabularyList(domain), domain);
+  }
+  vocabularyProposeDryRun(domain: string) {
+    return this.answer("vocabularyProposeDryRun", () => proposeDryRun(domain), domain);
+  }
+  vocabularyPropose(domain: string) {
+    return this.answer(
+      "vocabularyPropose",
+      () => result(["vocabulary", "propose", "--domain", domain, "--compact"], 0, { domain, documents: 3, stats: { added: 5, updated: 0, previously_rejected: 0, document_scoped: 1 } }),
+      domain,
     );
   }
   detectConflicts(domains: string[], maxPairs: number) {
@@ -254,6 +280,8 @@ describe("reading state (checklist spec §5.1)", () => {
       "synthesizeDryRun general",
       "synthesizeDryRun habits",
       "tablesPending",
+      "vocabularyStatus general",
+      "vocabularyStatus habits",
     ]);
     expect(t.cli.calls.some((c) => WRITES.includes(c.split(" ")[0]))).toBe(false);
     const last = t.views.renders.at(-1)!;
@@ -1094,7 +1122,15 @@ describe("curate (the artmind-curate skill's commands)", () => {
 
     await t.controller.refresh();
 
-    expect(t.controller.inputs.curate).toEqual({ domains: ["general", "habits"], sameAsOpen: 1, conflictsOpen: 1 });
+    expect(t.controller.inputs.curate).toEqual({
+      domains: ["general", "habits"],
+      sameAsOpen: 1,
+      conflictsOpen: 1,
+      vocabulary: [
+        { domain: "general", documents: 0, entries: 0, accepted: 0, pending: 0, file: false, empty: false },
+        { domain: "habits", documents: 0, entries: 0, accepted: 0, pending: 0, file: false, empty: false },
+      ],
+    });
     const row = t.rowOf("curate");
     expect(row.summary).toBe("1 same-as proposal to review · 1 open conflict");
     expect(row.buttons.map((b) => b.label)).toEqual([
@@ -1298,5 +1334,135 @@ describe("a click is answered at once (the button shows busy before the CLI answ
     t.cli.sync = () => Promise.reject(new Error("spawn failed"));
     await expect(t.controller.apply({ skipPull: true })).rejects.toThrow("spawn failed");
     expect(t.controller.inputs.busy.apply).toBe(false);
+  });
+});
+
+describe("curate: the vocabulary part (P9 task 8)", () => {
+  const EMPTY = { documents: 24, empty: true };
+  const PENDING = { documents: 24, entries: 12, accepted: 3, pending: 12, file: true };
+  const script = (summary: Record<string, unknown> | null) => ({ vocabularyStatus: vocabularyList("general", summary) });
+
+  it("neither: no vocabulary line and no vocabulary button", async () => {
+    const t = setup({ script: script({}) });
+    await t.controller.refresh();
+    const row = t.rowOf("curate");
+    expect(row.summary).toBe("nothing to review");
+    expect(row.detail).toEqual([]);
+    expect(row.buttons.map((b) => b.label)).toEqual(["Find duplicates…", "Detect conflicts…"]);
+  });
+
+  it("empty: says not built with the document count and offers Propose names", async () => {
+    const t = setup({ script: script(EMPTY) });
+    await t.controller.refresh();
+    const row = t.rowOf("curate");
+    expect(row.summary).toBe("vocabulary not built (1 domain)");
+    expect(row.detail).toEqual(["Vocabulary: not built (24 documents)"]);
+    expect(row.buttons.map((b) => b.label)).toEqual(["Propose names…", "Find duplicates…", "Detect conflicts…"]);
+  });
+
+  it("pending: says how many names wait and opens the Vocabulary pane", async () => {
+    const t = setup({ script: script(PENDING) });
+    await t.controller.refresh();
+    const row = t.rowOf("curate");
+    expect(row.summary).toBe("12 names to review");
+    expect(row.detail).toEqual(["Vocabulary: 12 names to review"]);
+    expect(row.buttons[0].label).toBe("Review names ↗");
+    t.controller.run(row.buttons[0].action);
+    expect(t.views.opened.at(-1)).toBe("admin:/dashboard?tab=curate&queue=vocabulary");
+  });
+
+  it("both: one line, both buttons", async () => {
+    const t = setup({ script: script({ ...EMPTY, pending: 2 }) });
+    await t.controller.refresh();
+    const row = t.rowOf("curate");
+    expect(row.detail).toEqual(["Vocabulary: not built (24 documents) · 2 names to review"]);
+    expect(row.buttons.map((b) => b.label)).toEqual(["Review names ↗", "Propose names…", "Find duplicates…", "Detect conflicts…"]);
+  });
+
+  it("a domain whose vocabulary read failed is left out; the row still counts", async () => {
+    const t = setup({ script: { vocabularyStatus: failure(["vocabulary", "list"], "boom") } });
+    await t.controller.refresh();
+    expect(t.controller.inputs.curate?.vocabulary).toEqual([]);
+    expect(t.rowOf("curate").summary).toBe("nothing to review");
+  });
+
+  it("Propose names runs the dry run, asks, and writes nothing before the confirm", async () => {
+    const t = setup({ script: script(EMPTY) });
+    await t.controller.refresh();
+    t.cli.calls.length = 0;
+
+    await t.controller.proposeNames();
+
+    expect(t.cli.calls).toEqual(["vocabularyProposeDryRun general"]);
+    expect(t.controller.inputs.busy.proposeNames).toBe(false);
+    const request = t.views.confirms.at(-1)!;
+    expect(request.text).toContain("1 LLM call");
+    expect(request.text).toContain("about $0.01");
+    expect(request.text).toContain("sent to the configured provider (ministral-3:14b)");
+    expect(request.choices.map((c) => c.label)).toEqual(["Propose names", "Cancel"]);
+    await t.flush();
+    expect(t.cli.calls).toEqual(["vocabularyProposeDryRun general"]);
+  });
+
+  it("Cancel runs nothing", async () => {
+    const t = setup({ script: script(EMPTY) });
+    await t.controller.refresh();
+    await t.controller.proposeNames();
+    t.cli.calls.length = 0;
+    t.choose(t.views.confirms.at(-1)!.text, "Cancel");
+    await t.flush();
+    expect(t.cli.calls).toEqual([]);
+  });
+
+  it("confirming runs the real command, refreshes and says what was proposed", async () => {
+    const t = setup({ script: script(EMPTY) });
+    await t.controller.refresh();
+    await t.controller.proposeNames();
+    t.cli.calls.length = 0;
+    t.choose(t.views.confirms.at(-1)!.text, "Propose names");
+    await t.flush();
+    expect(t.cli.calls[0]).toBe("vocabularyPropose general");
+    expect(t.shown.at(-1)).toEqual({ kind: "curateDone", text: "Proposed 5 names in 1 domain: review them in the admin console.", target: "curate" });
+    expect(t.controller.inputs.busy.proposeNames).toBe(false);
+  });
+
+  it("is blocked, with the reason, when no domain is empty", async () => {
+    const t = setup({ script: script({}) });
+    await t.controller.refresh();
+    await t.controller.proposeNames();
+    expect(t.views.confirms).toEqual([]);
+    expect(t.shown.at(-1)).toMatchObject({ kind: "blocked", text: "Every domain with documents already has a vocabulary" });
+  });
+
+  it("a failed dry run is an error notice and no confirm", async () => {
+    const t = setup({ script: { ...script(EMPTY), vocabularyProposeDryRun: failure(["vocabulary", "propose"], "no schema") } });
+    await t.controller.refresh();
+    await t.controller.proposeNames();
+    expect(t.views.confirms).toEqual([]);
+    expect(t.shown.at(-1)?.kind).toBe("error");
+  });
+
+  it("after an ingest, one notice names the empty domain and points to Propose names", async () => {
+    const t = setup({ script: script(EMPTY) });
+    await t.controller.refresh();
+    t.controller.inputs = { ...t.controller.inputs, activeJob: fixture("ingest-job-status.running").json };
+    await t.controller.pollJob();
+    const notice = t.shown.find((s) => s.kind === "vocabularyEmpty");
+    expect(notice?.text).toBe('No vocabulary yet for general (24 documents): names written differently stay separate. Use "Propose names" in the Curate row.');
+    expect(t.shown.filter((s) => s.kind === "vocabularyEmpty")).toHaveLength(1);
+  });
+
+  it("no notice after an ingest when no domain is empty, or when the notice is turned off", async () => {
+    const quiet = setup({ script: script(PENDING) });
+    await quiet.controller.refresh();
+    quiet.controller.inputs = { ...quiet.controller.inputs, activeJob: fixture("ingest-job-status.running").json };
+    await quiet.controller.pollJob();
+    expect(quiet.shown.some((s) => s.kind === "vocabularyEmpty")).toBe(false);
+
+    const off = setup({ script: script(EMPTY), settings: { notices: { ...DEFAULT_SETTINGS.notices, vocabularyEmpty: false } } });
+    await off.controller.refresh();
+    off.controller.inputs = { ...off.controller.inputs, activeJob: fixture("ingest-job-status.running").json };
+    await off.controller.pollJob();
+    expect(off.shown.some((s) => s.kind === "vocabularyEmpty")).toBe(false);
   });
 });

@@ -81,3 +81,11 @@ def test_propose_with_no_documents_says_so(voc_home):
 def test_propose_without_a_schema_is_refused(voc_home):
     r = run("propose", "--domain", "nowhere", "--dryRun", code=1)
     assert "no schema" in r.output
+
+
+def test_list_carries_the_domain_summary_whatever_the_filter(voc_home):
+    seed(voc_home, MARA, TOBIN)
+    out = run("list", "--domain", "journal", "--status", "pending", "--limit", "1")
+    s = out["summary"]
+    assert (s["domain"], s["accepted"], s["pending"], s["empty"]) == ("journal", 1, 1, False)
+    assert s["documents"] == 0
