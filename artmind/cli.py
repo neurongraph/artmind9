@@ -7645,6 +7645,187 @@ def vault_doctor_cmd(compact):
         raise SystemExit(1)
 
 
+# ── the machine vault registry (spec 2026-12-12-machine-vault-registry-design.md) ──
+
+
+def _registry_vault_arg(vault_dir: str | None) -> Path:
+    """`--vault`, else the vault the cwd is in. The registry is machine-scoped, so these
+    commands never refuse for being outside a vault when `--vault` is given."""
+    if vault_dir:
+        return Path(vault_dir).expanduser().resolve()
+    from artmind import vault as vault_mod
+
+    try:
+        found = vault_mod.resolve_vault()
+    except vault_mod.VaultError as e:
+        raise click.ClickException(str(e))
+    if found is None:
+        raise click.ClickException("Not inside an artmind vault: pass --vault DIR.")
+    return found
+
+
+def _registry_health(entry, local: Path | None) -> tuple[str, str | None]:
+    """(health, warning) for one entry: up | down | other-vault | missing-dir."""
+    from artmind import vault as vault_mod
+    from artmind import vault_registry as vr
+
+    if not vault_mod.is_vault(entry.vault):
+        return "missing-dir", (
+            f"'{entry.name}': {entry.vault} is not a vault any more (moved, deleted or not mounted); "
+            f"kept -- `artmind vault deregister --vault {shlex.quote(str(entry.vault))}` forgets it")
+    health = vr.probe_health(entry.serve)
+    if health is None:
+        return "down", None
+    served = health.get("vault")
+    try:
+        same = served is not None and Path(served).resolve() == entry.vault.resolve()
+    except OSError:
+        same = False
+    if same:
+        return "up", None
+    return "other-vault", (
+        f"'{entry.name}': port {entry.serve} is held by another vault's serve ({served or 'no vault'})")
+
+
+@vault.command("list")
+@compact_option
+def vault_list_cmd(compact):
+    """The vaults registered on this machine, each with its ports and whether its serve is up.
+
+    Reads ~/.artmind/vaults.yaml and asks each entry's `/health` once (0.5 s each, in
+    order). `local` marks the vault the current directory is in. An entry whose
+    directory is gone is reported, never removed. Read-only; works from any directory.
+    """
+    from artmind import vault as vault_mod
+    from artmind import vault_registry as vr
+
+    try:
+        local = vault_mod.resolve_vault()
+    except vault_mod.VaultError:
+        local = None
+    rows, warnings = [], []
+    for entry in vr.load():
+        health, warning = _registry_health(entry, local)
+        if warning:
+            warnings.append(warning)
+        try:
+            is_local = local is not None and entry.vault.resolve() == local
+        except OSError:
+            is_local = False
+        rows.append({**entry.to_json(), "local": is_local, "health": health})
+    _echo_json({
+        "warnings": warnings,
+        "next": None if rows else "run `artmind init` inside a vault to register it",
+        "registry": str(vr.registry_file()),
+        "vaults": rows,
+    }, compact)
+
+
+@vault.command("ports")
+@click.option("--vault", "vault_dir", type=click.Path(file_okay=False), default=None,
+              help="The vault [default: the one the current directory is in].")
+@compact_option
+def vault_ports_cmd(vault_dir, compact):
+    """The ports allocated to one vault: its `serve` and its `admin-ui`. Read-only.
+
+    The Obsidian plugin's read path. A vault with no registry entry exits 1 naming
+    the fix (`artmind init` inside it).
+    """
+    from artmind import vault_registry as vr
+
+    root = _registry_vault_arg(vault_dir)
+    entry = vr.find(root)
+    if entry is None:
+        raise click.ClickException(
+            f"{root} is not in the machine registry; run `artmind init` inside it to register it.")
+    _echo_json({"vault": str(entry.vault), "name": entry.name,
+                "ports": {"serve": entry.serve, "admin_ui": entry.admin_ui}}, compact)
+
+
+def _registry_effect(plan, *, removing: bool) -> Effect:
+    from artmind import vault_registry as vr
+
+    entry = plan.entry
+    quoted = shlex.quote(str(entry.vault))
+    if removing:
+        sample = [f"{entry.name}: removed"]
+        summary = f"forget '{entry.name}' in {vr.registry_file()}; the vault itself is untouched"
+        undo = f"artmind vault register --vault {quoted} --port {entry.serve}"
+    else:
+        sample = [f"{entry.name}: serve {entry.serve}, admin-ui {entry.admin_ui}"]
+        summary = (f"'{entry.name}' is already registered; nothing changes" if plan.action == "unchanged"
+                   else f"{plan.action} '{entry.name}' in {vr.registry_file()}"
+                        + (f"; {', '.join(plan.config_lines)} in its config.env" if plan.config_lines else ""))
+        undo = f"artmind vault deregister --vault {quoted}"
+    changes = [] if plan.action == "unchanged" else [Change("vault_registry", 1, sample)]
+    records = [str(vr.registry_file())] + ([str(entry.vault / ".artmind" / "config.env")]
+                                            if plan.config_lines else [])
+    return Effect(summary=summary, changes=changes, reversible=True, undo=undo, travels=False,
+                  records=records)
+
+
+@vault.command("register")
+@click.option("--vault", "vault_dir", type=click.Path(file_okay=False), default=None,
+              help="The vault [default: the one the current directory is in].")
+@click.option("--name", default=None, help="Its name in the registry [default: the directory name]; unique.")
+@click.option("--port", type=int, default=None,
+              help="Its serve port, replacing the allocated or hand-set one (also written into its config.env).")
+@dry_run_option("Report the entry and config.env lines it would write; write nothing", legacy=False)
+@compact_option
+def vault_register_cmd(vault_dir, name, port, dry_run, compact):
+    """Register a vault in the machine registry, or correct its entry.
+
+    Allocates a serve and an admin-ui port no other registered vault uses (8377-8379
+    stay free for the command defaults), records them in ~/.artmind/vaults.yaml and
+    writes them into the vault's own config.env, which is where `serve` and
+    `admin-ui` read their port. A port already set in config.env is kept. `artmind
+    init` and `artmind vault new` do this for you; use this to adopt a vault, rename
+    its entry, or move it to another port (`--port`).
+    """
+    from artmind import vault_registry as vr
+
+    root = _registry_vault_arg(vault_dir)
+    try:
+        plan = vr.register(root, name=name, port=port, dry_run=True)
+        effect = _registry_effect(plan, removing=False)
+        if not dry_run:
+            plan = vr.register(root, name=name, port=port)
+    except vr.RegistryError as e:
+        raise click.ClickException(str(e))
+    _echo_json(with_effect({
+        "warnings": plan.warnings,
+        "next": None if dry_run else
+        f"restart the vault's serve and admin-ui so they listen on {plan.entry.serve} / {plan.entry.admin_ui}",
+        "action": plan.action, "entry": plan.entry.to_json(),
+        "config_lines": plan.config_lines, "adopted": sorted(plan.adopted),
+    }, effect, dry_run), compact)
+
+
+@vault.command("deregister")
+@click.option("--vault", "vault_dir", type=click.Path(file_okay=False), default=None,
+              help="The vault [default: the one the current directory is in]; may no longer exist.")
+@dry_run_option("Report the entry it would remove; write nothing", legacy=False)
+@compact_option
+def vault_deregister_cmd(vault_dir, dry_run, compact):
+    """Remove a vault's entry from the machine registry. The vault itself is untouched.
+
+    Warns when a serve still answers on the entry's port. Its config.env keeps its
+    port lines, so `artmind vault register` brings the same ports back.
+    """
+    from artmind import vault_registry as vr
+
+    root = Path(vault_dir).expanduser().resolve() if vault_dir else _registry_vault_arg(None)
+    try:
+        plan = vr.deregister(root, dry_run=True)
+        effect = _registry_effect(plan, removing=True)
+        if not dry_run:
+            plan = vr.deregister(root)
+    except vr.RegistryError as e:
+        raise click.ClickException(str(e))
+    _echo_json(with_effect({"warnings": plan.warnings, "action": plan.action,
+                            "entry": plan.entry.to_json()}, effect, dry_run), compact)
+
+
 @vault.command("migrate-frontmatter")
 @click.option("--dryRun", "dry_run", is_flag=True, help="Report which notes would be rewritten and what would move into document.json, writing nothing.")
 @compact_option
@@ -7874,8 +8055,9 @@ def setup(compact: bool):
 
 
 # Data-model gate (spec 2026-11-15 §8.1): every WRITE_COMMANDS entry refuses an
-# unmigrated vault; every other command warns once. Must stay last, after every
+# unmigrated vault; every other command warns once. Machine-only writes (the vault
+# registry) touch no vault data and are not gated. Must stay last, after every
 # command is registered.
-from artmind.cli_conventions import GATED_EXTRA, WRITE_COMMANDS  # noqa: E402
+from artmind.cli_conventions import GATED_EXTRA, MACHINE_WRITES, WRITE_COMMANDS  # noqa: E402
 
-_data_model.gate_commands(cli, set(WRITE_COMMANDS) | GATED_EXTRA)
+_data_model.gate_commands(cli, (set(WRITE_COMMANDS) - MACHINE_WRITES) | GATED_EXTRA)
