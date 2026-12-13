@@ -231,3 +231,15 @@ def test_reader(tmp_path, config, expected):
 def test_reader_without_a_config_file(tmp_path):
     assert serve_port_from_config(_vault(tmp_path / "v")) is None
     assert serve_port_from_config(tmp_path / "missing") is None
+
+
+def test_the_note_names_the_own_port_when_its_serve_is_down(monkeypatch, tmp_path, capsys):
+    a = _vault(tmp_path / "a", port=8380)
+    b = _vault(tmp_path / "b", port=8382)
+    monkeypatch.chdir(b)
+    monkeypatch.setenv("ARTMIND_SERVE_PORT", "8380")
+    _serves(monkeypatch, {8380: str(a)})
+
+    assert _run(monkeypatch) == "in-process"
+    err = capsys.readouterr().err
+    assert "its own port 8382" in err and "artmind init" not in err

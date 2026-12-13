@@ -422,6 +422,14 @@ port belongs to which vault, not whether anything is running.
   A renamed or moved vault folder is recognised by its `vault_id`; re-run
   `artmind init` in it to update the entry.
 
+**Asking several vaults at once.** The admin console's agent asks every
+vault in the registry with `federation: true`: once per conversation it runs
+`artmind vault list`, sends one read-only sub-agent per other vault, and
+answers side by side, citing (vault, document). A query naming another vault
+(`ARTMIND_VAULT=<path> artmind query …`) uses that vault's serve on its own
+port. Set `federation: false` on an entry in `vaults.yaml` to leave a vault
+out. The end-user chat UI asks only its own vault.
+
 `artmind serve` in a vault that is not registered warns and points at
 `artmind init`; one whose port is already held fails and names
 `vault register --port`.

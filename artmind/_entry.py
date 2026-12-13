@@ -122,10 +122,14 @@ def _serve_for_this_vault() -> str | None:
     if own is not None and _base_url(own) != first and _daemon_alive(_base_url(own)):
         return _base_url(own)
     if up:
+        fix = (
+            f"no serve for it answers on its own port {own}"
+            if own is not None and _base_url(own) != first
+            else "give each vault its own port: `artmind init` registers it"
+        )
         sys.stderr.write(
             f"artmind: the serve on {first} serves {served or 'no vault'}, "
-            f"not {ours or 'this directory'}; running in-process. "
-            "Give each vault its own port: `artmind init` registers it.\n"
+            f"not {ours or 'this directory'}, and {fix}; running in-process.\n"
         )
     return None
 

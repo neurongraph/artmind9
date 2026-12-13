@@ -1,6 +1,6 @@
 # Federated vault query: agent orchestration over the machine's vaults
 
-Date: 2026-12-12. Status: **draft** (rewritten the same day — see the decision log).
+Date: 2026-12-12. Status: **implemented 2026-12-13** on branch `claude/access-design-set-docs-32f742` (rewritten 2026-12-12 — see the decision log; the live sub-agent check is still open).
 
 Answers the user's master-vault ask (2026-12-12): an admin-console chat that answers questions
 over every artmind vault on the machine, and a query path that works from work-project folders
