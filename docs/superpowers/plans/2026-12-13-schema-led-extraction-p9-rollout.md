@@ -181,3 +181,30 @@ Run inside the new v2 vault. Each step is reported in `effect.changes`.
 - [ ] Full suite and `just dev-test-cypher` against banking_corpus-v2 (0 rejected).
 - [ ] Plugin fixtures: regenerate if any CLI JSON they cover changed.
 - [ ] Push `worktree-kg-extraction-review`. Do not merge.
+
+## Task 8 (proposed, not approved): the "documents but no vocabulary" signal
+
+Status: proposed 2026-12-13 from a side chat; build only after the user approves.
+
+The case: documents reach a vault (copied in by hand, or a domain the carry-over seeded nothing
+into) and the domain has no vocabulary. Ingest still works: linking links nothing, every name is
+document-scoped, and `vocabulary/promote.py` makes a name `pending` once a second document uses it.
+Until then name variants stay apart per document, and nothing tells the user to run
+`vocabulary propose`. Today `ingest sync` sets `next` only when entries are pending, the curate
+skill only reviews pending entries, and neither the plugin nor the admin Curate tab has a
+vocabulary surface.
+
+- [ ] CLI: when a linking domain has no vocabulary file, or no accepted entries, and more than a few
+  documents, `ingest sync` adds a warning and `next: artmind vocabulary propose --domain D --dryRun`.
+  `vault doctor` and the `query catalogue` health part report the same fact.
+- [ ] Plugin Curate row: a vocabulary part ("Vocabulary: not built (N documents) · M names to
+  review"). "Propose names" runs the dry run first, shows calls, cost and that document text goes
+  to the provider, and runs only after the user confirms. "Review names" opens the admin console at
+  `?tab=curate&queue=vocabulary`. After an ingest, a notice while the vocabulary is still empty.
+- [ ] Admin console: a Curate → Vocabulary pane with the pending list and accept, merge, rename,
+  split and reject, each previewed with a dry run (like the same-as pane).
+- [ ] Curate skill: a first-run check. If a domain has documents and no vocabulary, offer
+  `propose` (cost, what is sent) before same-as work.
+- [ ] Timing: the nudge fires only while the vocabulary is empty; afterwards auto-promotion keeps
+  it current.
+- [ ] Plugin fixtures: `ARTMIND_REGEN_PLUGIN_FIXTURES=1`, then `just obsidian-plugin-test`.
