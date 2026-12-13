@@ -91,13 +91,56 @@ def test_pointer_cleared_when_candidate_deleted(vault):
     assert no.clear_stale_pointer(vault, p) is False
 
 
-def test_foreign_file_is_refused(vault):
+N1 = "03. Work/Workshops/Workshop Q4~1.md"
+
+
+def test_foreign_file_gets_a_numbered_note_beside_it(vault):
     p = vault / NOTE
     p.parent.mkdir(parents=True)
     p.write_text("My own workshop notes.\n")
     out = _write(vault, "A")
-    assert out.action == "refused" and "was not written from" in out.reason
+    assert out.action == "written" and out.note == N1 and out.numbered_from == NOTE
+    assert out.to_json()["numbered_from"] == NOTE
     assert p.read_text() == "My own workshop notes.\n"
+    assert _meta_body(vault / N1)[0][no.SOURCE_KEY] == SRC
+
+
+def test_numbered_note_is_found_again_not_renumbered(vault):
+    (vault / NOTE).parent.mkdir(parents=True)
+    (vault / NOTE).write_text("Mine.\n")
+    _write(vault, "A")
+    assert _write(vault, "A").action == "unchanged"
+    out = _write(vault, "B", sha="s2")
+    assert out.action == "regenerated" and out.note == N1
+    assert not (vault / "03. Work/Workshops/Workshop Q4~2.md").exists()
+
+
+def test_next_free_number_is_used_and_candidate_follows_the_numbered_note(vault):
+    (vault / NOTE).parent.mkdir(parents=True)
+    (vault / NOTE).write_text("Mine.\n")
+    (vault / N1).write_text("Also mine.\n")
+    assert _write(vault, "A").note == "03. Work/Workshops/Workshop Q4~2.md"
+    n2 = vault / "03. Work/Workshops/Workshop Q4~2.md"
+    n2.write_text(n2.read_text() + "\nedit\n")
+    out = _write(vault, "B", sha="s2")
+    assert out.action == "candidate" and out.candidate == "_Inbox/Workshop Q4~2 (regenerated).md"
+
+
+def test_a_note_at_the_plain_name_wins_over_a_numbered_one(vault):
+    (vault / NOTE).parent.mkdir(parents=True)
+    (vault / NOTE).write_text("Mine.\n")
+    _write(vault, "A")  # -> ~1
+    (vault / NOTE).unlink()  # the user cleared the plain name
+    assert _write(vault, "A").action == "unchanged"  # still ~1, no duplicate at the plain name
+    assert not (vault / NOTE).exists()
+
+
+def test_refused_when_every_number_is_taken(vault):
+    (vault / NOTE).parent.mkdir(parents=True)
+    (vault / NOTE).write_text("Mine.\n")
+    for n in range(1, no.MAX_NUMBERED + 1):
+        (vault / no.numbered(NOTE, n)).write_text("Mine.\n")
+    assert _write(vault, "A").action == "refused"
 
 
 def test_foreign_candidate_path_is_refused(vault):

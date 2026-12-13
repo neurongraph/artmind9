@@ -2560,7 +2560,7 @@ def _ingest_binary_to_note(
         set_domain=None, fork=False, adopt=False,
     )
     keep = {k: file_result[k] for k in ("output", "note", "note_action", "candidate", "preprocess",
-                                         "retired_document") if k in file_result}
+                                         "retired_document", "numbered_from") if k in file_result}
     return {**note_result, **keep, "filename": source.name, "binary": orig_registry_path}
 
 

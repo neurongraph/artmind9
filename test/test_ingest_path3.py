@@ -109,13 +109,16 @@ def test_changed_binary_and_edited_note_writes_a_candidate(vault3, monkeypatch):
     assert no.REGENERATED_KEY not in _note(vault)[0]
 
 
-def test_a_foreign_file_at_the_target_is_refused(vault3, llm):  # noqa: F811
+def test_a_foreign_file_at_the_target_gets_a_numbered_note(vault3, llm):  # noqa: F811
     vault, source = vault3
     (vault / NOTE).write_text("My own entry for the day.\n")
     r = _ingest(source)
-    assert r["status"] == "skipped" and r["note_action"] == "refused" and "was not written from" in r["error"]
+    numbered = f"{FOLDER}/2026-12-03~1.md"
+    assert r["note"] == numbered and r["note_action"] == "written" and r["numbered_from"] == NOTE
     assert (vault / NOTE).read_text() == "My own entry for the day.\n"
-    assert ing.plan_binary(source, "journal").unchanged is False  # a refusal is retried
+    assert (vault / numbered).exists()
+    again = _ingest(source)  # the same recording again finds its note, no ~2
+    assert again["note"] == numbered and not (vault / f"{FOLDER}/2026-12-03~2.md").exists()
 
 
 def test_to_template_names_the_note(vault3):
