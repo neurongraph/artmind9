@@ -760,12 +760,6 @@ def get_relationships(compact: bool, domain_name: str):
     _echo_domain_prompt(domain_name, assemble_relationships_prompt(data), compact)
 
 
-def _is_contract_text(text: str) -> bool:
-    from artmind.schema_validate import CONTRACT_CODES
-
-    return text.startswith("[") and text[1:text.find("]")] in CONTRACT_CODES if "]" in text else False
-
-
 def _contract_issues_for(domain: str | None, warnings: dict) -> dict[str, list[dict]]:
     """{schema: [{code, text}]} for the schemas `domains validate` just warned about, from
     `contract_issues` (one call per schema)."""
@@ -800,9 +794,11 @@ def domains_validate(domain: str | None, compact: bool):
     one of artmind's own edges (`supersedes`, `relates_to`, ...) is a WARN: it
     is never written, so the schema should use another name. A `preprocess:` binding
     to a missing or invalid recipe, or to one whose `applies_to` lacks the source
-    type, is an ERROR (JSON `preprocess_bindings`). Schema-contract WARNs (spec
-    2026-12-10 §11.5) flag where a schema predates schema-led extraction; they become
-    errors when the schemas are reworked.
+    type, is an ERROR (JSON `preprocess_bindings`). A schema that breaks the schema-led
+    contract (spec 2026-12-10 §11.5: identity, roles, closed types, ...) is an ERROR too, listed under
+    `violations` and, with its code, under `contract_warnings` (`contract_count`); ingest refuses
+    such a schema (docs/schema-port-guide.md). `extraction: open` is an error; `extraction: linking`
+    is a WARN to remove the key.
     """
     from artmind.schema_validate import (
         load_meta, meta_template_warnings, property_reference_report, schema_warnings,
@@ -833,15 +829,11 @@ def domains_validate(domain: str | None, compact: bool):
     # under one line and travel structured, with their codes (plan P8a Task 2).
     for found in warnings.values():
         for w in found:
-            if not _is_contract_text(w):
-                click.echo(f"WARN   {w}", err=True)
+            click.echo(f"WARN   {w}", err=True)
+    # The contract issues are errors (they are in `violations` and print as ERROR lines below);
+    # they also travel structured, with their codes, under `contract_warnings` / `contract_count`.
     contract = _contract_issues_for(domain, warnings)
     contract_total = sum(len(v) for v in contract.values())
-    if contract_total:
-        click.echo(f"contract (schema-led extraction, P8): {contract_total} warning(s)", err=True)
-        for name, issues in contract.items():
-            for issue in issues:
-                click.echo(f"WARN   [{issue['code']}] {issue['text']}", err=True)
 
     # `warnings` is the envelope's own key, so the schema warnings keep their
     # per-domain shape under `schema_warnings`.

@@ -4,7 +4,7 @@ from artmind import schema_validate as sv
 from artmind.retime import retime_observations
 from artmind.temporal import lift_document_dates
 
-SCHEMA = {"entity_types": {"ACTION": {"kind": "recurrent", "properties": {
+SCHEMA = {"entity_types": {"ACTION": {"kind": "recurrent", "identity": "name", "properties": {
     "due_date": {"temporal": "due"}, "next_check": {"temporal": "review"}}}}}
 META = {"kinds": {"recurrent": "", "occurrent": ""}}
 
@@ -50,7 +50,7 @@ def test_revised_reaches_the_document_as_revised_at(tmp_path):
 
 
 def test_a_known_temporal_value_is_valid():
-    good = {"entity_types": {"X": {"kind": "recurrent", "properties": {"d": {"temporal": "review"}}}}}
+    good = {"entity_types": {"X": {"kind": "recurrent", "identity": "name", "properties": {"d": {"temporal": "review"}}}}}
     assert sv.validate_schema(good, META) == []
 
 
@@ -65,13 +65,13 @@ def test_unknown_document_temporal_key_is_an_error():
 
 def test_occasion_without_a_date_property_warns():
     schema = {"entity_types": {"SAR": {"kind": "occurrent", "properties": {"filing_obligation": {}}},
-                               "BANK": {"kind": "recurrent", "properties": {}}}}
+                               "BANK": {"kind": "recurrent", "identity": "name", "properties": {}}}}
     (w,) = sv.temporal_warnings(schema, "b")
     assert "SAR" in w and "valid_from" in w
 
 
 def test_unknown_temporal_value_is_an_error():
-    bad = {"entity_types": {"X": {"kind": "recurrent", "properties": {"d": {"temporal": "deadline"}}}}}
+    bad = {"entity_types": {"X": {"kind": "recurrent", "identity": "name", "properties": {"d": {"temporal": "deadline"}}}}}
     (err,) = sv.validate_schema(bad, META, "b")
     assert err.startswith("b.entity_types.X.properties.d:") and "'deadline'" in err
 

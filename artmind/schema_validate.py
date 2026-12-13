@@ -308,6 +308,13 @@ def graph_extraction_warnings(schema: dict, schema_name: str = "") -> list[str]:
 
 
 def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str]:
+    """Violation messages; empty means the schema is valid. `_validate_schema_checks` plus the
+    schema-led contract's issues (errors since P8c, each opening with its code in brackets)."""
+    errors = _validate_schema_checks(schema, meta, schema_name)
+    return errors + [f"[{code}] {text}" for code, text in contract_issues(schema, schema_name)]
+
+
+def _validate_schema_checks(schema: dict, meta: dict, schema_name: str = "") -> list[str]:
     """Return a list of violation messages; empty means the schema is valid.
 
     Checks, per the Phase 1 contract:
@@ -323,9 +330,14 @@ def validate_schema(schema: dict, meta: dict, schema_name: str = "") -> list[str
 
     if "graph_extraction" in schema and not isinstance(schema["graph_extraction"], bool):
         errors.append(f"{label}.graph_extraction: must be true or false, not {schema['graph_extraction']!r}")
-    mode = schema.get("extraction")
-    if mode is not None and mode not in EXTRACTION_MODES:
-        errors.append(f"{label}.extraction: {mode!r} is not one of {', '.join(EXTRACTION_MODES)}")
+    if "extraction" in schema:
+        mode = schema["extraction"]
+        if mode == "open":
+            errors.append(f"{label}.extraction: open mode was removed in P8c; port the schema to the "
+                          "schema-led contract (docs/schema-port-guide.md) and remove the key")
+        elif mode != "linking":
+            errors.append(f"{label}.extraction: {mode!r} is not a mode (linking is the only pipeline; "
+                          "remove the key)")
     if "name_titles" in schema and not (isinstance(schema["name_titles"], list)
                                         and all(isinstance(t, str) for t in schema["name_titles"])):
         errors.append(f"{label}.name_titles: must be a list of title words, not {schema['name_titles']!r}")
@@ -580,18 +592,6 @@ def class_identifier(schema: dict, entity_class: str) -> str | None:
     """The property whose value keys the class's entities when present (spec 2026-12-10 §7.2)."""
     value = _class_decl(schema, entity_class).get("identifier")
     return str(value) if isinstance(value, str) and value.strip() else None
-
-
-#: How a schema's chunks are extracted (spec 2026-12-10 §6.4): vocabulary linking (two calls per chunk), the
-#: default since 2026-12-13, or the old open prompts, kept only as `extraction: open` until P8c removes them.
-EXTRACTION_MODES = ("open", "linking")
-
-
-def extraction_mode(schema: dict | None) -> str:
-    """`open` only when the schema says `extraction: open`; otherwise `linking` (absent, unreadable or a bad
-    value, which validate reports). Open mode ignores roles, types and parts (user, 2026-12-13)."""
-    value = schema.get("extraction") if isinstance(schema, dict) else None
-    return value if value in EXTRACTION_MODES else "linking"
 
 
 def class_admit(schema: dict, entity_class: str) -> str:
@@ -876,7 +876,7 @@ def reserved_relationship_warnings(schema: dict, schema_name: str = "") -> list[
 
 #: The codes `contract_issues` returns (each opens its text in `contract_warnings`).
 CONTRACT_CODES = ("identity", "roles", "types", "family", "type_examples", "part_free_text",
-                  "rel_properties", "mode")
+                  "rel_properties")
 
 
 def _families_read(domain: str) -> set[str]:
@@ -908,17 +908,14 @@ def _families_read(domain: str) -> set[str]:
 
 def contract_issues(schema: dict, schema_name: str = "") -> list[tuple[str, str]]:
     """The schema-led extraction contract's checks (spec 2026-12-10 §11.5) as `(code, text)`.
-    WARNs for now (plan P8a); P8c turns them into errors by code. A chunks-only schema has none.
+    Errors since P8c (`validate_schema` appends them). A chunks-only schema has none.
 
-    Codes: identity, roles, types, family, type_examples, part_free_text, rel_properties, mode."""
+    Codes: identity, roles, types, family, type_examples, part_free_text, rel_properties."""
     label = schema_name or schema.get("name", "<unnamed>")
     types = schema.get("entity_types")
     if not isinstance(types, dict) or not graph_extraction_enabled(schema):
         return []
     out: list[tuple[str, str]] = []
-    if "extraction" in schema:
-        out.append(("mode", f"{label}: `extraction:` is going (linking becomes the only pipeline); "
-                            "leave the key out"))
     read_families: set[str] | None = None
     for cls, decl in types.items():
         if not isinstance(decl, dict):
@@ -928,9 +925,6 @@ def contract_issues(schema: dict, schema_name: str = "") -> list[tuple[str, str]
         if "identity" not in decl:
             out.append(("identity", f"{where}: no explicit `identity:` (one of {list(IDENTITIES)}); "
                                     f"defaulting to {ident}"))
-        if ident == "part" and extraction_mode(schema) != "linking":
-            out.append(("mode", f"{where}: parts are extracted only with `extraction: linking`; this schema is "
-                                "open, so the class gets no part entities"))
         if ident in ("occasion", "part") and "type_examples" in decl:
             tail = ("an {i} class needs a closed `types:` list" if "types" not in decl
                     else "an {i} class takes its closed `types:` list only").format(i=ident)
@@ -997,19 +991,27 @@ def contract_warnings(schema: dict, schema_name: str = "") -> list[str]:
     return [f"[{code}] {text}" for code, text in contract_issues(schema, schema_name)]
 
 
+def extraction_key_warnings(schema: dict, name: str) -> list[str]:
+    """`extraction: linking` is accepted but redundant (linking is the only pipeline)."""
+    if isinstance(schema, dict) and schema.get("extraction") == "linking":
+        return [f"{name}.extraction: linking is the only pipeline now; remove the key"]
+    return []
+
+
 def schema_warnings(schema: dict, name: str) -> list[str]:
     """Every WARN one schema earns: reserved relationships, graph_extraction, property aliases,
-    guidance, own keys, temporal, identity and the schema-led contract. The one list `warn_all`
-    and `domains validate --domain` both use."""
-    return (reserved_relationship_warnings(schema, name) + graph_extraction_warnings(schema, name)
+    guidance, own keys, temporal, identity and the `extraction:` key. The contract's issues are
+    errors (`validate_schema`), not repeated here. The one list `warn_all` and
+    `domains validate --domain` both use."""
+    return (extraction_key_warnings(schema, name) + reserved_relationship_warnings(schema, name) + graph_extraction_warnings(schema, name)
             + property_alias_warnings(schema, name) + guidance_property_warnings(schema, name)
             + own_key_property_warnings(schema, name) + temporal_warnings(schema, name)
-            + identity_warnings(schema, name) + contract_warnings(schema, name))
+            + identity_warnings(schema, name))
 
 
 def warn_all(schemas_dir: Path = DOMAIN_SCHEMAS_DIR) -> dict[str, list[str]]:
     """`schema_warnings` (reserved relationships, graph_extraction, property aliases, guidance,
-    own keys, temporal, identity and `contract_warnings`) for every `*_schema.yaml` in
+    own keys, temporal, identity, the `extraction:` key) for every `*_schema.yaml` in
     `schemas_dir` that has any, as {schema_name: [warnings]}."""
     found: dict[str, list[str]] = {}
     for schema_file in sorted(schemas_dir.glob("*_schema.yaml")):

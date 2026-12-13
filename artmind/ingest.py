@@ -4788,15 +4788,18 @@ def extract_kg(
     # chunks + embeddings only, no LLM step of any kind.
     chunks_only = not graph_extraction_enabled(schema)
     if not chunks_only:
-        # Once per file, not once per chunk: a meta.yaml that predates the model fails every
-        # entities prompt the same way (spec 2026-11-15 §8).
-        from artmind.prompt_builder import MetaIncomplete, assemble_entities_prompt
+        # Once per file, not once per chunk: a schema that breaks the schema-led contract is
+        # refused before any LLM call or staging write (plan P8c). `assemble_properties_prompt`
+        # never raises `MetaIncomplete`, so no properties preflight is needed.
+        from artmind.schema_validate import contract_issues
 
-        try:
-            assemble_entities_prompt(schema)
-        except MetaIncomplete as exc:
-            file_result["kg_error"] = exc.message
-            logger.error("{}: {}", registered_path.name, exc.message)
+        issues = contract_issues(schema, domain)
+        if issues:
+            first = "; ".join(text for _code, text in issues[:2])
+            message = (f"schema {domain} breaks the schema-led contract ({len(issues)} issue(s)): {first}. "
+                       "Port it: docs/schema-port-guide.md")
+            file_result["kg_error"] = message
+            logger.error("{}: {}", registered_path.name, message)
             return None
 
     # A note's id is in `file_result` already; a binary's folder is named by

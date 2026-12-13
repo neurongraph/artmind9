@@ -520,3 +520,29 @@ def test_an_unstorable_declared_value_is_in_the_drop_log(run_extract):
     name = meeting["name"]
     assert sorted(i["item"] for i in result.drops_json["items"]) == [
         f"EVENT.actions ({name})", f"EVENT.tags ({name})"]
+
+
+# --- P8c: a schema that breaks the contract is refused before any call or write -------------
+
+_FAILING = {**_linking.SCHEMA,
+            "entity_types": {**_linking.SCHEMA["entity_types"],
+                             "PLACE": {"kind": "recurrent", "description": "A place."}}}  # no `identity:`
+
+
+def test_a_schema_breaking_the_contract_is_refused_without_a_call_or_a_write(run_extract):
+    result = run_extract(NOTE, schema=_FAILING, call1={"mentions": []})
+    assert result.staged is None
+    assert result.prompts == [] and result.other_calls == 0   # the LLM seam was never reached
+    assert not result.folder.exists()                         # nothing staged
+    error = result.file_result["kg_error"]
+    assert "1 issue(s)" in error
+    assert "journal.entity_types.PLACE" in error and "identity" in error
+    assert "docs/schema-port-guide.md" in error
+
+
+def test_a_chunks_only_schema_with_issues_is_never_refused(run_extract):
+    schema = {**_FAILING, "graph_extraction": False}
+    result = run_extract(NOTE, schema=schema)
+    assert result.staged is not None
+    assert "kg_error" not in result.file_result
+    assert result.prompts == []  # chunks-only makes no LLM call, and was not refused

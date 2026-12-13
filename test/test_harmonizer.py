@@ -20,6 +20,7 @@ def schemas_dir(tmp_path, monkeypatch):
 
 PERSON = {
     "kind": "recurrent",
+    "identity": "name",
     "description": "A named individual.",
     "type_examples": ["author", "subject"],
     "properties": {"role": {"hint": "their role"}},
@@ -27,6 +28,7 @@ PERSON = {
 }
 LOCATION = {
     "kind": "recurrent",
+    "identity": "name",
     "description": "A place.",
     "type_examples": ["country", "city"],
 }

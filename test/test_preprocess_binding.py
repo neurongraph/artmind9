@@ -135,7 +135,7 @@ def test_setup_does_not_check_the_recipe(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DOMAIN_PREPROCESS_DIR", tmp_path / "none")
     d = tmp_path / "schemas"
     d.mkdir()
-    data = {"name": "journal", "entity_types": {"PERSON": {"kind": "occurrent"}},
+    data = {"name": "journal", "entity_types": {"PERSON": {"kind": "occurrent", "identity": "name"}},
             "preprocess": {"audio": "voice-note"}}
     (d / "journal_schema.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     sv.validate_all_or_raise(schemas_dir=d)

@@ -29,7 +29,7 @@ def test_unknown_identity_is_an_error():
 
 
 def test_known_identity_is_not_an_error():
-    schema = {"entity_types": {"X": {"kind": "recurrent", "identity": "category"}}}
+    schema = {"entity_types": {"X": {"kind": "recurrent", "identity": "category", "types": ["a", "b"]}}}
     assert sv.validate_schema(schema, META) == []
 
 

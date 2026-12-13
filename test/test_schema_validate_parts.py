@@ -54,11 +54,11 @@ def test_part_identifier_and_values_properties_do_not_warn():
     assert not any("properties" in w for w in sv.contract_warnings(schema, "s"))
 
 
-def test_part_class_in_open_schema_warns():
+def test_part_class_in_open_schema_is_an_open_mode_error_only():
     schema = _schema("open", P=PART)
-    warnings = sv.contract_warnings(schema, "s")
-    assert any("s.entity_types.P" in w and "extraction: linking" in w for w in warnings)
-    assert not any("until P5" in w or "plan P5" in w for w in warnings)
+    assert sv.contract_warnings(schema, "s") == []   # no `mode` issue any more
+    errors = sv.validate_schema(schema, META, "s")
+    assert any("s.extraction" in e and "P8c" in e and "docs/schema-port-guide.md" in e for e in errors)
 
 
 def test_part_class_in_linking_schema_has_no_mode_warning():

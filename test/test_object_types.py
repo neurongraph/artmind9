@@ -17,7 +17,7 @@ META = {"kinds": {"recurrent": "", "occurrent": ""}}
 
 
 def _errors(decl):
-    return sv.validate_schema({"entity_types": {"OBJECT": {"kind": "recurrent", **decl}}}, META)
+    return sv.validate_schema({"entity_types": {"OBJECT": {"kind": "recurrent", "identity": "category", **decl}}}, META)
 
 
 def test_object_declares_a_closed_type_list():

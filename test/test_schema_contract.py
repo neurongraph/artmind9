@@ -79,12 +79,13 @@ def test_bad_map_types_are_errors(types, fragment):
 # ── Task 4: relationship roles ───────────────────────────────────────────────
 
 ROLE_SCHEMA = _schema(
-    PERSON={"kind": "recurrent", "relates_to": {
+    PERSON={"kind": "recurrent", "identity": "name", "relates_to": {
         "EVENT": [{"name": "PARTICIPATES_IN", "role": "who"}, "KNOWS_ABOUT (properties: since)"],
         "PERSON": ["REPORTS_TO"],
     }},
-    EVENT={"kind": "occurrent", "relates_to": {"LOCATION": [{"name": "OCCURS_AT", "role": "where"}]}},
-    LOCATION={"kind": "recurrent"},
+    EVENT={"kind": "occurrent", "identity": "occasion", "types": ["meeting"],
+           "relates_to": {"LOCATION": [{"name": "OCCURS_AT", "role": "where"}]}},
+    LOCATION={"kind": "recurrent", "identity": "name"},
 )
 
 
@@ -101,7 +102,15 @@ def test_relationship_role():
 
 
 def test_role_schema_validates():
-    assert sv.validate_schema(ROLE_SCHEMA, META) == []
+    """The inline-properties entry (KNOWS_ABOUT) is a contract error now; the rest validates."""
+    errors = sv.validate_schema(ROLE_SCHEMA, META)
+    assert sorted(e.split("]")[0] for e in errors) == ["[rel_properties", "[roles"]
+    assert all("KNOWS_ABOUT" in e for e in errors)
+    clean = _schema(
+        PERSON={"kind": "recurrent", "identity": "name",
+                "relates_to": {"EVENT": [{"name": "PARTICIPATES_IN", "role": "who"}], "PERSON": ["REPORTS_TO"]}},
+        EVENT=ROLE_SCHEMA["entity_types"]["EVENT"], LOCATION=ROLE_SCHEMA["entity_types"]["LOCATION"])
+    assert sv.validate_schema(clean, META) == []
 
 
 @pytest.mark.parametrize("entry, fragment", [
@@ -173,12 +182,12 @@ ID_SCHEMA = {
     "name": "s",
     "citations": ["Clause", "Article"],
     "entity_types": {
-        "TRANSACTION": {"kind": "occurrent", "identifier": "transaction_id", "properties": {
+        "TRANSACTION": {"kind": "occurrent", "identity": "name", "identifier": "transaction_id", "properties": {
             "transaction_id": {"description": "ref"},
             "amount": {"description": "a", "unit": "currency"},
             "channel": {"description": "c", "values": ["branch", "online"]},
         }},
-        "ORGANIZATION": {"kind": "recurrent", "admit": "always"},
+        "ORGANIZATION": {"kind": "recurrent", "identity": "name", "admit": "always"},
     },
 }
 
@@ -254,14 +263,8 @@ def test_a_fully_declared_schema_has_no_contract_warnings():
                "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}},
         PERSON={"kind": "recurrent", "identity": "name"},
     )
-    # Linking is the default, so a schema with no `extraction:` key has nothing to flag.
     assert sv.contract_warnings(schema, "s") == []
-    # Saying `open` is what flags parts: they are extracted only with linking.
-    opened = sv.contract_warnings(dict(schema, extraction="open"), "s")
-    assert any("PROVISION: parts are extracted only with `extraction: linking`" in w for w in opened)
-    # `extraction:` itself is going (P8c), so a schema that sets it earns the [mode] note.
-    linked = sv.contract_warnings(dict(schema, extraction="linking"), "s")
-    assert len(linked) == 1 and linked[0].startswith("[mode] s: `extraction:`")
+    assert sv.validate_schema(dict(schema, name="s"), META) == []
 
 
 def test_role_rule_skips_undeclared_targets():
@@ -274,12 +277,10 @@ def test_role_rule_skips_undeclared_targets():
     assert "EVENT.relates_to.PERSON: WITH declares no role" in warnings
 
 
-def test_a_part_class_in_an_open_schema_warns_parts_need_linking():
+def test_a_part_class_raises_no_mode_issue():
+    """The `mode` code is gone with open mode: a part class is judged on its own declarations."""
     schema = dict(_schema(PROVISION={"kind": "recurrent", "identity": "part", "types": ["rule"]}), extraction="open")
-    assert any("extraction: linking" in w and "s.entity_types.PROVISION" in w
-               for w in sv.contract_warnings(schema, "s"))
-    other = _schema(PERSON={"kind": "recurrent", "identity": "name"})
-    assert not any("P5" in w for w in sv.contract_warnings(other, "s"))
+    assert sv.contract_warnings(schema, "s") == []
 
 
 # ── P8a Task 1: contract_issues with codes ───────────────────────────────────
@@ -326,10 +327,11 @@ def test_an_occasion_with_no_who_or_where_warns():
     assert _codes(s) == ["roles"]
 
 
-def test_extraction_key_warns_mode():
+def test_the_extraction_key_is_no_contract_issue():
     s = _base()
     s["extraction"] = "linking"
-    assert _codes(s) == ["mode"]
+    assert _codes(s) == []
+    assert "mode" not in sv.CONTRACT_CODES
 
 
 def test_chunks_only_schema_has_no_issues():
@@ -359,10 +361,9 @@ def test_contract_warnings_text_starts_with_its_code():
     assert sv.contract_warnings(s, "d")[0].startswith("[types] d.entity_types.MOOD")
 
 
-def test_contract_issues_never_make_validate_schema_fail():
+def test_contract_issues_are_validate_schema_errors():
     s = _base()
     s["entity_types"]["MOOD"] = {"identity": "category", "kind": "recurrent"}
-    s["extraction"] = "linking"
-    before = sv.validate_schema(_base(), META)
-    assert sv.validate_schema(s, META) == before or all("MOOD" not in e and "contract" not in e
-                                                        for e in sv.validate_schema(s, META))
+    errors = sv.validate_schema(s, META)
+    assert [e for e in errors if e.startswith("[types] d.entity_types.MOOD")]
+    assert sv.contract_warnings(s, "d")[0] in errors

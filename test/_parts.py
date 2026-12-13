@@ -21,7 +21,7 @@ Required documents:
 """
 
 PART_SCHEMA = {
-    "domain": "lending", "extraction": "linking",
+    "domain": "lending",
     "entity_types": {
         "PERSON": {"identity": "name", "description": "A person."},
         "ROLE": {"identity": "name", "description": "A job role."},
@@ -36,7 +36,8 @@ PART_SCHEMA = {
             },
             "identifier": "control_code",
         },
-        "REQUIRED_DOCUMENTS": {"identity": "part", "description": "A list of documents a process requires."},
+        "REQUIRED_DOCUMENTS": {"identity": "part", "description": "A list of documents a process requires.",
+                               "types": ["document_list"]},
     },
 }
 

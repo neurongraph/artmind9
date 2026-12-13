@@ -172,7 +172,8 @@ class TestJsonOutput:
 
 
 class TestValidateContractWarnings:
-    """`domains validate` lists the schema-led contract issues on their own (plan P8a Task 2)."""
+    """`domains validate` lists the schema-led contract issues as errors (P8c) and, structured,
+    under `contract_warnings` / `contract_count` (keys kept)."""
 
     _MOOD = ("name: {n}\nentity_types:\n  MOOD:\n    kind: recurrent\n    identity: category\n"
              "    description: how a person felt\n")
@@ -184,12 +185,14 @@ class TestValidateContractWarnings:
         self._write(clean_domain, "d")
         result = runner.invoke(cli, ["domains", "validate", "--domain", "d", "--compact"])
         payload = _envelope_of(result)
-        assert result.exit_code == 0 and payload["ok"] is True
+        assert result.exit_code == 1 and payload["ok"] is False
         assert payload["contract_count"] == 1
         issues = payload["contract_warnings"]["d"]
         assert [i["code"] for i in issues] == ["types"] and "MOOD" in issues[0]["text"]
-        assert any(w.startswith("[types] d.entity_types.MOOD") for w in payload["schema_warnings"]["d"])
-        assert "contract (schema-led extraction, P8): 1 warning(s)" in result.stderr
+        assert any(v.startswith("[types] d.entity_types.MOOD") for v in payload["violations"]["d"])
+        assert not any(w.startswith("[types]") for w in payload["schema_warnings"].get("d", []))
+        assert result.stderr.count("[types] d.entity_types.MOOD") == 1  # printed once, as an ERROR
+        assert "ERROR  [types]" in result.stderr
 
     def test_all_domains_sum_their_issues(self, runner, clean_domain):
         self._write(clean_domain, "d")

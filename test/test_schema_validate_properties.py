@@ -9,7 +9,7 @@ META = {"reserved_prefix": "_", "kinds": {"recurrent": "", "occurrent": ""}}
 
 
 def _schema(**props):
-    return {"name": "d", "entity_types": {"EVENT": {"kind": "occurrent", "properties": props}}}
+    return {"name": "d", "entity_types": {"EVENT": {"kind": "occurrent", "identity": "name", "properties": props}}}
 
 
 def _no_mart(monkeypatch):

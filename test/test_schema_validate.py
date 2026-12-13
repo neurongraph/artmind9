@@ -20,7 +20,7 @@ def test_valid_schema_has_no_violations():
     schema = {
         "name": "fixture",
         "entity_types": {
-            "PERSON": {"kind": "recurrent", "description": "A person.", "properties": {"role": {}}},
+            "PERSON": {"kind": "recurrent", "identity": "name", "description": "A person.", "properties": {"role": {}}},
         },
     }
     assert validate_schema(schema, META) == []
@@ -50,7 +50,7 @@ def test_schema_with_no_entity_types_key_is_skipped_not_flagged():
 
 
 def test_reserved_prefix_on_class_name_is_flagged():
-    schema = {"name": "fixture", "entity_types": {"_SYSTEM": {"kind": "recurrent"}}}
+    schema = {"name": "fixture", "entity_types": {"_SYSTEM": {"kind": "recurrent", "identity": "name"}}}
     errors = validate_schema(schema, META, schema_name="fixture")
     assert any("_SYSTEM" in e and "reserved" in e for e in errors)
 
@@ -58,7 +58,7 @@ def test_reserved_prefix_on_class_name_is_flagged():
 def test_reserved_prefix_on_property_name_is_flagged():
     schema = {
         "name": "fixture",
-        "entity_types": {"PERSON": {"kind": "recurrent", "properties": {"_id": {}}}},
+        "entity_types": {"PERSON": {"kind": "recurrent", "identity": "name", "properties": {"_id": {}}}},
     }
     errors = validate_schema(schema, META, schema_name="fixture")
     assert any("_id" in e and "reserved" in e for e in errors)
@@ -73,7 +73,7 @@ def test_reserved_prefix_on_property_name_is_flagged():
 
 
 def test_a_class_named_entity_is_flagged():
-    schema = {"name": "fixture", "entity_types": {"ENTITY": {"kind": "recurrent"}}}
+    schema = {"name": "fixture", "entity_types": {"ENTITY": {"kind": "recurrent", "identity": "name"}}}
     errors = validate_schema(schema, META, schema_name="fixture")
     assert any("ENTITY" in e and "reserved label" in e for e in errors)
 
@@ -82,13 +82,13 @@ def test_a_class_name_that_sanitizes_to_entity_is_also_flagged():
     """Case and punctuation differences don't dodge the check -- the same
     sanitize step (uppercase, non-alnum -> underscore) runs before either
     ends up on a Neo4j node."""
-    schema = {"name": "fixture", "entity_types": {"entity": {"kind": "recurrent"}}}
+    schema = {"name": "fixture", "entity_types": {"entity": {"kind": "recurrent", "identity": "name"}}}
     errors = validate_schema(schema, META, schema_name="fixture")
     assert any("reserved label" in e for e in errors)
 
 
 def test_a_more_specific_class_name_is_not_flagged():
-    schema = {"name": "fixture", "entity_types": {"THING": {"kind": "recurrent"}}}
+    schema = {"name": "fixture", "entity_types": {"THING": {"kind": "recurrent", "identity": "name"}}}
     assert validate_schema(schema, META, schema_name="fixture") == []
 
 
@@ -106,7 +106,7 @@ def test_no_shipped_schema_defines_a_class_colliding_with_entity():
 def test_reserved_prefix_on_relates_to_target_is_flagged():
     schema = {
         "name": "fixture",
-        "entity_types": {"PERSON": {"kind": "recurrent", "relates_to": {"_HIDDEN": ["knows"]}}},
+        "entity_types": {"PERSON": {"kind": "recurrent", "identity": "name", "relates_to": {"_HIDDEN": ["knows"]}}},
     }
     errors = validate_schema(schema, META, schema_name="fixture")
     assert any("_HIDDEN" in e and "reserved" in e for e in errors)
@@ -131,7 +131,7 @@ def test_validate_all_only_reports_schemas_with_violations(tmp_path):
     schemas_dir = tmp_path / "schemas"
     schemas_dir.mkdir()
     (schemas_dir / "good_schema.yaml").write_text(
-        "name: good\nentity_types:\n  PERSON:\n    kind: recurrent\n", encoding="utf-8"
+        "name: good\nentity_types:\n  PERSON:\n    kind: recurrent\n    identity: name\n", encoding="utf-8"
     )
     (schemas_dir / "bad_schema.yaml").write_text(
         "name: bad\nentity_types:\n  PERSON:\n    description: no kind here\n", encoding="utf-8"
@@ -164,7 +164,7 @@ def test_validate_all_or_raise_is_silent_when_everything_passes(tmp_path):
     schemas_dir = tmp_path / "schemas"
     schemas_dir.mkdir()
     (schemas_dir / "good_schema.yaml").write_text(
-        "name: good\nentity_types:\n  PERSON:\n    kind: recurrent\n", encoding="utf-8"
+        "name: good\nentity_types:\n  PERSON:\n    kind: recurrent\n    identity: name\n", encoding="utf-8"
     )
 
     validate_all_or_raise(schemas_dir, meta_path)  # must not raise
@@ -188,8 +188,8 @@ def _contracts(rel_types, target="AGREEMENT"):
     return {
         "name": "contracts",
         "entity_types": {
-            "AGREEMENT": {"kind": "recurrent", "identity": "name", "relates_to": {target: rel_types}},
-            "PARTY": {"kind": "recurrent", "identity": "name"},
+            "AGREEMENT": {"kind": "recurrent", "identity": "name", "identity": "name", "relates_to": {target: rel_types}},
+            "PARTY": {"kind": "recurrent", "identity": "name", "identity": "name"},
         },
     }
 
@@ -327,7 +327,7 @@ def test_a_valid_file_has_no_parse_error(tmp_path):
 
 def test_validate_all_reports_a_broken_schema_instead_of_raising(tmp_path):
     _write_broken(tmp_path)
-    (tmp_path / "fine_schema.yaml").write_text("name: fine\nentity_types:\n  A: {kind: recurrent}\n")
+    (tmp_path / "fine_schema.yaml").write_text("name: fine\nentity_types:\n  A: {kind: recurrent, identity: name}\n")
 
     found = validate_all(tmp_path, meta_path=_meta_file(tmp_path))
 

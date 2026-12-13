@@ -3,7 +3,6 @@ from artmind.vocabulary.model import Entry, Vocabulary
 
 SCHEMA = {
     "domain": "journal",
-    "extraction": "linking",
     "entity_types": {
         "PERSON": {
             "kind": "recurrent", "identity": "name", "description": "A person.",
@@ -25,7 +24,7 @@ SCHEMA = {
             },
         },
         "EMOTION": {"identity": "category", "description": "A feeling.", "types": ["joy", "anxiety"]},
-        "CLAUSE": {"identity": "part", "description": "A numbered clause."},
+        "CLAUSE": {"identity": "part", "description": "A numbered clause.", "types": ["definition", "obligation"]},
     },
 }
 
