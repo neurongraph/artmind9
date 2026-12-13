@@ -32,3 +32,24 @@ Base classes: nothing in the 12 pointed at a policy part, so none changed. No `p
 ## Pilot
 
 Not run in this task (schema edits only).
+
+## Pilot (kgx_bank_d, 2026-12-13)
+
+Three public banking-corpus notes (AML policy, customer identification policy v1 and v2), linking mode (the
+default since 05b3a5d1), real LLM calls, 708 s.
+
+| measure | value |
+|---|---|
+| POLICY_PROVISION parts | 105 classified (AML 61, CID v1 35, CID v2 9) + 222 titled-list members |
+| classified provisions with a type | 105 of 105 (requirement 35, procedure 24, responsibility 12, definition 10, prohibition 7, exception 6, retention 6, threshold 5) |
+| other entities | 103 (REGULATORY_REFERENCE 22, ROLE_RESPONSIBILITY 19, KYC_VERIFICATION 11, …) |
+| drop log | 3 of 952 dropped |
+| relationship roles | who 6, about 2, why 1, none 357 (name-to-name and part links carry no role) |
+
+Two findings:
+- **Members dominate.** 222 of the 327 part entities are the plain items of titled lists (`Scope / Applies to:`
+  bullets). They are keyed and searchable, untyped by design (spec §6.5 item 5), and are 68 % of the parts.
+- **v1 and v2 share no provision key.** The two versions are separate notes with different headings
+  (v2 restructures the policy and has 9 classified provisions), and v2 does not declare that it supersedes v1,
+  so no history joins them. A provision's history across versions needs the same document (a new version of
+  one note), as P5 built; two notes need `Supersedes:`. Not a schema matter.

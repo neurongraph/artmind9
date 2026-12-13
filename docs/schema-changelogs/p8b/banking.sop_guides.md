@@ -29,3 +29,17 @@ says "All STEP → ROLE_ACTOR assignments captured" and keeps its own naming gui
 ## Pilot
 
 Not run in this task (schema edits only).
+
+## Pilot (kgx_bank_d, 2026-12-13)
+
+Three public guides (complaint resolution, escalation matrix, fraud investigation), linking mode, 705 s.
+
+| measure | value |
+|---|---|
+| PROCESS_STEP / ESCALATION_LEVEL parts | 25 classified (complaint 4, escalation matrix 16, fraud 5) + 14 members |
+| classified parts with a type | 25 of 25 (escalation levels: frontline, supervisor, department_head, executive, board, law_enforcement) |
+| name classes | ROLE_ACTOR 40, PROCESS 5, DECISION_POINT 3, COMPLIANCE_CHECKPOINT 1 |
+| drop log | 6 of 229 dropped (`not_admitted` 2.2 %) |
+
+The complaint guide yields only 4 classified steps: its steps are prose paragraphs under headings, not a
+numbered or titled list, so few candidates reach classification.

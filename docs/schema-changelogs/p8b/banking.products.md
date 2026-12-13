@@ -41,3 +41,19 @@ INTEREST_RATE_TIER stays a name class.
 ## Pilot
 
 Not run in this task (schema edits only).
+
+## Pilot (kgx_bank_d, 2026-12-13)
+
+Two public notes (product pricing guide 2026, SmartSaver terms and conditions), linking mode, 512 s.
+
+| measure | value |
+|---|---|
+| FEE parts | 43, all typed (pricing guide 34: transaction 17, service 6, account 5, card 5, penalty 1; T&C 9) |
+| TERMS_CLAUSE parts | 35 classified (all in the T&C) + 6 members; types: general 16, liability 5, closure 4, interest 3, fees 3, dispute 2, eligibility 1, withdrawal 1 |
+| name classes | PRODUCT 7, INTEREST_RATE_TIER 6, PRODUCT_FEATURE 4 |
+| drop log | 1 of 167 dropped |
+| `query part --path Eligibility` | TERMS_CLAUSE 2.1, type `eligibility`, family `access` |
+
+`query part` failed on every part with an entity before 079fc00a (an `ORDER BY` on an unprojected variable
+after `collect`); found here. `general` is the largest TERMS_CLAUSE type (16 of 35): the types may need a
+`definitions` / `account_operation` split when more T&C documents are seen.
