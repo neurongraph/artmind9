@@ -524,6 +524,28 @@ def _cypher_explain_check(monkeypatch):
         return attr
 
     monkeypatch.setattr(mock.NonCallableMock, "__getattr__", getattr_)
+
+    # Many tests replace `graph_query._run_read_query` itself, so their Cypher never reaches a session.
+    # Wrap whatever replaces it (setattr on the module) so that seam is checked too.
+    import artmind.graph_query as gq
+
+    original_setattr = monkeypatch.setattr
+
+    def _checked(fake):
+        def checked(cypher, *args, **kwargs):
+            rec.explain_check(cypher)
+            return fake(cypher, *args, **kwargs)
+        return checked
+
+    def setattr_(*args, **kwargs):
+        args = list(args)
+        if len(args) >= 3 and args[0] is gq and args[1] == "_run_read_query" and callable(args[2]):
+            args[2] = _checked(args[2])  # setattr(module, "name", fake)
+        elif len(args) == 2 and args[0] == "artmind.graph_query._run_read_query" and callable(args[1]):
+            args[1] = _checked(args[1])  # setattr("module.name", fake)
+        return original_setattr(*args, **kwargs)
+
+    monkeypatch.setattr = setattr_
     start = len(rec.EXPLAIN_FAILURES)
     yield
     failures = rec.EXPLAIN_FAILURES[start:]
