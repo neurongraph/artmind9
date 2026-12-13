@@ -147,22 +147,50 @@ def _run_files(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, m
 # ── readme ───────────────────────────────────────────────────────────────────
 
 
+def _readme_sources(folder_path: Path) -> list[Path]:
+    """The files a readme-mode row is read from: README.md, then each manifest present."""
+    return [p for p in (folder_path / n for n in (readme.README_NAME, *readme.MANIFESTS)) if p.is_file()]
+
+
+def _readme_row(folder: str, sources: list[Path]) -> tuple[str | None, str, str | None]:
+    """(description, source, why) for one project folder, first found: prose in its README's
+    intro (before the first `##` section); its manifest's `description` (marked with where it
+    came from); prose anywhere in the README; else a name-only reason."""
+    readme_path = next((p for p in sources if p.name == readme.README_NAME), None)
+    text = readme_path.read_bytes().decode("utf-8", errors="replace") if readme_path is not None else ""
+    intro = readme.excerpt(text, intro_only=True) if text else None
+    if intro:
+        return intro, "readme", None
+    for path in sources:
+        if path.name in readme.MANIFESTS:
+            described = readme.manifest_description(path.name, path.read_bytes())
+            if described:
+                return f"{described} _(from {path.name})_", "manifest", None
+    anywhere = readme.excerpt(text) if text else None
+    if anywhere:
+        return anywhere, "readme", None
+    if readme_path is None:
+        return None, "name-only", "no README.md"
+    if not text.strip():
+        return None, "name-only", "README.md is empty"
+    return None, "name-only", "the README holds no prose"
+
+
 def _run_readme(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, result: RootResult,
                 side: sc.Sidecar) -> sc.Sidecar | None:
+    """One row per project folder. The change check covers the README and the manifests
+    together: `mtime` is the newest of them, `size` their sum, `sha256` over all of them."""
     folders, skipped = find_readme_folders(root.path, root.depth, root.ignore)
     result.vaults_skipped = skipped
     stats = []
     for folder in folders:
-        readme_path = root.path / folder / readme.README_NAME
-        if readme_path.is_file():
-            st = readme_path.stat()
-            stats.append((folder, int(st.st_mtime), st.st_size, readme_path))
-        else:
-            stats.append((folder, 0, 0, None))
+        sources = _readme_sources(root.path / folder)
+        st = [p.stat() for p in sources]
+        stats.append((folder, max((int(x.st_mtime) for x in st), default=0), sum(x.st_size for x in st), sources))
     records: dict[str, sc.FileRecord] = {}
-    for folder, mtime, size, path in stats:
+    for folder, mtime, size, sources in stats:
         old = None if rebuild else side.files.get(folder)
-        if path is None:
+        if not sources:
             records[folder] = sc.FileRecord(folder, 0, 0, None, None, "name-only", "no README.md")
             continue
         if old is not None and old.mtime == mtime and old.size == size:
@@ -172,16 +200,17 @@ def _run_readme(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, 
         if dry_run:
             result.changed += 1
             continue
-        raw = path.read_bytes()
-        sha = hashlib.sha256(raw).hexdigest()
+        digest = hashlib.sha256()
+        for path in sources:
+            digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+        sha = digest.hexdigest()
         if old is not None and old.sha256 == sha:
             records[folder] = sc.FileRecord(folder, mtime, size, sha, old.description, old.source, old.why)
             result.touched += 1
             continue
         result.changed += 1
-        text = excerpt_or_none(raw)
-        records[folder] = sc.FileRecord(folder, mtime, size, sha, text, "readme" if text else "name-only",
-                                        None if text else "the README holds no prose")
+        text, source, why = _readme_row(folder, sources)
+        records[folder] = sc.FileRecord(folder, mtime, size, sha, text, source, why)
     result.gone = len(set(side.files) - {f for f, *_ in stats})
     result.files = len(stats)
     if dry_run:

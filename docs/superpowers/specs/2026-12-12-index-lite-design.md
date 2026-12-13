@@ -188,12 +188,18 @@ index.md rows (grouped by subfolder):
 For coding projects — GitHub repos, not on cloud.
 
 - A **project folder** is any directory up to `depth` (default 3) whose direct child
-  `README.md` exists. Repo internals below a project folder are not walked: the README is the
+  `README.md`, `pyproject.toml` or `package.json` exists (manifests added 2026-12-13). Repo internals below a project folder are not walked: the README is the
   project's own summary, and re-describing `src/` would repeat it.
-- The description is the first meaningful prose block of the README (bounded at 600
-  characters), and the row's date is the README's mtime. Nothing else is read; **nothing is
+- The description, first found (decision 2026-12-13, after the live check): a prose block in
+  the README's intro, before its first `##` section; the `description` of its `pyproject.toml`
+  (`[project]`) or `package.json`, marked `_(from <file>)_` (uv's "Add your description here"
+  placeholder ignored); a prose block anywhere in the README. Prose is plain text: headings,
+  fenced code, HTML blocks, tables, lists and figure captions are skipped; markdown and inline
+  HTML are stripped; a block under 40 characters gives way to a longer one; bounded at 600
+  characters. The row's date is the newest of those files' mtimes. An empty README is named as
+  such. Nothing else is read; **nothing is
   written** (R10) — the generated-file naming question that haunted README.md never arises.
-- Incremental on the README's own mtime+sha, same sidecar rules (§4). A folder without a
+- Incremental on the README's and manifests' mtime+sha together, same sidecar rules (§4). A folder without a
   README gets a name-only row, so the index stays complete over the tree.
 - README facts only (decision 2026-12-12): the row records path, excerpt and README mtime;
   the repo's git remote and last-commit date are **not** recorded.

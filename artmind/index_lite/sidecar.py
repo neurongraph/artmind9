@@ -32,7 +32,7 @@ class FileRecord:
     size: int
     sha256: str | None = None
     description: str | None = None
-    #: How the description was made: llm | readme | name-only (and why, in `why`).
+    #: How the description was made: llm | readme | manifest | name-only (and why, in `why`).
     source: str | None = None
     why: str | None = None
 

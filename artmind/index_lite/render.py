@@ -50,10 +50,10 @@ def render_files(name: str, root_path: str, generated_at: str, rows: list[FileRe
 def render_readme(name: str, root_path: str, generated_at: str, rows: list[FileRecord]) -> str:
     """`rows`: one per project folder; `path` is the folder, `mtime` the README's."""
     out = [_frontmatter(name, root_path, "readme", generated_at),
-           f"# Index: {name}\n\nProjects under `{root_path}`, from each one's own README.\n\n"
+           f"# Index: {name}\n\nProjects under `{root_path}`, from each one's own README (or, without one, its pyproject.toml or package.json description).\n\n"
            "| Project | README date | What it is |\n|---|---|---|\n"]
     for rec in sorted(rows, key=lambda r: r.path):
-        out.append(f"| {_cell(rec.path)} | {_date(rec.mtime) if rec.source == 'readme' else ''} | {_desc(rec)} |\n")
+        out.append(f"| {_cell(rec.path)} | {_date(rec.mtime) if rec.source in ('readme', 'manifest') else ''} | {_desc(rec)} |\n")
     if not rows:
         out.append("\n_No projects._\n")
     return "".join(out)

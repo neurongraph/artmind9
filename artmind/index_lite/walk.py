@@ -81,9 +81,14 @@ def walk_files(root: Path, extra_ignores: tuple[str, ...] = ()) -> Walk:
     return Walk(files, skipped)
 
 
+#: A folder holding one of these is a project in `readme` mode.
+PROJECT_MARKERS = ("README.md", "pyproject.toml", "package.json")
+
+
 def find_readme_folders(root: Path, depth: int, extra_ignores: tuple[str, ...] = ()) -> tuple[list[str], list[str]]:
     """(project folders, nested vaults skipped) for `readme` mode (spec §6): every directory up to
-    `depth` levels below `root` whose direct child `README.md` exists. A project folder's own
+    `depth` levels below `root` whose direct child `README.md`, `pyproject.toml` or `package.json`
+    exists. A project folder's own
     subfolders are not searched further: its README is its summary. A folder with no README and
     no project below it within `depth` is still listed when it is a direct child of the root, so
     the index stays complete over the tree's top level."""
@@ -92,7 +97,7 @@ def find_readme_folders(root: Path, depth: int, extra_ignores: tuple[str, ...] =
     skipped: list[str] = []
 
     def visit(folder: Path, rel: str, level: int) -> bool:
-        if level > 0 and (folder / "README.md").is_file():
+        if level > 0 and any((folder / name).is_file() for name in PROJECT_MARKERS):
             found.append(rel)
             return True
         if level >= depth:

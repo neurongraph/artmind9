@@ -52,6 +52,120 @@ def test_excerpt_skips_frontmatter_headings_badges_and_lists():
     assert len(long) <= readme.EXCERPT_CHARS + 1 and long.endswith("…")
 
 
+def test_excerpt_keeps_text_that_sits_right_under_the_heading():
+    assert readme.excerpt("# Gizmo\nGizmo is an invented set of helpers for renaming scanned receipts.\n") == (
+        "Gizmo is an invented set of helpers for renaming scanned receipts.")
+
+
+def test_excerpt_skips_html_blocks_and_strips_inline_tags():
+    text = ('# Logo\n\n<div align="center">\n<img src="logo.png" width="120">\n</div>\n\n'
+            "<p>Gizmo sorts invented invoices into folders by supplier and by month, for the tax return.</p>\n")
+    assert readme.excerpt(text) == "Gizmo sorts invented invoices into folders by supplier and by month, for the tax return."
+
+
+def test_excerpt_skips_numbered_steps_with_code_and_fenced_code():
+    text = ("# Setup\n\n1. Install the tool and pull the invented model that it needs before the very first run:\n   ```bash\n   # Install it\n\n   tool pull m\n   ```\n"
+            "2. Run it\n\n```python\nprint('this is code and not a description of anything at all here')\n```\n\n"
+            "Gizmo answers invented questions about a folder of spreadsheets, on this machine only.\n")
+    assert readme.excerpt(text) == "Gizmo answers invented questions about a folder of spreadsheets, on this machine only."
+
+
+def test_excerpt_strips_markdown_emphasis_quotes_links_and_code():
+    text = ("> **Purpose**: an *invented* spec for a [chat tool](https://example.com) that reads `notes/` "
+            "and ![badge](b.svg) answers from them.\n")
+    assert readme.excerpt(text) == (
+        "Purpose: an invented spec for a chat tool that reads notes/ and answers from them.")
+
+
+def test_figure_captions_are_not_a_description():
+    text = ('# Tool\n\n<img src="flow.png">\n\nFigure 1: Invented indexing flowchart - Img Caption : Source\n\n'
+            "Tool is an invented retrieval library for answering questions over a folder of notes.\n")
+    assert readme.excerpt(text) == "Tool is an invented retrieval library for answering questions over a folder of notes."
+
+
+def test_a_short_intro_under_the_title_wins_over_a_later_long_paragraph():
+    text = ("# Tool\n\nAn invented explorer for spreadsheets, powered by a local model.\n\n## Usage\n\n"
+            "The file argument is required for the terminal mode but optional with the web mode, where it is chosen later.\n")
+    assert readme.excerpt(text) == "An invented explorer for spreadsheets, powered by a local model."
+
+
+def test_a_readme_without_intro_prose_gives_way_to_the_manifest_then_to_later_prose(tmp_path):
+    projects = tmp_path / "projects"
+    (projects / "lib").mkdir(parents=True)
+    (projects / "lib" / "README.md").write_text(
+        '# Lib\n\n<div align="center"><img src="logo.png"></div>\n\n## Install\n\n'
+        "This invented project uses a package manager that you should install before anything else.\n")
+    (projects / "lib" / "pyproject.toml").write_text('[project]\nname = "lib"\ndescription = "An invented retrieval library"\n')
+    (projects / "docs").mkdir()
+    (projects / "docs" / "README.md").write_text(
+        "# Docs\n\n## Usage\n\nAn invented folder of how-to pages, read by the support team every week.\n")
+    vault = _vault(tmp_path)
+
+    run_root(RootConfig("code", projects, "readme", depth=1), vault)
+
+    index = (vault / "Index/code/index.md").read_text()
+    assert "An invented retrieval library _(from pyproject.toml)_" in index and "package manager" not in index
+    assert "An invented folder of how-to pages" in index
+
+
+def _projects(tmp_path):
+    projects = tmp_path / "projects"
+    for name in ("empty", "prose", "pyonly", "pkgonly", "uvdefault", "bare"):
+        (projects / name).mkdir(parents=True)
+    (projects / "empty" / "README.md").write_text("")
+    (projects / "prose" / "README.md").write_text("# Prose\n\n```\ncode only\n```\n")
+    (projects / "pyonly" / "pyproject.toml").write_text(
+        '[project]\nname = "pyonly"\ndescription = "An invented CLI that totals receipts"\n')
+    (projects / "pkgonly" / "package.json").write_text('{"name": "pkgonly", "description": "An invented web page for chores"}')
+    (projects / "uvdefault" / "pyproject.toml").write_text('[project]\nname = "u"\ndescription = "Add your description here"\n')
+    (projects / "bare" / "x.py").write_text("print()")
+    (projects / "empty" / "package.json").write_text('{"description": "An invented app behind an empty README"}')
+    return projects
+
+
+def test_readme_mode_falls_back_to_the_manifest_and_names_why_a_row_is_bare(tmp_path, monkeypatch):
+    monkeypatch.setattr(describe, "_describe_llm", lambda m, p: (_ for _ in ()).throw(AssertionError("llm")))
+    projects = _projects(tmp_path)
+    vault = _vault(tmp_path)
+
+    run_root(RootConfig("code", projects, "readme", depth=1), vault)
+
+    rows = {ln.split("|")[1].strip(): ln for ln in (vault / "Index/code/index.md").read_text().splitlines()
+            if ln.startswith("| ") and not ln.startswith("| Project")}
+    assert "An invented CLI that totals receipts _(from pyproject.toml)_" in rows["pyonly"]
+    assert "An invented web page for chores _(from package.json)_" in rows["pkgonly"]
+    assert "An invented app behind an empty README _(from package.json)_" in rows["empty"]
+    assert "the README holds no prose" in rows["prose"]
+    assert "no README.md" in rows["uvdefault"]          # uv's placeholder is not a description
+    assert "no README.md" in rows["bare"]
+
+
+def test_an_empty_readme_says_so(tmp_path):
+    projects = tmp_path / "projects"
+    (projects / "e").mkdir(parents=True)
+    (projects / "e" / "README.md").write_text("\n")
+    vault = _vault(tmp_path)
+
+    run_root(RootConfig("code", projects, "readme", depth=1), vault)
+
+    assert "README.md is empty" in (vault / "Index/code/index.md").read_text()
+
+
+def test_a_manifest_change_alone_re_reads_the_folder(tmp_path):
+    projects = _projects(tmp_path)
+    vault = _vault(tmp_path)
+    root = RootConfig("code", projects, "readme", depth=1)
+    run_root(root, vault)
+    py = projects / "pyonly" / "pyproject.toml"
+    py.write_text('[project]\nname = "pyonly"\ndescription = "An invented CLI that totals and files receipts"\n')
+    os.utime(py, (py.stat().st_atime, py.stat().st_mtime + 5))
+
+    again = run_root(root, vault)
+
+    assert again.changed == 1
+    assert "totals and files receipts" in (vault / "Index/code/index.md").read_text()
+
+
 def test_readme_mode_reads_readmes_writes_nothing_in_the_root_and_calls_no_model(tmp_path, monkeypatch):
     monkeypatch.setattr(describe, "_describe_llm", lambda m, p: (_ for _ in ()).throw(AssertionError("llm")))
     projects = tmp_path / "projects"

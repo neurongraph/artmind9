@@ -714,7 +714,7 @@ Give a folder a vault when its *contents* should answer questions (entities, his
 conflicts); give it an index when "which file is about X, and where is it?" is enough.
 
 Roots go in `.artmind/index_lite.yaml` (`mode: files` describes each file from its content,
-`readme` reads existing READMEs, `project` also writes a generated README block per folder).
+`readme` reads existing READMEs (or a `pyproject.toml` / `package.json` description), `project` also writes a generated README block per folder).
 Each root becomes `Index/<name>/index.md`; map `Index/**` to a chunks-only domain (the seeded
 `index` schema) and ingest it like any note.
 
