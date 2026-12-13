@@ -177,6 +177,7 @@ entity_types:
       METHOD:
       - {name: PRODUCED_BY, role: about}
       - {name: VALIDATES, role: about}
+      - {name: CHALLENGES, role: about}
       MODEL:
       - {name: DESCRIBES, role: about}
       - {name: REPORTED_FOR, role: about}

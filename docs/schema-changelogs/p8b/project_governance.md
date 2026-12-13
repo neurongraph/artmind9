@@ -12,7 +12,7 @@ PROJECT is `admit: always`. RISK, ISSUE and ACTION stay name classes (decision 1
 | PROJECT_EVENT roles | PERSON state_of/affects/involves, MILESTONE triggered_by/resulted_from | PERSON/ORGANIZATION PARTICIPATES_IN, ORGANIZATION OWNS `who`; PROJECT, MILESTONE, RISK, ISSUE CONCERNS `about`; OCCURS_AT `where`; CAUSED_BY `why` (PROJECT_EVENT and DECISION to PROJECT_EVENT; effect to cause) | roles |
 | DECISION types | `type_examples` (8) | closed `types:`: scope (scope_decision, prioritisation), approval (go_no_go, design_approval), resource, commercial, governance (escalation_outcome, policy_change) | closed types with families |
 | DECISION property `made_by` | free text | dropped | the MADE relationship carries it |
-| PERSON to DECISION | made, approved, escalated_to, influenced | MADE, APPROVED, ESCALATED_TO `who`; influenced dropped | an influence is not a decision role the reader asks for; no `about` fit without a second person |
+| PERSON to DECISION | made, approved, escalated_to, influenced | MADE, APPROVED, RECEIVED_ESCALATION_OF `who` (ESCALATED_TO read backwards from PERSON's side, review); influenced dropped | an influence is not a decision role the reader asks for; no `about` fit without a second person |
 | ORGANIZATION to DECISION | none | MADE `who` | a body can decide |
 | PROJECT to DECISION | governed_by, impacted_by | removed from PROJECT; DECISION declares DIRECTS, AFFECTS_SCOPE_OF `about` | merged; UNLOCKS dropped as a near-synonym of DIRECTS |
 | DECISION to MILESTONE | enables, delays, confirms | ENABLES, DELAYS, CONFIRMS `about` | distinct verbs kept, one role |

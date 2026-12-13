@@ -7,7 +7,7 @@ prepended; class names are unchanged, so seeding works.
 | change | before | after | why |
 |---|---|---|---|
 | FINDING types | `type_examples` (7) | closed `types:`: result (experimental_result, benchmark_result, ablation_finding, negative_result), observation (empirical_observation, key_insight), theory (theoretical_claim) | closed types with families |
-| FINDING to METHOD | produced_by, supports, challenges, validates | PRODUCED_BY, VALIDATES `about`; supports/challenges dropped | merged to the two that name the link |
+| FINDING to METHOD | produced_by, supports, challenges, validates | PRODUCED_BY, VALIDATES, CHALLENGES `about`; supports folded into VALIDATES | `challenges` is the opposite of `validates`, so it stays (review) |
 | FINDING to MODEL | describes, characterises, reported_for | DESCRIBES, REPORTED_FOR `about` | characterises folded into describes |
 | FINDING to CONCEPT | advances, clarifies, contradicts, confirms | ADVANCES, CONTRADICTS `about` | clarifies/confirms folded into advances |
 | FINDING to METRIC | quantified_by, measured_with | QUANTIFIED_BY `about` | merged |

@@ -493,12 +493,12 @@ entity_types:
         hint: opportunity | milestone | deadline
     relates_to:
       OFFERING_SOLUTION:
-      - {name: LAUNCHED_AT, role: about}
-      - {name: DEMONSTRATED_AT, role: about}
-      - {name: EVALUATED_AT, role: about}
+      - {name: LAUNCHES, role: about}
+      - {name: DEMONSTRATES, role: about}
+      - {name: EVALUATES, role: about}
       CLIENT:
-      - {name: INVOLVES, role: about}
-      - {name: TRIGGERED_BY, role: about}
+      - {name: CONCERNS, role: about}
+      - {name: TRIGGERED_BY, role: why}
       LOCATION:
       - {name: OCCURS_AT, role: where}
     types:
@@ -520,7 +520,9 @@ entity_types:
         family: commercial
     guidance: A mention is one launch, conference, demo, pilot, deadline or deal event the material names. Pick
       the one type that fits best. Who took part is the PARTICIPATES_IN relationship, not a property; the offering
-      or client it concerns is a LAUNCHED_AT, DEMONSTRATED_AT, EVALUATED_AT, INVOLVES or TRIGGERED_BY relationship.
+      it launches, demonstrates or evaluates is a LAUNCHES, DEMONSTRATES or EVALUATES relationship; a client it is
+      about is CONCERNS (a client taking part is the client's PARTICIPATES_IN); a client request or need that
+      caused it is TRIGGERED_BY.
 guidance:
   entities: 'Sales and marketing collateral is promotional: its claims about results, benefits and capabilities
     are the vendor''s own, not independently verified. Record them as stated, attributed to the selling organisation.'

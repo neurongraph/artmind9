@@ -174,7 +174,7 @@ entity_types:
       DECISION:
       - {name: MADE, role: who}
       - {name: APPROVED, role: who}
-      - {name: ESCALATED_TO, role: who}
+      - {name: RECEIVED_ESCALATION_OF, role: who}
       RISK:
       - owns
       - raised
@@ -339,7 +339,7 @@ entity_types:
       policy_change:
         family: governance
     guidance: A mention is one decision, approval or agreement the document records. Pick the one type that fits
-      best. Who made, approved or was escalated to is the MADE, APPROVED or ESCALATED_TO relationship, not a property;
+      best. Who made, approved or was escalated to is the MADE, APPROVED or RECEIVED_ESCALATION_OF relationship, not a property;
       the project or milestone it concerns is a DIRECTS, AFFECTS_SCOPE_OF, ENABLES, DELAYS or CONFIRMS relationship.
   ACTION:
     kind: recurrent
