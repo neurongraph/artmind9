@@ -3,7 +3,6 @@ description: Personal diary entries, journals, and daily logs that record events
   emotions, and plans over time. Typically written in first person, covering family life, work, social
   encounters, and inner thoughts.
 subject: personal journal analysis
-persona: a perceptive reader of personal journals
 temporal:
   document:
     valid_from:

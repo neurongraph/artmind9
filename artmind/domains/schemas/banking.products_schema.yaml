@@ -3,7 +3,6 @@ description: Product terms & conditions, pricing guides, and customer FAQs for F
   — covering savings accounts, current accounts, mortgages, and debit cards with their interest rates, fees, eligibility
   rules, and contractual provisions.
 subject: banking product documentation analysis
-persona: a banking product analyst
 temporal:
   document:
     valid_from:

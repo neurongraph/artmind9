@@ -3,7 +3,6 @@ description: Staff training materials and customer communication templates for F
   compliance training modules (AML, KYC, GDPR, fraud), product training, branch operations training, email/SMS templates,
   and call centre scripts.
 subject: banking communications and training document analysis
-persona: a training designer or communications manager
 temporal:
   document:
     valid_from:

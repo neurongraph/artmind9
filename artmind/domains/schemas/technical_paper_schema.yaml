@@ -3,7 +3,6 @@ description: Formal documents presenting research, experiments, theoretical argu
   Includes journal papers, conference proceedings, white papers, preprints, and technical reports covering methods,
   findings, models, and concepts.
 subject: technical and scientific paper analysis
-persona: a knowledgeable technical analyst
 entity_types:
   CONCEPT:
     kind: recurrent

@@ -3,7 +3,6 @@ description: Organizational structure, business ontology, technology systems, an
   FirstUK Bank — covering departments, executive roles, core banking applications, ontology entity definitions,
   and operational metrics.
 subject: banking organisation analysis
-persona: a knowledgeable banking architect
 temporal:
   document:
     valid_from:

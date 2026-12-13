@@ -3,7 +3,6 @@ description: Standard Operating Procedures, step-by-step process guides, and esc
   operational workflows — covering account opening, KYC verification, AML screening, account closure, standing orders,
   direct debits, change of address, and exception handling.
 subject: banking operational procedure analysis
-persona: an operations analyst
 temporal:
   document:
     valid_from:

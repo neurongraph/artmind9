@@ -3,7 +3,6 @@ description: Operational reference materials for FirstUK Bank — covering live 
   response plans, technology production runbooks, application landscape documents, and customer welcome packs. Documents
   that staff and customers consult for quick, authoritative lookups.
 subject: banking operational reference document analysis
-persona: an operations manager
 temporal:
   document:
     valid_from:

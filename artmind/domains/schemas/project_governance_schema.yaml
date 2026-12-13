@@ -3,7 +3,6 @@ description: Project and programme governance documents that track delivery prog
   issues, decisions, and actions. Includes status reports, delivery dashboards, steering committee packs, monthly
   governance presentations, and programme review documents from consulting and technology delivery engagements.
 subject: project governance document analysis
-persona: a delivery manager reading the document
 temporal:
   document:
     valid_from:

@@ -11,7 +11,6 @@ SCHEMA = {
     "name": "fixture",
     "description": "a fixture domain",
     "subject": "fixture domain analysis",
-    "persona": "a fixture analyst",
     "guidance": {
         "entities": "ENTITY GUIDANCE LINE",
         "properties": "PROPERTY GUIDANCE LINE",
