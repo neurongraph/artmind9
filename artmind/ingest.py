@@ -5382,18 +5382,16 @@ def extract_kg(
     # Every chunk carries its document's window and its own day when it has one (spec §5.1).
     all_chunks = _date_chunks(all_chunks, document)
 
-    # ── per-document canonicalization: ONE call, after ALL chunks ──────────
-    # Intra-document drift control. Chunks extracted in parallel and could not
-    # see each other, so the same thing may carry several names; this is the
-    # first point at which anything can see the whole document's output.
+    # ── per-document name folding, after ALL chunks ──────────
+    # Chunks are extracted in parallel and cannot see each other, so one thing may carry
+    # several names; this is the first point at which the whole document's output is seen.
     if chunks_only:
         canonical_names = {}
     else:
-        # No canonicalisation call: names are linked or proposed by the linking call.
+        # Names are linked or proposed by the linking call; the document's own entity is folded
+        # in code where the schema opts in (`document_entity:`): every chunk names the document it
+        # sits in its own way.
         canonical_names = {}
-        # The document's own entity, folded in code where the schema opts in
-        # (`document_entity:`): every chunk names the document it sits in its
-        # own way, and the LLM pass above does not reliably fold them.
         from artmind import document_entity
 
         canonical_names, folds = document_entity.fold(
