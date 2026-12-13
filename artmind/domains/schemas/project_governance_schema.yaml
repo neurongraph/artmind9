@@ -100,7 +100,8 @@ entity_types:
     kind: recurrent
     identity: name
     description: A named checkpoint, deliverable, phase gate, target date, or key event in the project timeline.
-      Includes both achieved and upcoming milestones.
+      Includes both achieved and upcoming milestones. A milestone's status says whether it was reached; record a
+      PROJECT_EVENT only when the document states the day it happened.
     type_examples:
     - kickoff
     - proposal
@@ -524,4 +525,5 @@ entity_types:
     guidance: A mention is one change or happening the document records for a project, milestone, risk or issue.
       Pick the one type that fits best. Who took part is the PARTICIPATES_IN or OWNS relationship, and what it concerns
       is the CONCERNS relationship, not a property. A risk or issue that merely exists is a RISK or ISSUE entity,
-      not an event.
+      not an event. A planned or reached milestone is a MILESTONE with its status; a PROJECT_EVENT `milestone_reached`
+      or `go_live` is recorded only when the document states the day it happened, and it CONCERNS that MILESTONE.

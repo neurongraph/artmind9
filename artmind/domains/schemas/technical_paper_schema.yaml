@@ -160,8 +160,6 @@ entity_types:
     properties:
       claim:
         hint: the core assertion in plain language
-      evidence_type:
-        hint: experimental | theoretical | empirical | qualitative
       significance:
         hint: why it matters
       certainty_level:

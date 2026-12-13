@@ -32,3 +32,9 @@ Graph, before → after:
   capability and benefit names. Whether a question now misses one is not measured yet (P9 runs the
   question sets).
 - Drops: 5 (undeclared_relationship 3, not_admitted 2), none adjusted.
+
+## P8c follow-up
+
+| change | before | after | why |
+|---|---|---|---|
+| EVENT type `proof_of_concept` | separate type in family evaluation | folded into `pilot` (guidance: "pilot or proof of concept") | near-duplicate types |

@@ -29,3 +29,9 @@ first ingest under the new schema (linking mode), 953 s.
 - Roles: about 22, who 1, none 34 (57 relationships).
 - Drops: 2 (not_admitted 1, undeclared_relationship 1), none adjusted. Only one of the two files logged
   drops.
+
+## P8c follow-up
+
+| change | before | after | why |
+|---|---|---|---|
+| FINDING `evidence_type` | property (experimental/theoretical/empirical/qualitative) | removed | repeats what the type families say |

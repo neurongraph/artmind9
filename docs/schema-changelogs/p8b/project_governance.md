@@ -33,3 +33,9 @@ the new schema (linking mode), 319 s.
   `where`.
 - Roles: who 8, about 8, why 3, where 1, none 23 (43 relationships).
 - Drops: 3 (described_not_who 3), adjusted 2 (unstorable_value).
+
+## P8c follow-up
+
+| change | before | after | why |
+|---|---|---|---|
+| PROJECT_EVENT / MILESTONE guidance | `milestone_reached`, `go_live` overlapped MILESTONE status `achieved` | a planned or reached milestone is a MILESTONE with its status; the event types are kept for a stated day and CONCERN the MILESTONE | one fact, one class |

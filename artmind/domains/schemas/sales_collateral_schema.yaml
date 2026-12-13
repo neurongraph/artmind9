@@ -512,13 +512,11 @@ entity_types:
         family: engagement
       pilot:
         family: evaluation
-      proof_of_concept:
-        family: evaluation
       deal_event:
         family: commercial
       deadline:
         family: commercial
-    guidance: A mention is one launch, conference, demo, pilot, deadline or deal event the material names. Pick
+    guidance: A mention is one launch, conference, demo, pilot (or proof of concept), deadline or deal event the material names. Pick
       the one type that fits best. Who took part is the PARTICIPATES_IN relationship, not a property; the offering
       it launches, demonstrates or evaluates is a LAUNCHES, DEMONSTRATES or EVALUATES relationship; a client it is
       about is CONCERNS (a client taking part is the client's PARTICIPATES_IN); a client request or need that
