@@ -27,6 +27,22 @@ commit series on its own branch, merged to master only when its plan is done.
 P2 and P3 can be built in parallel after P1 (different files). P6's role and family readers can start
 after P1 + P4; its part-specific bits wait for P5.
 
+## P8 schema rework: decisions (user, 2026-12-13)
+
+1. **Open mode is removed in P8.** `linking` is the only pipeline; the `extraction:` switch goes. A schema
+   that does not meet the contract fails `domains validate` and ingest refuses it with a message to port it.
+   v1 vaults keep querying; their re-extraction waits for the v2 vault (P9).
+2. **Journal happenings: one `HAPPENING` occasion class** with a closed `types:` list, each type in a
+   family; `PLAN` stays its own occasion class; `STATE_CHANGE` becomes a type; EVENT / ACTIVITY merge
+   (note 08 overlap). **`IDEA` stays a name class** (a specific, recurring idea; a happening can be `about`
+   it).
+3. **No relationship properties.** Where the difference matters, the schema declares distinct relationship
+   names with the same role (`ORGANISED` / `ATTENDED` as `who`; contracts `MANAGES` / `EXECUTES`). Call 2
+   already returns no properties; the 4 `(properties: ...)` lines in journal, fiction and contracts go.
+4. **Split:** P8a = code (validator gate, switch removal, legacy fallbacks deleted, relationship-name
+   syntax, `artmind-create-schema` skill); P8b = the 17 packaged schemas rewritten family by family, each
+   with a changelog table and a pilot.
+
 ## Undated occasion twins: decisions (user, 2026-12-12)
 
 Case: kgx_bank_d's four public CASE-2026-041 notes. The timeline dates each row; the overview and complaint
