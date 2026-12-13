@@ -163,3 +163,12 @@ def test_broker_circle_names_follow_circle_naming():
                 stats={"circles": ["Circle around A", "Circle around Z"]})
     narrate.label_circle_findings([b], cs)
     assert b.stats["circles"] == ["Work team", "Circle around Z"]
+
+
+def test_circle_member_carries_its_relation_to_the_anchor():
+    ents = [ent(i, "PERSON", ["2024-01-01"], name=i.upper()) for i in "abc"]
+    ctx = make_ctx(ents, entity_props={("PERSON", "relationship_to_anchor"): {"a": "spouse_of"}})
+    got = narrate._circle_input(circle("PERSON:a", list("abc")), ctx)
+    members = {m["name"]: m for m in got["members"]}
+    assert members["A"]["relationship"] == "spouse_of"
+    assert "relationship" not in members["B"]

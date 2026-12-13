@@ -10,7 +10,7 @@ Each candidate is scored by a fixed logistic over:
 - neighbourhood similarity in the co-mention graph;
 - how often the pair is co-mentioned (duplicates rarely are);
 - time-span overlap;
-- agreement of `type` / `relationship_to_*`.
+- agreement of `type` / `relationship_to_*` (incl. `relationship_to_anchor`, from the anchor's relations).
 
 Nothing merges: findings feed `artmind insights same-as --export` and the curation review queue.
 """
@@ -205,6 +205,8 @@ def _run(ctx: RunContext, cls: str) -> list[Finding]:
     rows = ctx.members(cls, floor=cfg.get("min_days", 1))
     by_id = {e._id: e for e in rows}
     props = [p for p in sorted(ctx.profile.classes[cls].properties) if p.startswith("relationship_to")]
+    if (cls, "relationship_to_anchor") in ctx.entity_props and "relationship_to_anchor" not in props:
+        props.append("relationship_to_anchor")  # the anchor's stated relation, read from the relationship (P8b)
     if declares_roles(ctx.schema or {}):
         kinship_ok = cls in role_classes(ctx.schema, "who") or bool(props)
     else:

@@ -23,6 +23,7 @@ from artmind.insights.detectors import RunContext, Skip, registry
 from artmind.insights.diff import apply_diff
 from artmind.insights.model import Finding, InsightsError, PlanEntry, Run
 from artmind.insights.profile import build_profile, domain_narrator, infer_anchors, iso_days, projector_for
+from artmind.schema_validate import role_classes
 from artmind.temporal import load_schema
 
 
@@ -105,7 +106,7 @@ def _trim(findings: list[Finding], max_per_detector: int) -> list[Finding]:
 
 
 # Bump when detector logic changes; config and aliases.yaml edits are already in the fingerprint.
-DETECTORS_VERSION = 5  # 5: entity_evidence folds SAME_AS link members into their canonical (P7b)
+DETECTORS_VERSION = 6  # 6: a relation to the anchor read from the relationship (P8b)
 # A selected detector that reads another's output (brokers read communities' circles).
 DEPENDS = {
     "brokers": {"communities"},
@@ -171,6 +172,20 @@ def load_anchor_relations(projector, anchors: list[dict]) -> list[dict]:
     return out
 
 
+def anchor_relation_props(anchor_relations: list[dict], schema: dict | None) -> dict:
+    """`(cls, "relationship_to_anchor") -> {_id: "rel_a, rel_b"}` from the anchor's stated relations to
+    person-like classes (the schema's `who` role classes, and PERSON). P8b schemas hold
+    `PERSON -[SPOUSE_OF]-> narrator` where v1 held `relationship_to_diarist: spouse`; same-as agreement and
+    circle naming read both."""
+    person_like = set(role_classes(schema or {}, "who")) | {"PERSON"}
+    found: dict[tuple[str, str], dict[str, set]] = {}
+    for r in anchor_relations:
+        if r.get("cls") in person_like and r.get("rel") and r.get("_id"):
+            found.setdefault((r["cls"], "relationship_to_anchor"), {}).setdefault(r["_id"], set()).add(
+                str(r["rel"]).lower())
+    return {key: {_id: ", ".join(sorted(rels)) for _id, rels in by_id.items()} for key, by_id in found.items()}
+
+
 def _keeps_previous(plan: list[PlanEntry]) -> set[str]:
     """Detectors that could not run: all targets failed, or every entry skipped for a transient reason
     (carry=True, not config-disabled). Their previous findings are carried over rather than reported
@@ -219,6 +234,7 @@ def _refresh(domain: str, *, force: bool, only: list[str] | None, projector, now
         anchors = infer_anchors(entities, config, profile.dated_days, domain_narrator(domain)) if entities else []
         entity_props = load_entity_props(projector, config, profile)
         anchor_relations = load_anchor_relations(projector, anchors)
+        entity_props.update(anchor_relation_props(anchor_relations, schema))
         anchor_occasions = load_anchor_occasions(projector, anchors, schema)
     except (Neo4jError, DriverError) as exc:
         raise InsightsError(f"graph unavailable: {getattr(exc, 'message', None) or exc}") from exc

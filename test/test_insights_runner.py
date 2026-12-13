@@ -208,7 +208,7 @@ def test_dependencies_for_phase_two_detectors():
     from artmind.insights.runner import DEPENDS, DETECTORS_VERSION
     assert DEPENDS["split_signal"] == {"same_as_candidates", "salience_trend", "outcome_lift"}
     assert DEPENDS["transitions"] == {"communities"}
-    assert DETECTORS_VERSION == 5
+    assert DETECTORS_VERSION == 6
 
 
 def test_entity_props_loaded_for_configured_blocks(env):
@@ -334,3 +334,32 @@ def test_llm_stats_report_skipped_batches(env):
         raise RuntimeError("x")
     result = runner.refresh("demo", projector=FakeProjector(_tables()), now="2026-10-17T09:00:00Z", llm=down)
     assert "skipped_batches" in result["llm"]
+
+
+def test_anchor_relations_become_relationship_to_anchor():
+    from artmind.insights.runner import anchor_relation_props
+    schema = {"entity_types": {
+        "HAPPENING": {"identity": "occasion", "relates_to": {"PERSON": [{"name": "ATTENDED", "role": "who"}]}},
+        "PERSON": {"identity": "name"}, "LOCATION": {"identity": "name"}}}
+    rels = [{"rel": "SPOUSE_OF", "_id": "p1", "cls": "PERSON"},
+            {"rel": "FRIEND_OF", "_id": "p2", "cls": "PERSON"},
+            {"rel": "COLLEAGUE_OF", "_id": "p2", "cls": "PERSON"},
+            {"rel": "LIVES_AT", "_id": "l1", "cls": "LOCATION"}]
+    assert anchor_relation_props(rels, schema) == {
+        ("PERSON", "relationship_to_anchor"): {"p1": "spouse_of", "p2": "colleague_of, friend_of"}}
+    assert anchor_relation_props([], schema) == {}
+
+
+def test_refresh_feeds_anchor_relations_to_entity_props(env, monkeypatch):
+    seen = {}
+    real = runner.run_detectors
+
+    def spy(ctx, selected):
+        seen["ctx"] = ctx
+        return real(ctx, selected)
+    monkeypatch.setattr(runner, "run_detectors", spy)
+    tables = _tables()
+    tables["anchor_relations"] = [{"rel": "SPOUSE_OF", "_id": "a1", "name": "A1", "cls": "PERSON", "type": None,
+                                   "days": ["2023-01-01"]}]
+    _refresh_tables(tables, force=True)
+    assert seen["ctx"].entity_props[("PERSON", "relationship_to_anchor")] == {"a1": "spouse_of"}

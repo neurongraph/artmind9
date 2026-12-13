@@ -169,3 +169,27 @@ def test_initials_match_survives_competing_token_subsets():
     pairs = {(f.stats["canonical"]["_id"], f.stats["alias"]["_id"], f.stats["rule"]) for f in found}
     assert any(r == "initials" and {a, b} == {"t1", "t2"} for a, b, r in pairs)
     assert not any(r == "token_subset" for _, _, r in pairs)
+
+
+def _anchor_pair(rel_a, rel_b):
+    """Two PERSON namesakes with no `relationship_to_*` property: only their stated relation to the anchor
+    (P8b: `PERSON -[SPOUSE_OF]-> narrator`, read into `relationship_to_anchor`) can agree or disagree.
+    `min_score: 0.01` keeps every scored pair, so a disagreeing pair is seen too."""
+    ents = [ent("p1", "PERSON", days(1, 3), name="Asha Bose"), ent("p2", "PERSON", days(2, 3), name="Asha")]
+    props = {("PERSON", "relationship_to_anchor"): {"p1": rel_a, "p2": rel_b}}
+    ctx = make_ctx(ents, entity_props=props, config={"detectors": {"same_as_candidates": {"min_score": 0.01}}})
+    found = SAME_AS_CANDIDATES.run(ctx, "PERSON")
+    assert len(found) == 1
+    return found[0]
+
+
+def test_same_relation_to_the_anchor_agrees():
+    f = _anchor_pair("spouse_of", "spouse_of")
+    assert (f.stats["agree"], f.stats["disagree"]) == (1, 0)
+
+
+def test_different_relations_to_the_anchor_disagree():
+    agreeing = _anchor_pair("spouse_of", "spouse_of")
+    f = _anchor_pair("spouse_of", "colleague_of")
+    assert (f.stats["agree"], f.stats["disagree"]) == (0, 1)
+    assert f.score < 0.5 < agreeing.score
