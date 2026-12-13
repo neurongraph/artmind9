@@ -102,6 +102,7 @@ entity_types:
       - governed_by
       - owns_policy
       - subject_to
+    admit: always
   ROLE_PERSON:
     kind: recurrent
     identity: name

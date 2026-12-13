@@ -89,9 +89,10 @@ entity_types:
       - confirms
       - alerts_about
       TRANSACTION:
-      - triggered_by
-      - notifies_about
-      - confirms
+      - name: TRIGGERED_BY
+        role: why
+      - name: NOTIFIES_ABOUT
+        role: about
       CARD:
       - triggered_by_card_event
       - alerts_about
@@ -112,6 +113,7 @@ entity_types:
 
       Naming: use the template title from the document. RIGHT:   { "name": "Account Opening Confirmation Email Template"
       }'
+    admit: always
   TEMPLATE_VARIABLE:
     kind: recurrent
     identity: name
@@ -215,9 +217,10 @@ entity_types:
       - trains_recognition_of_red_flags_in
       - assesses_knowledge_of
       SAR:
-      - teaches_filing_of
-      - trains_obligation_to_report
-      - covers_confidentiality_of
+      - name: TEACHES_FILING_OF
+        role: about
+      - name: COVERS_CONFIDENTIALITY_OF
+        role: about
       FRAUD_ALERT:
       - trains_detection_of
       - teaches_response_to
@@ -236,6 +239,7 @@ entity_types:
       TRAINING_MODULE → TRAINING_MODULE sequence relationships captured.
 
       Naming: include the module number and topic. RIGHT:   { "name": "Module 1 — AML & Sanctions Compliance" }'
+    admit: always
   LEARNING_OBJECTIVE:
     kind: recurrent
     identity: name
@@ -313,9 +317,10 @@ entity_types:
       - related_to
       - pattern_combination_with
       TRANSACTION:
-      - identified_in
-      - pattern_observed_in
-      - triggered_by
+      - name: IDENTIFIED_IN
+        role: about
+      - name: TRIGGERED_BY
+        role: why
       CUSTOMER:
       - exhibited_by
       - associated_with_behaviour_of
@@ -380,8 +385,10 @@ entity_types:
       - requires_completion_of
       - mandates
       SAR:
-      - mandates_filing_of
-      - defines_deadline_for
+      - name: MANDATES_FILING_OF
+        role: about
+      - name: DEFINES_DEADLINE_FOR
+        role: about
       FRAUD_ALERT:
       - requires_response_to
       - mandates_reporting_of

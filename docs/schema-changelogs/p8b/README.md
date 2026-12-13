@@ -21,3 +21,6 @@ contracts pilots run on private vaults, so they report counts.
 | banking.policy | [banking.policy.md](banking.policy.md) | schema done (part: POLICY_PROVISION); pilot pending |
 | banking.sop_guides | [banking.sop_guides.md](banking.sop_guides.md) | schema done (parts: PROCESS_STEP, ESCALATION_LEVEL); pilot pending |
 | banking.products | [banking.products.md](banking.products.md) | schema done (parts: TERMS_CLAUSE, FEE); pilot pending |
+| banking.communications | [banking.communications.md](banking.communications.md) | schema done (roles, admit); pilot pending |
+| banking.organization | [banking.organization.md](banking.organization.md) | no contract issues; admit only |
+| banking.reference | [banking.reference.md](banking.reference.md) | schema done (roles, admit); pilot pending |
