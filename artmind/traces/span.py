@@ -19,11 +19,13 @@ from contextlib import contextmanager
 import click
 from rich_click import RichGroup
 
+from artmind._entry import _trace_origin as _env_trace_origin
 from artmind._entry import _trace_id as _env_trace_id
 from artmind.traces import evidence
 
 _UNSET = object()
 _override: contextvars.ContextVar = contextvars.ContextVar("artmind_trace_override", default=_UNSET)
+_origin_override: contextvars.ContextVar = contextvars.ContextVar("artmind_trace_origin", default=_UNSET)
 _active: contextvars.ContextVar = contextvars.ContextVar("artmind_trace_span", default=None)
 
 
@@ -36,12 +38,23 @@ def current_trace_id() -> str | None:
     return _env_trace_id()
 
 
+def current_trace_origin() -> str | None:
+    """The vault whose turn the trace id belongs to, when a federated sub-agent
+    says so (`ARTMIND_TRACE_ORIGIN`); the same override rule as the id."""
+    value = _origin_override.get()
+    if value is not _UNSET:
+        return value
+    return _env_trace_origin()
+
+
 @contextmanager
-def trace_override(trace_id: str | None):
+def trace_override(trace_id: str | None, origin: str | None = None):
     token = _override.set(trace_id or None)
+    origin_token = _origin_override.set(origin or None)
     try:
         yield
     finally:
+        _origin_override.reset(origin_token)
         _override.reset(token)
 
 
@@ -114,6 +127,7 @@ class TracedGroup(RichGroup):
                 "span_id": uuid.uuid4().hex, "trace_id": trace_id, "argv": list(tokens),
                 "command": _command_path(self, ctx, tokens), "started_at": time.time(),
                 "summary": None, "params": None, "llm_calls": [],
+                "origin_vault": current_trace_origin(),
             }
             token = _active.set(span)
         except Exception:
@@ -179,6 +193,7 @@ def _record(span: dict, exit_code: int | None) -> None:
                 "evidence": json.dumps(summary["evidence"], default=str),
                 "started_at": span["started_at"], "payload_chars": span.get("payload_chars"),
                 "shown_chars": span.get("shown_chars"), "handle": span.get("handle"),
+                "origin_vault": span.get("origin_vault"),
             },
             span["llm_calls"],
         )

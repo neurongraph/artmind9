@@ -516,6 +516,9 @@ def _create_schema(cursor: sqlite3.Cursor) -> None:
         cursor.execute("ALTER TABLE trace_turns ADD COLUMN turn_index INTEGER")
     if "contract" not in existing:
         cursor.execute("ALTER TABLE trace_turns ADD COLUMN contract TEXT NOT NULL DEFAULT 'classic'")
+    if "origin_vault" not in existing:
+        # A federated stub turn (source 'federated'): the vault whose turn it belongs to.
+        cursor.execute("ALTER TABLE trace_turns ADD COLUMN origin_vault TEXT")
     run_cols = {row[1] for row in cursor.execute("PRAGMA table_info(benchmark_runs)")}
     if "contract" not in run_cols:
         cursor.execute("ALTER TABLE benchmark_runs ADD COLUMN contract TEXT NOT NULL DEFAULT 'classic'")

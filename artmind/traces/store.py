@@ -135,11 +135,27 @@ def insert_events(trace_id: str, events: list[dict]) -> None:
         conn.close()
 
 
+#: `trace_turns.source` and `status` of a turn this vault never ran: a span arrived
+#: under a trace id another vault's admin console opened (a federated sub-agent,
+#: spec 2026-12-12-federated-vault-query-design.md §7). Not `done`, so triage,
+#: stats and misses, which read finished turns, leave it out.
+FEDERATED = "federated"
+
+
 def insert_span(span: dict, llm_calls: list[dict]) -> None:
-    """One span row plus the LLM calls made inside it, in one transaction."""
+    """One span row plus the LLM calls made inside it, in one transaction.
+
+    A trace id with no turn here gets a stub turn first (`FEDERATED`), so the
+    span is listed by `traces list` and `traces show` in this vault too."""
     now = time.time()
     conn = _connect()
     try:
+        if conn.execute("SELECT 1 FROM trace_turns WHERE trace_id = ?", (span["trace_id"],)).fetchone() is None:
+            conn.execute(
+                "INSERT INTO trace_turns (trace_id, source, question, status, started_at, origin_vault)"
+                " VALUES (?, ?, '', ?, ?, ?)",
+                (span["trace_id"], FEDERATED, FEDERATED, span["started_at"], span.get("origin_vault")),
+            )
         conn.execute(
             "INSERT INTO trace_spans (span_id, trace_id, command, args, exit_code, duration_ms, rows,"
             " rows_total, truncated, evidence, started_at, payload_chars, shown_chars, handle)"

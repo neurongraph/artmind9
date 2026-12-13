@@ -56,6 +56,13 @@ def _task_ended(message: Any) -> str | None:
     return None
 
 
+
+def _vault_dir():
+    """The vault this agent's turns belong to (None outside a vault)."""
+    import paths
+
+    return paths.ARTMIND_VAULT_DIR
+
 class ClaudeSDKBackend:
     def __init__(
         self,
@@ -86,7 +93,7 @@ class ClaudeSDKBackend:
         self._env = env
         self._trace_context = trace_context
         # Created once: a restart rebuilds the client but keeps the bindings.
-        self._trace_binder = SubagentTraceBinder(trace_context) if trace_context else None
+        self._trace_binder = SubagentTraceBinder(trace_context, origin=_vault_dir()) if trace_context else None
         self._session_id: str | None = resume
         self._client = ClaudeSDKClient(
             agent_options(

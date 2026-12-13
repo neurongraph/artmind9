@@ -36,6 +36,10 @@ QUERY_TIMEOUT = 600
 #: cannot travel in its environment).
 TRACE_ID_ENV = "ARTMIND_TRACE_ID"
 TRACE_CONTEXT_ENV = "ARTMIND_TRACE_CONTEXT"
+#: The vault whose admin console opened the trace, set beside ARTMIND_TRACE_ID on a
+#: federated sub-agent's calls (webui/subagent_trace.py): a member vault that has no
+#: turn for the id records a stub naming it (traces/store.FEDERATED).
+TRACE_ORIGIN_ENV = "ARTMIND_TRACE_ORIGIN"
 
 
 def _trace_id() -> str | None:
@@ -53,6 +57,10 @@ def _trace_id() -> str | None:
             return f.read().strip() or None
     except OSError:
         return None
+
+
+def _trace_origin() -> str | None:
+    return os.environ.get(TRACE_ORIGIN_ENV, "").strip() or None
 
 
 def _base_url(port: "int | str | None" = None) -> str:
@@ -124,7 +132,8 @@ def _serve_for_this_vault() -> str | None:
 
 def _proxy(base_url: str, args: list[str]) -> int:
     payload = json.dumps(
-        {"args": args, "trace_id": _trace_id(), "output_budget": os.environ.get("ARTMIND_OUTPUT_BUDGET")}
+        {"args": args, "trace_id": _trace_id(), "trace_origin": _trace_origin(),
+         "output_budget": os.environ.get("ARTMIND_OUTPUT_BUDGET")}
     ).encode()
     request = urllib.request.Request(
         f"{base_url}/query",
