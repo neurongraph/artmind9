@@ -58,6 +58,18 @@ after P1 + P4; its part-specific bits wait for P5.
      teach it the relationship form, or keep the property until it does.
    - `artmind/skills/artmind-curate/references/tables.md:22,25` tells readers to run `domains entities-prompt`;
      fix with P8c, which deletes the command.
+6. **P8b decisions (user, 2026-12-13; plan `2026-12-13-schema-led-extraction-p8b-schemas.md`):**
+   - Part classes only where documents number or title their sections: contracts (TERM), banking.policy
+     (POLICY_PROVISION), banking.sop_guides (PROCESS_STEP), banking.products (TERMS_CLAUSE, FEE).
+     project_governance, sales_collateral and technical_paper keep name classes (a part class is never in
+     call 1, so prose mentions would be lost). risk_governance and reference: pilot first, convert only if
+     it pays.
+   - The packaged journal schema does not take brain01's `narrative_role` on happenings or name classes
+     (happenings' `emotional_significance` / `outcome` / `cause` and the `why` / `about` roles cover it; on
+     a name class it changes per entry). brain01's ` voice` filename date pattern is ported; its
+     `preprocess:` binding stays vault-only.
+   - Pilots: kgx_bank_d, kgx_brain_a, kgx_story_sales (public `test/data/docs` files may be copied in);
+     contracts on the private contracts vault by dry run only, counts only.
 
 ## Undated occasion twins: decisions (user, 2026-12-12)
 
