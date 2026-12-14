@@ -119,6 +119,89 @@ async function cpLoadTables() {
   } catch (err) { body.replaceChildren(el("p", "dash-note", `Failed to load: ${err.message}`)); }
 }
 
+// ── staged changes (shared by the vocabulary, tables and mart panes) ─────────────────────
+// Decisions are staged, not sent. The panel lists them (each can be taken back); one
+// "Preview and apply" asks the server for a dry run of the whole set, shows what it would do and
+// what it would skip, and only then writes it, as one batch.
+//   cfg.path    batch endpoint            cfg.body()   request fields besides ops/dry_run
+//   cfg.done    async (res) -> message, reloads the list after a write
+//   cfg.result  () -> element that shows the message after the reload (looked up late)
+function cpChangeSet(cfg) {
+  const items = new Map();           // key -> {op, text}
+  const listeners = [];
+  const node = el("div", "curate-changes");
+  node.hidden = true;
+  const cs = {
+    node, items,
+    has: (k) => items.has(k),
+    get: (k) => items.get(k),
+    onChange: (fn) => listeners.push(fn),
+    stage(key, op, text) { items.set(key, { op, text }); changed(); },
+    unstage(key) { items.delete(key); changed(); },
+    clear() { items.clear(); changed(); },
+  };
+  const kindOf = (op) => (op.kind ? `${op.kind} ${op.action || ""}`.trim() : op.action);
+  function changed() { render(); for (const fn of listeners) fn(); }
+  function render() {
+    node.replaceChildren();
+    if (!items.size) { node.hidden = true; return; }
+    node.hidden = false;
+    const counts = {};
+    for (const { op } of items.values()) counts[kindOf(op)] = (counts[kindOf(op)] || 0) + 1;
+    node.appendChild(el("strong", null, `${items.size} staged change${items.size === 1 ? "" : "s"}: ` +
+      Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ")));
+    const list = el("ul", "curate-change-list");
+    for (const [key, { text }] of items) {
+      const li = el("li");
+      li.append(el("span", null, `${text} `), cpBtn("Undo", () => cs.unstage(key)));
+      list.appendChild(li);
+    }
+    node.appendChild(list);
+    const row = el("div", "curate-bar");
+    const status = el("span", "dash-note");
+    const apply = el("button", "btn-primary", "Preview and apply…");
+    apply.type = "button";
+    apply.addEventListener("click", () => applyAll(apply, status));
+    row.append(apply, cpBtn("Discard all", () => cs.clear()), status);
+    node.appendChild(row);
+  }
+  async function applyAll(apply, status) {
+    const ops = [...items.values()].map((x) => x.op);
+    apply.disabled = true; status.textContent = "Checking…";
+    try {
+      const dry = await curPost(cfg.path, { ...cfg.body(), ops, dry_run: true });
+      const refused = dry.refused || [];
+      const okCount = ops.length - refused.length;
+      const box = el("div", "curate-confirm");
+      box.appendChild(el("p", null, `${(dry.effect && dry.effect.summary) || `${okCount} change(s)`}.` +
+        (refused.length ? ` ${refused.length} will be skipped:` : "")));
+      if (refused.length) {
+        const ul = el("ul");
+        for (const f of refused) ul.appendChild(el("li", "dash-note", `${f.action || ""} ${f.id || ""}: ${f.error}`));
+        box.appendChild(ul);
+      }
+      const go = el("button", "btn-primary", `Apply ${okCount}`);
+      go.type = "button";
+      go.addEventListener("click", async () => {
+        go.disabled = true; status.textContent = "Applying…";
+        try {
+          const res = await curPost(cfg.path, { ...cfg.body(), ops, dry_run: false });
+          items.clear();
+          const said = await cfg.done(res);
+          const failed = [...(res.refused || []), ...(res.results || []).filter((r) => r.ok === false)];
+          const m = cfg.result && cfg.result();
+          if (m) m.textContent = `${said || "Done."}` + (failed.length ? ` ${failed.length} failed: ${failed[0].error || ""}` : "");
+          changed();
+        } catch (err) { status.textContent = `Failed: ${err.message}`; go.disabled = false; }
+      });
+      box.append(go, cpBtn("Cancel", () => { box.remove(); apply.disabled = false; status.textContent = ""; }));
+      node.appendChild(box);
+      status.textContent = "";
+    } catch (err) { status.textContent = `Preview failed: ${err.message}`; apply.disabled = false; }
+  }
+  return cs;
+}
+
 // One table per structured table: a row per column with its proposed mapping, bridge role and
 // description. Rows are selectable; one bulk action = one preview, one Confirm, one batch call.
 function cpTd(content, cls) {
@@ -142,37 +225,47 @@ function cpTableNode(t) {
     column: c, maps: maps.get(c) || [], bridge: bridges.get(c) || null,
     sample: (t.samples[c] || []).slice(0, 6).join(", "), described: d.columns[c] || "",
   }));
+  const rowOf = new Map(rows.map((r) => [r.column, r]));
   const picked = new Set();
   const state = { filter: "pending" };
   const status = el("span", "dash-note");
-  const tbody = el("tbody");
+  const note = el("div", "dash-note");
   const boxes = [];
   const descInputs = new Map();
 
-  const bulkOps = (action) => {
-    const ops = [];
-    for (const r of rows) {
-      if (!picked.has(r.column)) continue;
-      if (action === "confirm") {
-        for (const m of r.maps) ops.push({ kind: "mapping", action: "confirm", column: r.column, entity_class: m.entity_class });
-        if (r.bridge) ops.push({ kind: "bridge", action: "confirm", column: r.column });
-      } else if (action === "clear") {
-        if (r.maps.length) ops.push({ kind: "mapping", action: "clear", column: r.column });
-        if (r.bridge) ops.push({ kind: "bridge", action: "clear", column: r.column });
-      }
+  // Staged changes (cpChangeSet): a mapping / bridge decision and a description edit per column.
+  const cs = cpChangeSet({
+    path: `${base}/batch`,
+    body: () => ({ ...common }),
+    done: async () => { await cpLoadTables(); return `Applied to ${t.table}.`; },
+    result: () => null,
+  });
+  const keyMap = (c) => `${c}|mapping`, keyBridge = (c) => `${c}|bridge`, keyDesc = (c) => `${c}|describe`;
+  const stageMap = (r, action, cls) => {
+    if (action === "confirm") {
+      // confirming a column confirms each class proposed for it, and its bridge role
+      for (const m of r.maps) cs.stage(`${keyMap(r.column)}|${m.entity_class}`, { kind: "mapping", action: "confirm", column: r.column, entity_class: m.entity_class }, `Confirm “${r.column}” as ${m.entity_class}`);
+      if (r.bridge) cs.stage(keyBridge(r.column), { kind: "bridge", action: "confirm", column: r.column }, `Confirm “${r.column}” as a bridge column`);
+    } else if (action === "clear") {
+      for (const k of [...cs.items.keys()]) if (k.startsWith(`${keyMap(r.column)}|`)) cs.unstage(k);
+      if (r.maps.length) cs.stage(keyMap(r.column), { kind: "mapping", action: "clear", column: r.column }, `Clear the proposed class of “${r.column}”`);
+      if (r.bridge) cs.stage(keyBridge(r.column), { kind: "bridge", action: "clear", column: r.column }, `Clear the bridge role of “${r.column}”`);
+    } else if (action === "set") {
+      for (const k of [...cs.items.keys()]) if (k.startsWith(`${keyMap(r.column)}|`)) cs.unstage(k);
+      cs.stage(keyMap(r.column), { kind: "mapping", action: "set", column: r.column, entity_class: cls }, `Set “${r.column}” to ${cls}`);
     }
-    return ops;
   };
-  const run = (ops, label, preview) => {
-    if (!ops.length) { status.textContent = "Nothing to do for the selected rows."; return; }
-    status.textContent = "";
-    (preview ? cpWrite : cpApply)(`${base}/batch`, { ...common, ops }, label, cpLoadTables);
+  const stageBulk = (action, cls) => {
+    const sel = rows.filter((r) => picked.has(r.column));
+    if (!sel.length) { status.textContent = "Select some rows first."; return; }
+    for (const r of sel) stageMap(r, action, cls);
+    picked.clear(); refresh();
   };
 
   const refresh = () => {
     status.textContent = `${picked.size} selected`;
     for (const b of boxes) b.box.checked = picked.has(b.column);
-    master.checked = boxes.length > 0 && boxes.every((b) => !b.tr.hidden ? picked.has(b.column) : true) && picked.size > 0;
+    master.checked = boxes.length > 0 && picked.size > 0 && boxes.every((b) => b.tr.hidden || picked.has(b.column));
   };
   const master = el("input"); master.type = "checkbox"; master.title = "select every row shown";
   master.addEventListener("change", () => {
@@ -185,12 +278,15 @@ function cpTableNode(t) {
   hr.appendChild(cpTd(master));
   for (const h of ["Column", "Proposed class", "Conf.", "Bridge", "Sample values", "Description for text2sql"]) hr.appendChild(el("th", null, h));
   head.appendChild(hr);
+  const tbody = el("tbody");
   for (const r of rows) {
     const tr = el("tr");
     const box = el("input"); box.type = "checkbox";
     box.addEventListener("change", () => { if (box.checked) picked.add(r.column); else picked.delete(r.column); refresh(); });
     tr.appendChild(cpTd(box));
-    tr.appendChild(cpTd(r.column, "curate-col"));
+    const badge = el("span", "curate-badge"); badge.hidden = true;
+    const colCell = cpTd(r.column, "curate-col"); colCell.append(document.createTextNode(" "), badge);
+    tr.appendChild(colCell);
     tr.appendChild(cpTd(r.maps.map((m) => m.entity_class).join(", ") || "—"));
     tr.appendChild(cpTd(r.maps.map((m) => (m.confidence != null ? Number(m.confidence).toFixed(1) : "")).join(", ")));
     tr.appendChild(cpTd(r.bridge ? `proposed${r.bridge.confidence != null ? " " + Number(r.bridge.confidence).toFixed(2) : ""}` : "—"));
@@ -198,14 +294,26 @@ function cpTableNode(t) {
     sampleTd.title = (t.samples[r.column] || []).join(", ");
     tr.appendChild(sampleTd);
     const inp = el("input"); inp.type = "text"; inp.value = r.described; inp.placeholder = "what this column means";
-    inp.addEventListener("input", () => { tr.classList.toggle("curate-dirty", inp.value.trim() !== r.described); });
-    descInputs.set(r.column, { inp, original: r.described });
+    // an edited description is staged as you type; putting the old text back takes it out again
+    inp.addEventListener("input", () => {
+      if (inp.value.trim() !== r.described) cs.stage(keyDesc(r.column), { kind: "describe", column: r.column, text: inp.value }, `Describe “${r.column}”: ${inp.value.trim().slice(0, 60)}${inp.value.trim().length > 60 ? "…" : ""}`);
+      else cs.unstage(keyDesc(r.column));
+    });
+    descInputs.set(r.column, inp);
     tr.appendChild(cpTd(inp));
     tr.dataset.pending = r.maps.length || r.bridge ? "1" : "";
     tbody.appendChild(tr);
-    boxes.push({ column: r.column, box, tr });
+    boxes.push({ column: r.column, box, tr, badge });
   }
   table.append(head, tbody);
+  cs.onChange(() => {
+    for (const b of boxes) {
+      const kinds = [...cs.items.keys()].filter((k) => k.startsWith(`${b.column}|`)).map((k) => cs.get(k).op.action || cs.get(k).op.kind);
+      b.tr.classList.toggle("curate-dirty", kinds.length > 0);
+      b.badge.hidden = kinds.length === 0;
+      b.badge.textContent = [...new Set(kinds)].join(", ");
+    }
+  });
 
   const applyFilter = () => {
     for (const b of boxes) b.tr.hidden = state.filter === "pending" && !b.tr.dataset.pending;
@@ -220,10 +328,10 @@ function cpTableNode(t) {
   bar.append(
     el("label", null, "Show "), filter,
     sel("Select all shown", () => true),
-    sel("Select high confidence (≥ 0.8)", (b) => rows.find((r) => r.column === b.column).maps.some((m) => (m.confidence || 0) >= 0.8)),
+    sel("Select high confidence (≥ 0.8)", (b) => rowOf.get(b.column).maps.some((m) => (m.confidence || 0) >= 0.8)),
     cpBtn("Clear selection", () => { picked.clear(); refresh(); }),
-    cpBtn("Confirm selected", () => run(bulkOps("confirm"), "confirm selected")),
-    cpBtn("Preview clearing selected…", () => run(bulkOps("clear"), "clear selected", true)),
+    cpBtn("Confirm selected", () => stageBulk("confirm")),
+    cpBtn("Clear selected", () => stageBulk("clear")),
     status,
   );
 
@@ -234,25 +342,23 @@ function cpTableNode(t) {
     cpBtn("Set class on selected", () => {
       const c = classes.value.trim();
       if (!c) { status.textContent = "Type an entity class first."; return; }
-      run(rows.filter((r) => picked.has(r.column)).map((r) => ({ kind: "mapping", action: "set", column: r.column, entity_class: c })), `set ${c}`);
-    }),
-    cpBtn("Save changed descriptions", () => {
-      const ops = [];
-      for (const [column, { inp, original }] of descInputs) if (inp.value.trim() !== original) ops.push({ kind: "describe", column, text: inp.value });
-      if (!ops.length) { status.textContent = "No description was changed."; return; }
-      run(ops, "save descriptions");
+      stageBulk("set", c);
     }),
   );
 
+  // the table's own description is a describe op without a column, staged like the rest
   const tableDesc = el("input"); tableDesc.type = "text"; tableDesc.size = 60; tableDesc.value = d.description || "";
   tableDesc.placeholder = "what this table is: one row per what";
+  tableDesc.addEventListener("input", () => {
+    if (tableDesc.value.trim() !== (d.description || "")) cs.stage("__table|describe", { kind: "describe", column: null, text: tableDesc.value }, `Describe the table: ${tableDesc.value.trim().slice(0, 60)}`);
+    else cs.unstage("__table|describe");
+  });
   const tableRow = el("div", "dash-form curate-bar");
-  tableRow.append(el("span", "dash-note", "Table description:"), tableDesc,
-    cpBtn("Save", () => cpApply(`${base}/describe`, { ...common, column: null, text: tableDesc.value }, `Saved the description of ${t.table}.`, cpLoadTables)));
+  tableRow.append(el("span", "dash-note", "Table description:"), tableDesc);
 
   const scroll = el("div", "curate-scroll");
   scroll.appendChild(table);
-  det.append(bar, scroll, setBar, tableRow);
+  det.append(bar, setBar, note, cs.node, scroll, tableRow);
   if (!t.grain_confirmed) {
     const foot = el("div", "dash-form curate-bar");
     const grain = el("select");
@@ -411,6 +517,9 @@ function cpMartPager(d, reload) {
 }
 
 let cpMartVocab = {};
+let cpMartCs = null;               // staged decisions; outlives paging and filters, not a domain change
+let cpMartRows = new Map();        // proposal id -> row, for every page seen (names in the staged list)
+let cpMartPaint = () => {};        // repaints the badges of the rows on screen
 
 // Whole pane: coverage strip (mart status, reads the graph), toolbar, list.
 async function cpLoadMart() {
@@ -425,7 +534,15 @@ async function cpLoadMart() {
     holder.id = "curate-mart-list";
     const msg = el("p", "dash-note");
     msg.id = "curate-mart-msg";
-    body.replaceChildren(cpMartSummary(d.status), cpMartToolbar(d, cpReloadMartList), msg, holder,
+    cpMartRows = new Map();
+    cpMartCs = cpChangeSet({
+      path: "/api/curate/mart/batch",
+      body: () => ({ domain: curDomainEl.value }),
+      done: async (res) => { await cpReloadMartList(); return `Applied ${(res.done || []).length}. Rebuild the mart to see it in the tables.`; },
+      result: () => document.getElementById("curate-mart-msg"),
+    });
+    cpMartCs.onChange(() => cpMartPaint());
+    body.replaceChildren(cpMartSummary(d.status), cpMartToolbar(d, cpReloadMartList), msg, cpMartCs.node, holder,
       cpBtn("Rebuild mart…", () => cpWrite("/api/curate/mart/build", { domain: curDomainEl.value }, "rebuild", cpLoadMart)));
     if (d.rows.length === 0 && cpMart.offset > 0) { cpMart.offset = 0; return cpReloadMartList(); }
     cpMartRender(holder, d);
@@ -460,17 +577,23 @@ function cpMartRender(holder, d) {
     return;
   }
   const vocab = (d.vocabulary && d.vocabulary.values) || {};
-  const picked = new Set();
+  const picked = new Set();          // ticked on this page; cleared on a page change, staged changes are not
   const edits = new Map();           // proposal id -> {level: value} for rows the user changed
-  const rowsById = new Map(d.rows.map((r) => [r.id, r]));
+  for (const r of d.rows) cpMartRows.set(r.id, r);
   const boxes = [];
   const status = el("span", "dash-note");
   const master = el("input"); master.type = "checkbox"; master.title = "select every row on this page";
 
-  const opFor = (action, r) => {
+  const nameOf = (r) => `${cpMartName(r.member_key || "").name} (${r.dimension})`;
+  // Staging one row: accepting carries the levels the user corrected; rejecting keeps the record.
+  const stageRow = (action, r) => {
     const op = { action, id: r.id };
-    if (action === "accept" && edits.has(r.id)) op.levels = { ...r.levels, ...edits.get(r.id) };
-    return op;
+    let text = `${action === "accept" ? "Accept" : "Reject"} “${nameOf(r)}”`;
+    if (action === "accept" && edits.has(r.id)) {
+      op.levels = { ...r.levels, ...edits.get(r.id) };
+      text += ` with ${Object.entries(edits.get(r.id)).map(([k, v]) => `${k}=${v || "—"}`).join(", ")}`;
+    }
+    cpMartCs.stage(r.id, op, text);
   };
   const refresh = () => {
     status.textContent = `${picked.size} selected`;
@@ -478,24 +601,21 @@ function cpMartRender(holder, d) {
     master.checked = picked.size > 0 && picked.size === boxes.length;
     accept.disabled = reject.disabled = picked.size === 0;
   };
-  // One click applies (reject keeps its record, so it is undone by accepting); the result shows
-  // above the list, where the user is looking, not in the shared panel at the page bottom.
-  const batch = async (ops, verb) => {
-    const msg = document.getElementById("curate-mart-msg");
-    if (msg) msg.textContent = "Working…";
-    try {
-      const res = await curPost("/api/curate/mart/batch", { domain: curDomainEl.value, ops, dry_run: false });
-      const n = (res.done || []).length;
-      await cpReloadMartList();
-      const m = document.getElementById("curate-mart-msg");
-      if (m) m.textContent = `${verb} ${n}. Rebuild the mart to see it in the tables.`;
-    } catch (err) {
-      const m = document.getElementById("curate-mart-msg");
-      if (m) m.textContent = `Failed: ${err.message}`;
+  const stageSelected = (action) => {
+    for (const id of picked) stageRow(action, cpMartRows.get(id));
+    picked.clear(); refresh();
+  };
+  cpMartPaint = () => {
+    for (const b of boxes) {
+      const it = cpMartCs.get(b.id);
+      b.tr.classList.toggle("curate-dirty", !!it);
+      b.badge.hidden = !it;
+      b.badge.textContent = it ? it.op.action : "";
+      b.tr.classList.toggle("curate-staged-reject", !!it && it.op.action === "reject");
     }
   };
-  const accept = cpBtn("Accept selected", () => batch([...picked].map((id) => opFor("accept", rowsById.get(id))), "Accepted"));
-  const reject = cpBtn("Reject selected", () => batch([...picked].map((id) => opFor("reject", rowsById.get(id))), "Rejected"));
+  const accept = cpBtn("Accept selected", () => stageSelected("accept"));
+  const reject = cpBtn("Reject selected", () => stageSelected("reject"));
   master.addEventListener("change", () => {
     for (const b of boxes) { if (master.checked) picked.add(b.id); else picked.delete(b.id); }
     refresh();
@@ -516,10 +636,12 @@ function cpMartRender(holder, d) {
     const tr = el("tr");
     const box = el("input"); box.type = "checkbox";
     box.addEventListener("change", () => { if (box.checked) picked.add(r.id); else picked.delete(r.id); refresh(); });
-    boxes.push({ id: r.id, box });
+    const badge = el("span", "curate-badge"); badge.hidden = true;
+    boxes.push({ id: r.id, box, tr, badge });
     const who = cpMartName(r.member_key || "");
     const name = cpTd(el("span", null, who.name), "curate-col");
     name.title = r.member_key;
+    name.append(document.createTextNode(" "), badge);
     tr.append(cpTd(box), name, cpTd(el("span", "curate-badge", r.dimension)));
     const levels = el("div", "curate-levels");
     for (const lv of CP_MART_LEVELS[r.dimension] || Object.keys(r.levels || {})) {
@@ -537,7 +659,7 @@ function cpMartRender(holder, d) {
         const e = edits.get(r.id) || {};
         e[lv] = input.value;
         edits.set(r.id, e);
-        tr.classList.add("curate-dirty");
+        stageRow("accept", r);
       });
       const cell = el("label", "curate-level");
       cell.appendChild(el("span", null, lv));
@@ -547,7 +669,7 @@ function cpMartRender(holder, d) {
     tr.appendChild(cpTd(levels));
     tr.appendChild(cpTd(Number(r.confidence || 0).toFixed(2), "curate-conf"));
     const one = el("div", "curate-bar");
-    one.append(cpBtn("Accept", () => batch([opFor("accept", r)], "Accepted")), cpBtn("Reject", () => batch([opFor("reject", r)], "Rejected")));
+    one.append(cpBtn("Accept", () => stageRow("accept", r)), cpBtn("Reject", () => stageRow("reject", r)));
     tr.appendChild(cpTd(one));
     tbody.appendChild(tr);
   }
@@ -557,6 +679,7 @@ function cpMartRender(holder, d) {
   holder.appendChild(scroll);
   holder.appendChild(cpMartPager(d, cpReloadMartList));
   refresh();
+  cpMartPaint();
 }
 
 // ── vocabulary ───────────────────────────────────────────────────────
@@ -613,92 +736,38 @@ async function cpLoadVocabulary() {
     const bar = el("div", "curate-bar");
     bar.append(cpBtn("Propose names…", () => cpVocabPropose(domain, msg)));
 
-    // Decisions are staged, not sent: a row gets a pending change, the Changes panel lists them
-    // (each can be taken back), and one Apply previews and writes the whole set as a single batch.
-    const staged = new Map();          // entry id -> op
+    // Decisions are staged (see cpChangeSet): the row gets a badge, the panel lists the change.
     const rowsById = new Map(d.rows.map((r) => [r.id, r]));
     const picked = new Set();
     const rowEls = [];
-    const changes = el("div", "curate-changes");
-    const reload = () => cpLoadVocabulary();
-    const opText = (op) => {
-      const r = rowsById.get(op.id); const who = r ? r.name : op.id;
-      if (op.action === "accept") return `Accept “${who}”` + (op.aliases && op.aliases.length ? ` (+ ${op.aliases.join(", ")})` : "");
-      if (op.action === "reject") return `Reject “${who}”`;
-      if (op.action === "rename") return `Rename “${who}” → “${op.name}”`;
-      if (op.action === "merge") { const k = rowsById.get(op.id); return `Merge “${(rowsById.get(op.drop_id) || {}).name || op.drop_id}” into “${k ? k.name : op.id}”`; }
-      return `Split alias “${op.alias}” off “${who}”`;
-    };
+    const nameOf = (id) => (rowsById.get(id) || {}).name || id;
+    const cs = cpChangeSet({
+      path: "/api/curate/vocabulary/batch",
+      body: () => ({ domain }),
+      done: async (res) => { await cpLoadVocabulary(); return `Done. ${(res.effect && res.effect.summary) || ""}`; },
+      result: () => document.getElementById("curate-vocabulary-msg"),
+    });
+    const changes = cs.node;
     const stage = (op) => {
       // one change per entry; a merge also claims the entry it folds away
-      staged.set(op.action === "merge" ? op.drop_id : op.id, op);
-      if (op.action === "merge") staged.delete(op.id);
-      renderChanges();
+      const key = op.action === "merge" ? op.drop_id : op.id;
+      const text = op.action === "accept" ? `Accept “${nameOf(op.id)}”` + (op.aliases && op.aliases.length ? ` (+ ${op.aliases.join(", ")})` : "")
+        : op.action === "reject" ? `Reject “${nameOf(op.id)}”`
+        : op.action === "rename" ? `Rename “${nameOf(op.id)}” → “${op.name}”`
+        : op.action === "merge" ? `Merge “${nameOf(op.drop_id)}” into “${nameOf(op.id)}”`
+        : `Split alias “${op.alias}” off “${nameOf(op.id)}”`;
+      if (op.action === "merge") cs.unstage(op.id);
+      cs.stage(key, op, text);
     };
-    const unstage = (key) => { staged.delete(key); renderChanges(); };
-    const renderChanges = () => {
+    cs.onChange(() => {
       for (const x of rowEls) {
-        const op = staged.get(x.r.id);
-        x.tr.classList.toggle("curate-dirty", !!op);
-        x.badge.textContent = op ? op.action : "";
-        x.badge.hidden = !op;
-        x.tr.classList.toggle("curate-staged-reject", !!op && op.action === "reject");
+        const it = cs.get(x.r.id);
+        x.tr.classList.toggle("curate-dirty", !!it);
+        x.badge.textContent = it ? it.op.action : "";
+        x.badge.hidden = !it;
+        x.tr.classList.toggle("curate-staged-reject", !!it && it.op.action === "reject");
       }
-      changes.replaceChildren();
-      const ops = [...staged.entries()];
-      if (!ops.length) { changes.hidden = true; refreshPicked(); return; }
-      changes.hidden = false;
-      const counts = {};
-      for (const [, op] of ops) counts[op.action] = (counts[op.action] || 0) + 1;
-      changes.appendChild(el("strong", null, `${ops.length} staged change${ops.length === 1 ? "" : "s"}: ` +
-        Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ")));
-      const list = el("ul", "curate-change-list");
-      for (const [key, op] of ops) {
-        const li = el("li");
-        li.append(el("span", null, opText(op) + " "), cpBtn("Undo", () => unstage(key)));
-        list.appendChild(li);
-      }
-      changes.appendChild(list);
-      const row = el("div", "curate-bar");
-      const status = el("span", "dash-note");
-      const apply = el("button", "btn-primary", "Preview and apply…");
-      apply.type = "button";
-      apply.addEventListener("click", () => applyAll(ops.map(([, op]) => op), apply, status));
-      row.append(apply, cpBtn("Discard all", () => { staged.clear(); renderChanges(); }), status);
-      changes.appendChild(row);
-      refreshPicked();
-    };
-    const applyAll = async (ops, apply, status) => {
-      const path = "/api/curate/vocabulary/batch";
-      apply.disabled = true; status.textContent = "Checking…";
-      try {
-        const dry = await curPost(path, { domain, ops, dry_run: true });
-        const refused = dry.refused || [];
-        const okCount = ops.length - refused.length;
-        const said = (dry.effect && dry.effect.summary) || `${okCount} decision(s)`;
-        const box = el("div", "curate-confirm");
-        box.appendChild(el("p", null, `${said}.` + (refused.length ? ` ${refused.length} will be skipped:` : "")));
-        if (refused.length) {
-          const ul = el("ul");
-          for (const f of refused) ul.appendChild(el("li", "dash-note", `${f.action} ${f.id}: ${f.error}`));
-          box.appendChild(ul);
-        }
-        const go = el("button", "btn-primary", `Apply ${okCount}`);
-        go.type = "button";
-        go.addEventListener("click", async () => {
-          go.disabled = true; status.textContent = "Applying… (the staged documents are rekeyed too)";
-          try {
-            const res = await curPost(path, { domain, ops, dry_run: false });
-            await reload();
-            const m = document.getElementById("curate-vocabulary-msg");
-            if (m) m.textContent = `Done. ${(res.effect && res.effect.summary) || ""}` + ((res.refused || []).length ? ` ${(res.refused || []).length} skipped.` : "");
-          } catch (err) { status.textContent = `Failed: ${err.message}`; go.disabled = false; }
-        });
-        box.append(go, cpBtn("Cancel", () => { box.remove(); apply.disabled = false; status.textContent = ""; }));
-        changes.appendChild(box);
-        status.textContent = "";
-      } catch (err) { status.textContent = `Preview failed: ${err.message}`; apply.disabled = false; }
-    };
+    });
 
     // ── selection (bulk accept / reject of the ticked rows) ──
     const master = el("input"); master.type = "checkbox"; master.title = "select every row shown";
