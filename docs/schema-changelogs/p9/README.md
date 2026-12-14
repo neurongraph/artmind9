@@ -85,6 +85,46 @@ differently (see Findings), so each side scored its own sample.
 
 v1 has no saved views; nothing to compare.
 
+### Graph shape
+
+Read-only Cypher over both graphs, 2026-12-14. "Edges" are `RELATES_TO` between entities.
+
+| | v1 | v2 |
+|---|---|---|
+| Documents | 58 | 63 |
+| Chunks | 1,406 | 122 |
+| Entities | 6,753 | 3,030 |
+| Entity edges | 11,676 | 3,364 |
+| Entities per document (median / max) | 110 / 400 | 36 / 262 |
+| Edges per entity (median / p90 / max) | 2 / 7 / 126 | 1 / 5 / 54 |
+| Observations per entity (mean / max) | 1.42 / 42 | 1.39 / 17 |
+| Entities in 2+ documents | 489 | 447 |
+| Isolated entities | 311 | 379 |
+| Largest connected component | 1,564 (23 %) | 952 (31 %) |
+| Classes in use | 67 | 66 |
+| Relationship types in use | 413 | 224 |
+| `SAME_AS` edges | 24 | 0 |
+
+- **Fewer entities, same cross-document core.** v2 has 45 % of v1's entities, but entities seen in
+  more than one document fall only from 489 to 447. The loss is mostly single-document detail.
+- **Part lists replace containment edges.** 1,233 of v2's 3,364 edges (37 %) are structural
+  `HAS_MEMBER` from part lists (provision → provision 960, step → step 235). v1 wrote
+  `CONTAINS` (policy → provision 712) and `FOLLOWED_BY` (step → step 361) instead. Without
+  `HAS_MEMBER`, 1,754 v2 entities (58 %) have no relationship: 1,188 `POLICY_PROVISION`,
+  332 `PROCESS_STEP`.
+- **Class mix narrowed.** `POLICY_PROVISION` is 47 % of v2 entities (1,423; v1 756, 11 %). Classes
+  v1 filled widely shrank: `BUSINESS_RULE`, `COMPLIANCE_OBLIGATION`, `BANKING_CONCEPT`,
+  `DECISION_POINT`, `ACTION_ITEM`, `TEMPLATE_VARIABLE`. New in the top classes: `FEE`,
+  `TERMS_CLAUSE`, `ESCALATION_LEVEL`, `AML_SCREENING`, `KYC_VERIFICATION`.
+- **Sharper relationship types.** v1's top types were `CONTAINS` (1,253) and `RELATED_TO` (826);
+  v2 has `RELATED_TO` 37 and specific types (`EXECUTED_BY`, `APPROVED_BY`, `IMPLEMENTS`,
+  `CHARGED_ON`, `ESCALATED_TO`).
+- **Identity moved to the vocabulary.** v1's `SAME_AS` edges became accepted vocabulary entries at
+  carry-over, so v2 links names at extraction and has no `SAME_AS` edges.
+- **Reading.** v2 trades breadth for precision. The provisions and steps with only part-list
+  membership are its thinnest area and fit the lower claim recall above; a candidate for the
+  improvement work after the brain01 results.
+
 ### Findings and fixes
 
 - **Chunking differs.** v1: 1,530 chunks, median 337 characters. v2: 122 chunks, median 6,711
