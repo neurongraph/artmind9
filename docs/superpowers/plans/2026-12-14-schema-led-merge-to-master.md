@@ -1,6 +1,7 @@
 # Schema-led extraction: merge to master — plan
 
 Status 2026-12-14: proposed, not approved. Nothing is merged.
+User decision 2026-12-14: merge `origin/master` into the branch only after P9 ends (step 1 waits).
 
 ## Where things stand
 
