@@ -43,3 +43,20 @@ entity. `test_shipped_schema_identity.py` lists the two new classes as occasions
 
 0 for all 9 banking schemas, before and after. Whether recall rises is measured by re-extracting the five
 test documents and re-running `extraction check` (not done here).
+
+
+## Recall re-test (2026-12-14)
+
+The same five public documents (pricing guide, open-banking outcome note, product training manual,
+interest-rate schedule, change-of-address SOP), re-extracted in a scratch copy at the current chunk
+size (7500, 12 chunks) with these schemas; same vocabulary, writer and judge:
+
+| Schemas | claims | roles | dates | observations |
+|---|---|---|---|---|
+| before (P8b) | 0.54 | 0.54 | 0.32 | 412 |
+| after (this change) | 0.58 | 0.67 | 0.63 | 284 |
+
+New-class observations: DOCUMENT_VERSION 20, MILESTONE 13, MARKET_COMPARISON 6, DOCUMENT_OWNER 10.
+Dates nearly double and roles rise 13 points. Claims rise only 4 points, and total observations fall
+from 412 to 284: what the new classes displaced is not yet examined. Not yet applied to
+banking_corpus-v2 (a vault's schemas are its own files: `artmind init --force --schema NAME`).
