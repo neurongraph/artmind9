@@ -53,3 +53,24 @@ def test_ops_from_a_file(voc_home, tmp_path):
     p.write_text(json.dumps([{"action": "reject", "id": "v-a"}]))
     run("batch", "--domain", "journal", "--ops", f"@{p}")
     assert entries(f)["v-a"]["status"] == "rejected"
+
+
+def test_merge_target_may_be_named_and_may_be_accepted(voc_home):
+    k = {**C, "status": "accepted"}
+    f = seed(voc_home, A, k)
+    ops = json.dumps([{"action": "merge", "id": "mara", "drop_id": "v-a"}])
+    run("batch", "--domain", "journal", "--ops", ops)
+    assert "v-a" not in entries(f) and "Mara Quill" in entries(f)["v-c"]["aliases"]
+
+
+def test_an_ambiguous_merge_name_is_refused(voc_home):
+    f = seed(voc_home, A, C, {**C, "id": "v-d", "class": "ORGANIZATION"})
+    ops = json.dumps([{"action": "merge", "id": "Mara", "drop_id": "v-a"}])
+    run("batch", "--domain", "journal", "--ops", ops, code=1)
+    assert "v-a" in entries(f)
+
+
+def test_a_single_decision_summary_is_text_not_a_list(voc_home):
+    seed(voc_home, A)
+    out = run("batch", "--domain", "journal", "--ops", json.dumps([{"action": "accept", "id": "v-a"}]), "--dryRun")
+    assert out["effect"]["summary"].startswith("v-a Mara Quill -> accepted in ")

@@ -5401,7 +5401,7 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action, *, pay
     targets = rekey.linking_targets(domain, new.domain)
     plan = rekey.rekey_family(domain, new, dry_run=True) if targets else None
     records = [str(path)]
-    summary = f"{line} in {path}" if len(lines) == 1 else f"{len(lines)} decisions in {path}"
+    summary = f"{lines[0]} in {path}" if len(lines) == 1 else f"{len(lines)} decisions in {path}"
     if plan is not None:
         extra, folders = _vocabulary_rekey_changes(domain, plan)
         changes += extra
@@ -5733,6 +5733,21 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
     refused: list[dict] = []
     applied: list[str] = []
 
+    def resolve(vocab, ref: str) -> str:
+        """An entry id, or else the one entry (any status) whose name matches `ref` once normalised."""
+        ref = ref.strip()
+        if any(e.id == ref for e in vocab.entries):
+            return ref
+        from artmind.vocabulary.forms import normalise
+
+        hits = [e for e in vocab.entries if normalise(e.name) == normalise(ref)]
+        if len(hits) == 1:
+            return hits[0].id
+        if len(hits) > 1:
+            raise model.VocabularyError(
+                f"{ref!r} names {len(hits)} entries ({', '.join(f'{e.id} {e.entity_class}' for e in hits)}); use an id")
+        return ref
+
     def run(vocab):
         current = vocab
         for index, op in enumerate(ops):
@@ -5751,7 +5766,7 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
                 elif act == "rename":
                     new, line = review.rename(current, eid, str(op["name"]).strip())
                 elif act == "merge":
-                    new, line = review.merge(current, eid, str(op["drop_id"]).strip())
+                    new, line = review.merge(current, resolve(current, eid), str(op["drop_id"]).strip())
                 else:
                     new, line = review.split(current, eid, str(op["alias"]).strip(),
                                              name=(str(op.get("name") or "").strip() or None),

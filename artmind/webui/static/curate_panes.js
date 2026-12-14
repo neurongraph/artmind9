@@ -754,7 +754,7 @@ async function cpLoadVocabulary() {
       const text = op.action === "accept" ? `Accept “${nameOf(op.id)}”` + (op.aliases && op.aliases.length ? ` (+ ${op.aliases.join(", ")})` : "")
         : op.action === "reject" ? `Reject “${nameOf(op.id)}”`
         : op.action === "rename" ? `Rename “${nameOf(op.id)}” → “${op.name}”`
-        : op.action === "merge" ? `Merge “${nameOf(op.drop_id)}” into “${nameOf(op.id)}”`
+        : op.action === "merge" ? `Merge “${nameOf(op.drop_id)}” into “${nameOf(op.id)}”` + (rowsById.has(op.id) ? "" : " (resolved when you apply)")
         : `Split alias “${op.alias}” off “${nameOf(op.id)}”`;
       if (op.action === "merge") cs.unstage(op.id);
       cs.stage(key, op, text);
@@ -805,7 +805,7 @@ async function cpLoadVocabulary() {
         cpBtn("Accept", () => stage({ action: "accept", id: r.id, aliases: r.proposed_aliases || [] })),
         cpBtn("Reject", () => stage({ action: "reject", id: r.id })),
         cpBtn("Rename…", () => { const n = window.prompt("New name", r.name); if (n && n.trim()) stage({ action: "rename", id: r.id, name: n.trim() }); }),
-        cpBtn("Merge into…", () => { const k = window.prompt(`Fold ${r.name} into which entry id?`); if (k && k.trim()) stage({ action: "merge", id: k.trim(), drop_id: r.id }); }),
+        cpBtn("Merge into…", () => { const k = window.prompt(`Fold “${r.name}” into which entry? Type its name or id (accepted entries count too).`); if (k && k.trim()) stage({ action: "merge", id: k.trim(), drop_id: r.id }); }),
         cpBtn("Split alias…", () => { const a = window.prompt("Which alias names someone else?"); if (a && a.trim()) stage({ action: "split", id: r.id, alias: a.trim() }); }));
       tr.append(cpTd(box), nameCell, cpTd(r.class), cpTd(r.documents), cpTd(aliases), cpTd(acts));
       tr.title = r.id;
