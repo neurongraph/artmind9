@@ -280,8 +280,6 @@ v1 has no saved views; nothing to compare.
   entries, but linking also uses pending ones.
 - **Single-document domains get no vocabulary.** fiction (one novel) got no entries from
   `propose`, because names must recur across documents.
-- **`traces compare --variant` takes one run.** Grade each v2 run in its own call. The README's
-  "How each row is measured" shows `--variant <v2 runs>`.
 - **The v1 baseline was made fresh**, with old code plus the cherry-picked harness. The other P9
   baselines are stored runs.
 
