@@ -91,8 +91,21 @@ v1 has no saved views; nothing to compare.
   characters. Not caused by this branch: v1 was chunked before section packing (master 1095d2a8,
   2026-10-25), and the machine config sets `ARTMIND_KG_CHUNK_SIZE=7500`. So the benchmark measures
   the new extraction and larger chunks together, and the recall check compares different chunks.
-  The recall drop is open: a like-for-like run (a few documents at v1-like chunk sizes) separates
-  the two causes.
+  **Chunk-size test (2026-12-14):** five documents (pricing guide, open-banking outcome note,
+  product training manual, interest-rate schedule, change-of-address SOP) re-extracted in a scratch
+  copy at `ARTMIND_KG_CHUNK_SIZE=1200` (66 chunks) and scored against the same documents at 7500
+  (12 chunks), same schema, vocabulary, writer and judge:
+
+  | Chunks | claims | roles | dates |
+  |---|---|---|---|
+  | 7500 (12) | 0.54 | 0.54 | 0.32 |
+  | 1200 (66) | 0.56 | 0.62 | 0.52 |
+
+  Small chunks lift dates by 20 points and roles by 8; claims barely move (0.54 → 0.56) and stay far
+  below v1's 0.84. The worst document (the open-banking outcome note) stays at 1/10 → 3/12 claims.
+  The same facts are missed at either size: version-history lines, the 2026-08-15 migration date,
+  document status `Superseded`, competitor rates. So the claims gap is the schema (facts no
+  declared class admits are never asked for); chunk size explains part of the dates gap.
 - **v1 same-as merges were often wrong.** 146 of the 285 carried groups joined different things
   (e.g. two rate tiers, a role and a person's name); those aliases were split out to pending
   entries before ingest.
