@@ -612,29 +612,136 @@ async function cpLoadVocabulary() {
     const msg = el("div", "dash-note");
     const bar = el("div", "curate-bar");
     bar.append(cpBtn("Propose names…", () => cpVocabPropose(domain, msg)));
+
+    // Decisions are staged, not sent: a row gets a pending change, the Changes panel lists them
+    // (each can be taken back), and one Apply previews and writes the whole set as a single batch.
+    const staged = new Map();          // entry id -> op
+    const rowsById = new Map(d.rows.map((r) => [r.id, r]));
+    const picked = new Set();
+    const rowEls = [];
+    const changes = el("div", "curate-changes");
     const reload = () => cpLoadVocabulary();
-    const post = (action, extra) => cpWrite(`/api/curate/vocabulary/${action}`, { domain, ...extra }, action, reload);
+    const opText = (op) => {
+      const r = rowsById.get(op.id); const who = r ? r.name : op.id;
+      if (op.action === "accept") return `Accept “${who}”` + (op.aliases && op.aliases.length ? ` (+ ${op.aliases.join(", ")})` : "");
+      if (op.action === "reject") return `Reject “${who}”`;
+      if (op.action === "rename") return `Rename “${who}” → “${op.name}”`;
+      if (op.action === "merge") { const k = rowsById.get(op.id); return `Merge “${(rowsById.get(op.drop_id) || {}).name || op.drop_id}” into “${k ? k.name : op.id}”`; }
+      return `Split alias “${op.alias}” off “${who}”`;
+    };
+    const stage = (op) => {
+      // one change per entry; a merge also claims the entry it folds away
+      staged.set(op.action === "merge" ? op.drop_id : op.id, op);
+      if (op.action === "merge") staged.delete(op.id);
+      renderChanges();
+    };
+    const unstage = (key) => { staged.delete(key); renderChanges(); };
+    const renderChanges = () => {
+      for (const x of rowEls) {
+        const op = staged.get(x.r.id);
+        x.tr.classList.toggle("curate-dirty", !!op);
+        x.badge.textContent = op ? op.action : "";
+        x.badge.hidden = !op;
+        x.tr.classList.toggle("curate-staged-reject", !!op && op.action === "reject");
+      }
+      changes.replaceChildren();
+      const ops = [...staged.entries()];
+      if (!ops.length) { changes.hidden = true; refreshPicked(); return; }
+      changes.hidden = false;
+      const counts = {};
+      for (const [, op] of ops) counts[op.action] = (counts[op.action] || 0) + 1;
+      changes.appendChild(el("strong", null, `${ops.length} staged change${ops.length === 1 ? "" : "s"}: ` +
+        Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ")));
+      const list = el("ul", "curate-change-list");
+      for (const [key, op] of ops) {
+        const li = el("li");
+        li.append(el("span", null, opText(op) + " "), cpBtn("Undo", () => unstage(key)));
+        list.appendChild(li);
+      }
+      changes.appendChild(list);
+      const row = el("div", "curate-bar");
+      const status = el("span", "dash-note");
+      const apply = el("button", "btn-primary", "Preview and apply…");
+      apply.type = "button";
+      apply.addEventListener("click", () => applyAll(ops.map(([, op]) => op), apply, status));
+      row.append(apply, cpBtn("Discard all", () => { staged.clear(); renderChanges(); }), status);
+      changes.appendChild(row);
+      refreshPicked();
+    };
+    const applyAll = async (ops, apply, status) => {
+      const path = "/api/curate/vocabulary/batch";
+      apply.disabled = true; status.textContent = "Checking…";
+      try {
+        const dry = await curPost(path, { domain, ops, dry_run: true });
+        const refused = dry.refused || [];
+        const okCount = ops.length - refused.length;
+        const said = (dry.effect && dry.effect.summary) || `${okCount} decision(s)`;
+        const box = el("div", "curate-confirm");
+        box.appendChild(el("p", null, `${said}.` + (refused.length ? ` ${refused.length} will be skipped:` : "")));
+        if (refused.length) {
+          const ul = el("ul");
+          for (const f of refused) ul.appendChild(el("li", "dash-note", `${f.action} ${f.id}: ${f.error}`));
+          box.appendChild(ul);
+        }
+        const go = el("button", "btn-primary", `Apply ${okCount}`);
+        go.type = "button";
+        go.addEventListener("click", async () => {
+          go.disabled = true; status.textContent = "Applying… (the staged documents are rekeyed too)";
+          try {
+            const res = await curPost(path, { domain, ops, dry_run: false });
+            await reload();
+            const m = document.getElementById("curate-vocabulary-msg");
+            if (m) m.textContent = `Done. ${(res.effect && res.effect.summary) || ""}` + ((res.refused || []).length ? ` ${(res.refused || []).length} skipped.` : "");
+          } catch (err) { status.textContent = `Failed: ${err.message}`; go.disabled = false; }
+        });
+        box.append(go, cpBtn("Cancel", () => { box.remove(); apply.disabled = false; status.textContent = ""; }));
+        changes.appendChild(box);
+        status.textContent = "";
+      } catch (err) { status.textContent = `Preview failed: ${err.message}`; apply.disabled = false; }
+    };
+
+    // ── selection (bulk accept / reject of the ticked rows) ──
+    const master = el("input"); master.type = "checkbox"; master.title = "select every row shown";
+    const pickedCount = el("span", "dash-note");
+    const acceptSel = cpBtn("Accept selected", () => { for (const id of picked) stage({ action: "accept", id, aliases: (rowsById.get(id).proposed_aliases || []) }); picked.clear(); syncBoxes(); });
+    const rejectSel = cpBtn("Reject selected", () => { for (const id of picked) stage({ action: "reject", id }); picked.clear(); syncBoxes(); });
+    const syncBoxes = () => { for (const x of rowEls) x.box.checked = picked.has(x.r.id); refreshPicked(); };
+    function refreshPicked() {
+      pickedCount.textContent = `${picked.size} selected`;
+      acceptSel.disabled = rejectSel.disabled = picked.size === 0;
+      const shown = rowEls.filter((x) => !x.tr.hidden);
+      master.checked = shown.length > 0 && shown.every((x) => picked.has(x.r.id));
+    }
+    master.addEventListener("change", () => {
+      for (const x of rowEls) if (!x.tr.hidden) { if (master.checked) picked.add(x.r.id); else picked.delete(x.r.id); }
+      syncBoxes();
+    });
+
     const table = el("table", "dash-table curate-table");
     const head = el("thead"); const hr = el("tr");
+    hr.appendChild(cpTd(master));
     for (const h of ["Name", "Class", "Documents", "Aliases", ""]) hr.appendChild(el("th", null, h));
     head.appendChild(hr);
     table.appendChild(head);
     const tbody = el("tbody");
-    const rowEls = [];
     for (const r of d.rows) {
       const tr = el("tr");
       const aliases = [...(r.aliases || []), ...(r.proposed_aliases || [])].join(", ");
+      const box = el("input"); box.type = "checkbox";
+      box.addEventListener("change", () => { if (box.checked) picked.add(r.id); else picked.delete(r.id); refreshPicked(); });
+      const badge = el("span", "curate-badge"); badge.hidden = true;
+      const nameCell = cpTd(r.name); nameCell.appendChild(document.createTextNode(" ")); nameCell.appendChild(badge);
       const acts = el("div", "curate-bar");
       acts.append(
-        cpBtn("Accept", () => post("accept", { id: r.id, aliases: r.proposed_aliases || [] })),
-        cpBtn("Reject", () => post("reject", { id: r.id })),
-        cpBtn("Rename…", () => { const n = window.prompt("New name", r.name); if (n && n.trim()) post("rename", { id: r.id, name: n.trim() }); }),
-        cpBtn("Merge into…", () => { const k = window.prompt(`Fold ${r.name} into which entry id?`); if (k && k.trim()) post("merge", { id: k.trim(), drop_id: r.id }); }),
-        cpBtn("Split alias…", () => { const a = window.prompt("Which alias names someone else?"); if (a && a.trim()) post("split", { id: r.id, alias: a.trim() }); }));
-      tr.append(cpTd(r.name), cpTd(r.class), cpTd(r.documents), cpTd(aliases), cpTd(acts));
+        cpBtn("Accept", () => stage({ action: "accept", id: r.id, aliases: r.proposed_aliases || [] })),
+        cpBtn("Reject", () => stage({ action: "reject", id: r.id })),
+        cpBtn("Rename…", () => { const n = window.prompt("New name", r.name); if (n && n.trim()) stage({ action: "rename", id: r.id, name: n.trim() }); }),
+        cpBtn("Merge into…", () => { const k = window.prompt(`Fold ${r.name} into which entry id?`); if (k && k.trim()) stage({ action: "merge", id: k.trim(), drop_id: r.id }); }),
+        cpBtn("Split alias…", () => { const a = window.prompt("Which alias names someone else?"); if (a && a.trim()) stage({ action: "split", id: r.id, alias: a.trim() }); }));
+      tr.append(cpTd(box), nameCell, cpTd(r.class), cpTd(r.documents), cpTd(aliases), cpTd(acts));
       tr.title = r.id;
       tbody.appendChild(tr);
-      rowEls.push({ tr, cls: r.class || "", text: `${r.name} ${aliases}`.toLowerCase() });
+      rowEls.push({ tr, r, box, badge, cls: r.class || "", text: `${r.name} ${aliases}`.toLowerCase() });
     }
     table.appendChild(tbody);
     // Client-side filter: class dropdown + free text over name and aliases. Kept across reloads.
@@ -655,17 +762,20 @@ async function cpLoadVocabulary() {
       }
       count.textContent = `${shown} of ${rowEls.length} shown` +
         (d.rows_total > rowEls.length ? ` (list cut: ${d.rows_total} pending in total)` : "");
+      refreshPicked();
     };
     if (classes.includes(cpVocabFilter.cls)) clsSel.value = cpVocabFilter.cls;
     txt.value = cpVocabFilter.text;
     clsSel.addEventListener("change", applyFilter);
     txt.addEventListener("input", applyFilter);
     const filterBar = el("div", "curate-bar");
-    filterBar.append(clsSel, txt, count);
+    filterBar.append(clsSel, txt, count, acceptSel, rejectSel, pickedCount);
     applyFilter();
+    changes.hidden = true;
+    const note = el("div", "dash-note"); note.id = "curate-vocabulary-msg";
     const list = d.rows.length ? el("div", "curate-scroll") : el("p", "dash-empty", "No pending names.");
     if (d.rows.length) list.appendChild(table);
-    body.replaceChildren(el("p", null, cpVocabStatusLine(d.status)), bar, ...(d.rows.length ? [filterBar] : []), msg, list);
+    body.replaceChildren(el("p", null, cpVocabStatusLine(d.status)), bar, ...(d.rows.length ? [filterBar] : []), note, msg, changes, list);
   } catch (err) { body.replaceChildren(el("p", "dash-note", `${err.message}`)); }
 }
 

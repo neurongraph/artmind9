@@ -304,7 +304,7 @@ def test_vocabulary_list_runs_the_pending_list_and_adds_the_status(client, monke
     monkeypatch.setattr(curate_routes, "_cli", lambda args: seen.append(args) or {"rows": [{"id": "v-1", "name": "Ann Ex"}], "rows_total": 1})
     monkeypatch.setattr(curate_routes, "_vocabulary_status", lambda d: {"domain": d, "documents": 4, "empty": True})
     body = client.get("/api/curate/vocabulary", params={"domain": "demo"}).json()
-    assert seen == [["vocabulary", "list", "--domain", "demo", "--status", "pending"]]
+    assert seen == [["vocabulary", "list", "--domain", "demo", "--status", "pending", "--limit", "5000"]]
     assert body["rows"][0]["id"] == "v-1" and body["status"]["empty"] is True and body["rows_total"] == 1
     assert client.get("/api/curate/vocabulary").status_code == 400
 
@@ -390,3 +390,14 @@ def test_vocabulary_pane_is_wired_into_the_page():
     js = (web / "static" / "curate_panes.js").read_text()
     assert 'data-queue="vocabulary"' in page and 'data-queue-pane="vocabulary"' in page
     assert "vocabulary: cpLoadVocabulary" in js
+
+
+def test_vocabulary_batch_route_runs_one_batch_command_and_defaults_to_a_dry_run(client, monkeypatch):
+    seen = []
+    monkeypatch.setattr(curate_routes, "_cli", lambda args: seen.append(args) or {"effect": {"summary": "s"}, "refused": []})
+    ops = [{"action": "accept", "id": "v-1"}, {"action": "reject", "id": "v-2"}]
+    assert client.post("/api/curate/vocabulary/batch", json={"domain": "demo", "ops": ops}).status_code == 200
+    client.post("/api/curate/vocabulary/batch", json={"domain": "demo", "ops": ops, "dry_run": False})
+    assert seen[0][:4] == ["vocabulary", "batch", "--domain", "demo"] and seen[0][-1] == "--dryRun"
+    assert seen[1][-1].startswith("@") and "--dryRun" not in seen[1]
+    assert client.post("/api/curate/vocabulary/batch", json={"domain": "demo", "ops": []}).status_code == 400

@@ -7,6 +7,7 @@ Library calls are module-level wrappers so tests can replace them.
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -396,6 +397,22 @@ class VocabularyRequest(BaseModel):
     dry_run: bool = True
 
 
+class VocabularyBatchOp(BaseModel):
+    action: str
+    id: str = ""
+    drop_id: str = ""
+    name: str = ""
+    alias: str = ""
+    aliases: list[str] = []
+    disambiguator: str = ""
+
+
+class VocabularyBatchRequest(BaseModel):
+    domain: str
+    ops: list[VocabularyBatchOp]
+    dry_run: bool = True
+
+
 class ProposeRequest(BaseModel):
     domain: str
     match: str = ""
@@ -759,6 +776,31 @@ def register_curate_routes(app: FastAPI) -> FastAPI:
     @app.get("/api/curate/vocabulary/propose")
     async def vocabulary_propose_status():
         return dict(_propose)
+
+    @app.post("/api/curate/vocabulary/batch", dependencies=[Depends(data_model_gate)])
+    async def vocabulary_batch(req: VocabularyBatchRequest):
+        """Many decisions as one change (`artmind vocabulary batch`): one preview, one Apply, one rekey.
+        Registered before the `{action}` route, which would otherwise take `batch` as an action."""
+        import json
+        import tempfile
+
+        if not req.ops:
+            raise HTTPException(status_code=400, detail="no decisions to apply")
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
+            json.dump([op.model_dump(exclude_defaults=False) for op in req.ops], fh)
+            path = fh.name
+        args = ["vocabulary", "batch", "--domain", req.domain, "--ops", f"@{path}"]
+        if req.dry_run:
+            args.append("--dryRun")
+        try:
+            return await asyncio.to_thread(_cli, args)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     @app.post("/api/curate/vocabulary/{action}", dependencies=[Depends(data_model_gate)])
     async def vocabulary_decide(action: str, req: VocabularyRequest):

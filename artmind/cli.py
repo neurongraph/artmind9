@@ -423,7 +423,7 @@ click.rich_click.COMMAND_GROUPS = {
     "artmind vocabulary": [
         {"name": "Build", "commands": ["propose", "promote"]},
         {"name": "Read", "commands": ["list", "show"]},
-        {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject"]},
+        {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject", "batch"]},
         {"name": "Repair", "commands": ["rekey"]},
     ],
     "artmind mart": [{"name": "Mart", "commands": ["build", "enrich", "status", "review", "calendar"]}],
@@ -5379,11 +5379,12 @@ def _vocabulary_failed_warnings(domain: str, failed: list[str]) -> list[str]:
             f"staging is rekeyed. Retry with: {_vocabulary_rekey_command(domain)}"]
 
 
-def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> None:
+def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action, *, payload_extra=None) -> None:
     """Run one pure review action, save unless a dry run, print the entry and the effect.
     On a `linking` domain the decision also rekeys the staged observations (P4b spec 10.3)."""
     from artmind.vocabulary import model, rekey
 
+    payload_extra = payload_extra or {}
     vocab = _vocabulary_load(domain)
     try:
         new, line = action(vocab)
@@ -5391,7 +5392,8 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
         path = model.vocabulary_file(vocab.domain)  # the file read: the root's for a child without its own
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
-    changes = [Change("vocabulary_entry", 1, [line])]
+    lines = line if isinstance(line, list) else [line]
+    changes = [Change("vocabulary_entry", len(lines), lines[:10])]
     for entry in vocab.entries:  # a narrator handover also clears the old narrator's flag
         after = next((e for e in new.entries if e.id == entry.id), None)
         if entry.narrator and after is not None and not after.narrator:
@@ -5399,7 +5401,7 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
     targets = rekey.linking_targets(domain, new.domain)
     plan = rekey.rekey_family(domain, new, dry_run=True) if targets else None
     records = [str(path)]
-    summary = f"{line} in {path}"
+    summary = f"{line} in {path}" if len(lines) == 1 else f"{len(lines)} decisions in {path}"
     if plan is not None:
         extra, folders = _vocabulary_rekey_changes(domain, plan)
         changes += extra
@@ -5407,8 +5409,10 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action) -> Non
         if extra:
             summary += f"; rekeys {plan['observations']} observations in {plan['folders']} documents"
     effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
-    payload = {"domain": domain, "path": str(path), "decision": line, "warnings": [],
+    payload = {"domain": domain, "path": str(path), "decision": line, "warnings": [], **payload_extra,
                "next": f"artmind vocabulary list --domain {shlex.quote(new.domain)} --status pending"}
+    if payload_extra.get("refused"):
+        payload["warnings"].append(f"{len(payload_extra['refused'])} of {payload_extra['requested']} decisions refused (see `refused`)")
     if not dry_run:
         if plan is not None:
             rekey._refuse_while_worker_runs()  # before the vocabulary changes, not after
@@ -5699,6 +5703,71 @@ def vocabulary_split(entry_id: str, domain: str, alias: str, new_name: str | Non
 
     _vocabulary_decide(domain, dry_run, compact,
                        lambda v: review.split(v, entry_id, alias, name=new_name, disambiguator=disambiguator))
+
+
+@vocabulary_group.command("batch")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entries")
+@click.option("--ops", "ops_arg", required=True,
+              help="Decisions as JSON, or @FILE holding it: a list of {action, id, drop_id, name, alias, "
+                   "aliases, disambiguator} where action is accept, reject, rename, merge or split")
+@dry_run_option("Report the decisions; write nothing", legacy=False)
+@compact_option
+def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) -> None:
+    """Apply many review decisions in order as one change: one save, one rekey of the staged observations.
+
+    A decision that is refused (unknown entry, a name already taken, ...) is skipped and listed under
+    `refused`; the others apply. Nothing is written when none applies."""
+    import json
+
+    from artmind.vocabulary import model, review
+
+    try:
+        text = Path(ops_arg[1:]).read_text(encoding="utf-8") if ops_arg.startswith("@") else ops_arg
+        ops = json.loads(text)
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(f"--ops is not readable JSON: {exc}") from exc
+    if not isinstance(ops, list) or not ops or not all(isinstance(o, dict) for o in ops):
+        raise click.ClickException("--ops must be a non-empty list of decisions")
+    needs = {"accept": ("id",), "reject": ("id",), "rename": ("id", "name"), "merge": ("id", "drop_id"),
+             "split": ("id", "alias")}
+    refused: list[dict] = []
+    applied: list[str] = []
+
+    def run(vocab):
+        current = vocab
+        for index, op in enumerate(ops):
+            act = str(op.get("action") or "")
+            try:
+                if act not in needs:
+                    raise model.VocabularyError(f"unknown action {act!r}")
+                for field in needs[act]:
+                    if not str(op.get(field) or "").strip():
+                        raise model.VocabularyError(f"{act} needs {field}")
+                eid = str(op["id"]).strip()
+                if act == "accept":
+                    new, line = review.accept(current, eid, aliases=list(op.get("aliases") or []))
+                elif act == "reject":
+                    new, line = review.reject(current, eid)
+                elif act == "rename":
+                    new, line = review.rename(current, eid, str(op["name"]).strip())
+                elif act == "merge":
+                    new, line = review.merge(current, eid, str(op["drop_id"]).strip())
+                else:
+                    new, line = review.split(current, eid, str(op["alias"]).strip(),
+                                             name=(str(op.get("name") or "").strip() or None),
+                                             disambiguator=str(op.get("disambiguator") or ""))
+                model.check(new)
+            except model.VocabularyError as exc:
+                refused.append({"index": index, "action": act, "id": str(op.get("id") or ""), "error": str(exc)})
+                continue
+            current = new
+            applied.append(line)
+        if not applied:
+            first = refused[0]["error"] if refused else "nothing to do"
+            raise model.VocabularyError(f"none of the {len(ops)} decisions can be applied ({first})")
+        return current, list(applied)
+
+    _vocabulary_decide(domain, dry_run, compact, run, payload_extra={"requested": len(ops), "refused": refused})
 
 
 # ── artmind insights ───────────────────────────────────────────────────────────

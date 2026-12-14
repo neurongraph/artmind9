@@ -547,3 +547,8 @@
   font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--border);
   border-radius: 6px; background: var(--bg-elev); color: var(--text); color-scheme: inherit;
 }
+.curate-changes { position: sticky; top: 0; z-index: 2; margin: 8px 0; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg-inset); }
+.curate-changes[hidden] { display: none; }
+.curate-change-list { margin: 6px 0; padding-left: 18px; max-height: 160px; overflow: auto; }
+.curate-confirm { margin-top: 8px; }
+.curate-table tr.curate-staged-reject td:nth-child(2) { text-decoration: line-through; opacity: .7; }
