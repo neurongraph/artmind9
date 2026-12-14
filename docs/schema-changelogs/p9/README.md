@@ -12,7 +12,7 @@ brain01 is private: counts only.
 
 | Check | Command | Pass |
 |---|---|---|
-| Old benchmark | `artmind benchmark run --questions benchmarking/<file> --runs 3`, then `artmind traces compare --baseline <v1 runs> --variant <v2 runs> --baselineVault <v1> --grade` | per section, v2 within 2 answers of v1 |
+| Old benchmark | `artmind benchmark run --questions benchmarking/<file> --runs 3`, then `artmind traces compare --baseline <v1 runs> --variant <one v2 run> --baselineVault <v1> --grade`, once per v2 run | per section, v2 within 2 answers of v1 |
 | Acceptance | `artmind benchmark run --questions benchmarking/acceptance.md --runs 3`, graded against its Musts / Must-nots | each Must answered in ≥ 2 of 3 runs; no Must-not |
 | Extraction recall | in v1: `artmind extraction check --domain D --sample 30`; in v2: the same with `--sampleFrom <v1 run>` | v2 ≥ v1 on claims, roles and dates |
 | Drop log | `artmind extraction drops --domain D` (v2) | no reason above 5 % without an explanation |
@@ -153,6 +153,137 @@ Read-only Cypher over both graphs, 2026-12-14. "Edges" are `RELATES_TO` between 
   entries before ingest.
 - **Carry-over refused every `vault new` vault** (an empty registry counted as used). Fixed in
   a34c2714.
+
+## kgx_story_sales → kgx_story_sales-v2
+
+Status: run 2026-12-14. Public test vault: 10 sources in 5 domains (fiction, sales_collateral,
+general, project_governance, technical_paper). Benchmarks: `benchmarking/fiction.md` (Q501-Q515)
+and `benchmarking/sales_collateral.md` (Q601-Q615). These are byte-identical to
+`docs/kg-extraction-study/acceptance/` in both vaults, and each question carries Musts and
+Must-nots. All runs were graded by `traces compare --grade` with the same grader (claude-haiku-5-5;
+grades cached, so each v1 run has one grade across the three compares).
+
+### Plan
+
+1. **v1 baseline, produced fresh.** The v1 registry had no benchmark runs, so the old code made
+   them. A local worktree `p9-v1-baseline` (commit 2f07d950, never pushed) sits at tag
+   `baseline/pre-schema-led-extraction` (= master 2e41940e). It carries only the headless benchmark
+   harness, cherry-picked from 8632da81: `artmind/benchmark.py`, `traces/compare.py`, the
+   `benchmark` group in `cli.py`, and the `benchmark run` entries in `cli_conventions.py`. No
+   extraction or query code changed. Its harness and CLI-convention tests passed (150). The runs
+   ran from inside the v1 vault with `uv run --project <p9-v1-baseline> artmind benchmark run
+   --questions benchmarking/<file> --runs 3`, contract `classic`, backend `claude-sdk`. The agent's
+   `artmind` resolved to that worktree's venv, and its skills were the vault's symlinks into
+   master's `artmind/skills/`. The v1 graph and staging (bolt 7700) were used as they were: no
+   re-ingest. The only writes to v1 were the benchmark records, and the `successor:` line that
+   carry-over adds to its `data_model.yaml` (the old code reads only `version`).
+2. **v2 vault, built by this branch** (`uv run --project <worktree>`, `ARTMIND_NO_PROXY=1`,
+   `env -u ANTHROPIC_BASE_URL`):
+   - `vault new kgx_story_sales-v2 --localOnly`: own local Neo4j (bolt 7704), no GitHub repo.
+   - `vault carry-over --from` v1, dry run first: 12 files, packaged schemas, no vocabulary (v1 had
+     no same-as groups).
+   - A first `ingest sync`. `vocabulary propose` reads only converted text, and 9 of the 10 sources
+     are pdf/pptx/docx.
+   - `vocabulary propose` per domain, with proposals left pending (linking reads accepted and
+     pending entries; as for banking_corpus-v2).
+   - `ingest sync --reextract`, so that extraction runs with the vocabulary.
+   - `catalogue refresh --domain` and `insights refresh --domain --noNarrate` for each domain. No
+     mart is declared.
+   - `benchmark run --runs 3` per file.
+
+   Committed only to the v2 vault's local repo (3569ae7).
+3. **Extraction checks:** `extraction check --sample 30` (seed 0) in both vaults, `extraction drops`
+   in v2.
+4. **Grading:** `traces compare --baseline <3 v1 runs> --baselineVault <v1> --variant <one v2 run>
+   --questions <file> --grade --allowJudge`, once for each v2 run (`--variant` takes one run).
+
+### Runs
+
+| Set | v1 run ids (old code) | v2 run ids |
+|---|---|---|
+| fiction | ae12eb54, 4b4d1653, b0433c57 | 7249356f, 70c876d9, 86349317 |
+| sales_collateral | 7a00129f, bd93d85e, 6d8e98ad | 724c0c35, 22cdff84, ff4acc5e |
+
+### Benchmark (graded)
+
+Correct answers; medians of 3 runs (per-run counts in brackets). No answer on either side was
+graded wrong.
+
+| Set | Questions | v1 correct | v2 correct | Δ | Pass (within 2) |
+|---|---|---|---|---|---|
+| fiction | 15 | 7 [6,7,7] | 8 [8,8,8] | +1 | yes |
+| sales_collateral | 15 | 11 [11,12,10] | 12 [12,11,13] | +1 | yes |
+| **All** | 30 | 18 | 20 | +2 | yes |
+
+| Set | Musts met per run, v1 | Musts met per run, v2 | Must-not hits per run, v1 | Must-not hits per run, v2 | Correct in ≥ 2 of 3, v1 / v2 |
+|---|---|---|---|---|---|
+| fiction | 62 / 64 / 63 of 75 | 66 / 65 / 64 of 75 | 2 / 2 / 2 | 2 / 1 / 0 | 6 / 8 |
+| sales_collateral | 85 / 85 / 88 of 93 | 89 / 90 / 91 of 93 | 3 / 0 / 5 | 1 / 2 / 0 | 12 / 12 |
+
+v2 is ahead on every measure except one: sales_collateral questions correct in ≥ 2 of 3 runs are
+equal. The fiction partials on both sides are mostly missing detail (ages, family relations),
+not wrong facts. v2 never gets Q609 right (partial 3 of 3), while v1 always does. v2 always gets
+Q512 and Q508 right, and v1 rarely does.
+
+### Extraction recall
+
+`extraction check --sample 30`, seed 0. Each domain has fewer than 30 chunks, so every chunk was
+scored (28 per side; 0 failed). Chunking matches here, unlike banking: 15 of the 28 chunks have the
+same text in both vaults. The like-for-like row re-weights the recorded per-chunk shares on those
+15 chunks, with no new calls.
+
+| Domain | Chunks | v1 claims | v2 claims | v1 roles | v2 roles | v1 dates | v2 dates |
+|---|---|---|---|---|---|---|---|
+| fiction | 8 | 0.60 | 0.59 | 0.71 | 0.63 | 0.14 | 0.16 |
+| sales_collateral | 7 | 0.50 | 0.49 | 0.52 | 0.59 | 0.49 | 0.42 |
+| general | 5 | 0.68 | 0.46 | 0.56 | 0.38 | 0.63 | 0.42 |
+| project_governance | 2 | 0.72 | 0.72 | 0.91 | 0.77 | 0.79 | 0.64 |
+| technical_paper | 6 | 0.54 | 0.45 | 0.47 | 0.40 | 0.10 | 0.29 |
+| **Same-text chunks** | 15 | 0.60 | 0.57 | 0.73 | 0.64 | 0.41 | 0.39 |
+
+Pass (v2 ≥ v1 on claims, roles and dates): **no**. Like for like, v2 is 3 points lower on claims,
+9 on roles and 2 on dates. The domains are small (2-8 chunks; dates rest on 8-53 items), so a few
+items move a share a lot.
+
+### Drop log
+
+1,197 items; 19 dropped, 3 adjusted. No reason above 5 %.
+
+| Reason | Items | Share | Documents | Explanation |
+|---|---|---|---|---|
+| unlinked_endpoint | 9 | 0.75 % | 3 | under threshold |
+| described_not_who | 4 | 0.33 % | 1 | under threshold |
+| not_admitted | 3 | 0.25 % | 2 | under threshold |
+| bad_link | 2 | 0.17 % | 2 | under threshold |
+| undeclared_relationship | 1 | 0.08 % | 1 | under threshold |
+| downgraded | 1 | 0.08 % | 1 | adjusted, kept |
+| unstorable_value | 1 | 0.08 % | 1 | adjusted, kept |
+
+### Cost and time
+
+| | Documents | Ingest wall time | Benchmark cost (USD, per run) |
+|---|---|---|---|
+| v1 | 10 | not measured (old ingest) | fiction 5.14 / 5.89 / 5.83; sales 4.28 / 4.98 / 5.09 |
+| v2 | 10 | 49 min first sync (with conversion) + 16 min `--reextract`; 10 / 10 ok both times | fiction 5.59 / 6.16 / 6.31; sales 4.17 / 5.28 / 5.30 |
+
+### Views
+
+v1 has no saved views; nothing to compare.
+
+### Findings
+
+- **Images over 5 MB lose their description.** In `general/Stock market investments.pptx`, 5 image
+  descriptions failed because the provider (Bedrock through LiteLLM) rejects images over 5 MB
+  (one was 7.7 MB). The deck was extracted without them. Not checked whether v1 had them.
+- **The vocabulary warning shows with pending entries.** `ingest sync` warns that sales_collateral
+  has "no vocabulary yet" while it holds 8 pending entries. The check counts only accepted
+  entries, but linking also uses pending ones.
+- **Single-document domains get no vocabulary.** fiction (one novel) got no entries from
+  `propose`, because names must recur across documents.
+- **`traces compare --variant` takes one run.** Grade each v2 run in its own call. The README's
+  "How each row is measured" shows `--variant <v2 runs>`.
+- **The v1 baseline was made fresh**, with old code plus the cherry-picked harness. The other P9
+  baselines are stored runs.
 
 ## brain01 → brain01-v2
 
