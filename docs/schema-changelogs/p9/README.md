@@ -106,6 +106,8 @@ v1 has no saved views; nothing to compare.
   The same facts are missed at either size: version-history lines, the 2026-08-15 migration date,
   document status `Superseded`, competitor rates. So the claims gap is the schema (facts no
   declared class admits are never asked for); chunk size explains part of the dates gap.
+- **Schema gap (banking).** Classes for document metadata and version history, dated milestones and
+  exceptions, and competitor figures: `docs/schema-changelogs/p9/banking-document-facts.md`.
 - **v1 same-as merges were often wrong.** 146 of the 285 carried groups joined different things
   (e.g. two rate tiers, a role and a person's name); those aliases were split out to pending
   entries before ingest.

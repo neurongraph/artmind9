@@ -744,6 +744,108 @@ entity_types:
         family: charge
       reversal:
         family: correction
+  DOCUMENT_OWNER:
+    kind: recurrent
+    identity: name
+    description: A person, role or department a document names as author, owner, approver or reviewer, or as the
+      owner of a dated commitment ("Product Manager", "Compliance", "the CTO"). Extract when it is tied to a version,
+      an approval or a milestone.
+    properties:
+      holder_role:
+        hint: the role or department as the document states it
+  DOCUMENT_VERSION:
+    kind: occurrent
+    identity: occasion
+    description: One stated version, revision, approval, review or status change of the document itself, from its
+      metadata table or version-history table. Extract each as its own entity with its date.
+    properties:
+      version:
+        hint: version number or Document ID as stated, e.g. "3.1"
+      date:
+        hint: date of the revision, approval, review or status change, YYYY-MM-DD
+        temporal: valid_from
+      change_summary:
+        hint: what changed, at most one sentence
+      status:
+        hint: status as stated, e.g. Active | Superseded
+    relates_to:
+      DOCUMENT_OWNER:
+      - name: AUTHORED_OR_APPROVED_BY
+        role: who
+      ROLE_RESPONSIBILITY:
+      - name: APPROVED_BY
+        role: who
+      POLICY:
+      - name: ABOUT
+        role: about
+    guidance: 'Extract each row of a version-history table, each "Approved by ... on ..." line, the Status line and
+      the Review Date line of the document''s metadata as one DOCUMENT_VERSION each. The Document ID goes in the
+      `version` property, not as an entity.'
+    admit: always
+    types:
+      issued:
+        family: revision
+      revised:
+        family: revision
+      approved:
+        family: approval
+      reviewed:
+        family: review
+      superseded:
+        family: status
+      status_change:
+        family: status
+      scheduled_review:
+        family: review
+  MILESTONE:
+    kind: occurrent
+    identity: occasion
+    description: A dated commitment, deadline, delivery, logged exception or report due that a document states, with
+      its owner. Extract each one as its own entity with its date.
+    properties:
+      due_or_done_date:
+        hint: date it was met, is due or was logged, YYYY-MM-DD
+        temporal: valid_from
+      state:
+        hint: met | missed | due | open | closed
+        values:
+        - met
+        - missed
+        - due
+        - open
+        - closed
+      scope:
+        hint: what it covers, e.g. "37 inactive legacy mandates"
+    relates_to:
+      DOCUMENT_OWNER:
+      - name: OWNED_BY
+        role: who
+      ROLE_RESPONSIBILITY:
+      - name: APPROVED_BY
+        role: who
+      POLICY:
+      - name: CONCERNS
+        role: about
+      PRODUCT:
+      - name: CONCERNS
+        role: about
+    guidance: 'Extract each dated delivery, deadline, completion, exception logged and report due as one MILESTONE,
+      for example "migration completes by 2026-08-15" or "the exception was logged on 2026-06-30; the CTO owns closure
+      and reports to the Board Risk Committee in September" (a deadline and a report due, each with its owner).'
+    admit: always
+    types:
+      deadline_met:
+        family: delivery
+      deadline_due:
+        family: delivery
+      delivered:
+        family: delivery
+      exception_logged:
+        family: remediation
+      remediation_due:
+        family: remediation
+      report_due:
+        family: reporting
 guidance:
   relationships: 'All POLICY → REGULATORY_REFERENCE mandated_by links captured.
 
