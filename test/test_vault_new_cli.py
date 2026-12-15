@@ -78,3 +78,21 @@ def test_vault_new_prints_one_json_envelope_and_the_text_goes_to_stderr(world):
     assert payload["name"] == "demo" and payload["github_repo"] == "neurongraph/demo"
     assert payload["resumed"] is False and payload["join"] is False
     assert "Create vault demo:" in result.stderr and "Create vault" not in result.stdout
+
+
+def test_vault_new_narrator_goes_to_the_manifest_and_the_plan_text(world):
+    result = CliRunner().invoke(cli, _args(world, "--yes", "--narrator", "Alex Doe"))
+
+    assert result.exit_code == 0, result.output
+    assert "narrator Alex Doe" in result.output
+    manifest = (world.tmp / "vaults" / "demo" / ".artmind" / "vault.yaml").read_text()
+    assert 'narrator: "Alex Doe"' in manifest
+
+
+def test_vault_new_join_refuses_narrator(world):
+    world.repos.add("neurongraph/demo")
+
+    result = CliRunner().invoke(cli, _args(world, "--join", "--yes", "--narrator", "Alex Doe"))
+
+    assert result.exit_code == 1 and "--narrator" in result.output
+    assert world.sent("gh", "repo", "clone") == []

@@ -23,7 +23,7 @@ def test_empty_when_documents_and_no_file(voc_home):
         _doc(voc_home, f"d{n}")
     s = status.domain_status("journal")
     assert s == {"domain": "journal", "documents": 3, "entries": 0, "accepted": 0, "pending": 0,
-                 "file": False, "empty": True}
+                 "file": False, "empty": True, "narrator": None}
     assert status.empty_domains(["journal"]) == [s]
 
 

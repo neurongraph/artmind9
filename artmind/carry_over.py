@@ -403,6 +403,54 @@ def _plan_vocabulary(plan: Plan, schemas: dict[str, dict]) -> None:
         plan.vocabularies[domain] = vocab
 
 
+def _plan_narrators(plan: Plan, schemas: dict[str, dict]) -> None:
+    """A domain whose target schema declares a narrator and whose target vocabulary has none: take
+    the narrator from v1's plan config (`domains/plan/<domain>.yaml`, `narrator:`) when exactly one
+    accepted entry of the class holds that name; otherwise warn with the command that sets it."""
+    from artmind.schema_validate import schema_narrator
+    from artmind.vocabulary import review
+    from artmind.vocabulary.status import narrator_command
+
+    report = plan.report["vocabulary"]
+    out: dict[str, str] = report.setdefault("narrator", {})
+    src_plan = VaultLayout(plan.source).plan_dir
+    for domain in sorted(schemas):
+        declared = schema_narrator(schemas[domain])
+        if declared is None:
+            continue
+        try:
+            vocab = plan.vocabularies.get(domain) or vmodel.load(domain)
+        except vmodel.VocabularyError as exc:
+            plan.warnings.append(f"vocabulary: {domain}: {exc}")
+            continue
+        if vocab.narrator() is not None:
+            out[domain] = "already set"
+            continue
+        name = ""
+        path = src_plan / f"{domain}.yaml"
+        try:
+            raw = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("narrator") if path.is_file() else None
+        except (OSError, yaml.YAMLError):
+            raw = None
+        if isinstance(raw, dict) and isinstance(raw.get("name"), str):
+            name = " ".join(raw["name"].split())
+        cls = declared["entity_class"]
+        hits = [e for e in vocab.entries
+                if e.entity_class == cls and e.status == "accepted" and name and normalise(name) in e.forms()]
+        if len(hits) == 1:
+            new, line = review.accept(vocab, hits[0].id, narrator=True)
+            plan.vocabularies[domain] = new
+            out[domain] = f"set: {hits[0].id} {hits[0].name}"
+        else:
+            out[domain] = "missing"
+            why = "v1 names no narrator" if not name else (
+                f"{len(hits)} accepted {cls} entries match {name!r}" if hits else f"no accepted {cls} entry matches {name!r}")
+            plan.warnings.append(f"vocabulary: {domain}: its schema declares a narrator and none is set ({why}); "
+                                 f"set it: {narrator_command(domain)}")
+    if not out:
+        report.pop("narrator")
+
+
 # ── successor ────────────────────────────────────────────────────────────────
 
 def _plan_successor(plan: Plan) -> None:
@@ -439,6 +487,7 @@ def plan(target: Path, source: Path) -> Plan:
     schemas = _plan_schemas(p)
     _plan_tables(p)
     _plan_vocabulary(p, schemas)
+    _plan_narrators(p, schemas)
     _plan_successor(p)
     return p
 
@@ -448,13 +497,15 @@ def effect(p: Plan):
 
     r = p.report
     voc = r["vocabulary"]
+    narrated = [f"{d}: narrator {v}" for d, v in (voc.get("narrator") or {}).items() if v.startswith("set")]
     changes = [
         Change("carry_over_documents", r["documents"]["to_copy"], r["documents"]["sample"]),
         Change("carry_over_config", r["config"]["to_copy"] + (1 if r["config"]["manifest"]["merged"] else 0),
                r["config"]["sample"]),
         Change("carry_over_schemas", len(p.schema_writes), r["schemas"]["sample"]),
         Change("carry_over_tables", r["tables"]["to_copy"], r["tables"]["sample"]),
-        Change("vocabulary_entry", voc["entries_created"] + voc["entries_merged"], voc["sample"]),
+        Change("vocabulary_entry", voc["entries_created"] + voc["entries_merged"] + len(narrated),
+               [*voc["sample"], *narrated][:10]),
         Change("carry_over_successor", 1 if p.successor_file else 0,
                [str(p.target)] if p.successor_file else []),
     ]

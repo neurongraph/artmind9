@@ -546,3 +546,45 @@ def test_a_chunks_only_schema_with_issues_is_never_refused(run_extract):
     assert result.staged is not None
     assert "kg_error" not in result.file_result
     assert result.prompts == []  # chunks-only makes no LLM call, and was not refused
+
+
+# --- a first-person domain needs its narrator before any call ------------------------------
+
+_NARRATING = {**_linking.SCHEMA, "narrator": {"entity_class": "PERSON"}}
+
+
+def _drop_narrator():
+    vocab = _linking.vocabulary()
+    for e in vocab.entries:
+        e.narrator = False
+    vocab_model.save(vocab)
+
+
+def test_a_narrator_domain_without_a_narrator_is_refused_without_a_call_or_a_write(run_extract, monkeypatch):
+    from artmind.vocabulary import status
+
+    _drop_narrator()
+    monkeypatch.setattr(status, "manifest_narrator", lambda: None)
+    result = run_extract(NOTE, schema=_NARRATING, call1={"mentions": []})
+    assert result.staged is None
+    assert result.prompts == [] and result.other_calls == 0
+    assert not result.folder.exists()
+    assert "artmind vocabulary narrator --domain journal" in result.file_result["kg_error"]
+
+
+def test_the_manifest_narrator_is_set_at_ingest(run_extract, monkeypatch):
+    import yaml
+    from artmind.vocabulary import status
+
+    _drop_narrator()
+    monkeypatch.setattr(status, "manifest_narrator", lambda: "Mara Quill")
+    result = run_extract(NOTE, schema=_NARRATING, call1={"mentions": []})
+    assert result.staged is not None
+    saved = yaml.safe_load(vocab_model.vocabulary_file("journal").read_text())["entries"]
+    assert [e["name"] for e in saved if e.get("narrator")] == ["Mara Quill"]
+    assert [e["status"] for e in saved if e["name"] == "Mara Quill"] == ["accepted"]
+
+
+def test_a_schema_without_a_narrator_key_is_unaffected(run_extract):
+    _drop_narrator()
+    assert run_extract(NOTE, call1={"mentions": []}).staged is not None

@@ -69,6 +69,7 @@ class Plan:
     neo4j_database: str = "neo4j"
     plugins: bool = True
     open_obsidian: bool = True
+    narrator: str | None = None  # first-person author's name, kept in the vault.yaml manifest
 
     @property
     def repo(self) -> str | None:
@@ -105,6 +106,7 @@ def build_plan(
     neo4j_database: str = "neo4j",
     plugins: bool = True,
     open_obsidian: bool = True,
+    narrator: str | None = None,
     run=None,
 ) -> Plan:
     if not NAME_RE.fullmatch(name):
@@ -113,6 +115,10 @@ def build_plan(
             "starting with a letter or digit, at most 100 characters. It is also the "
             "GitHub repo and neo4j-manager instance name, so it is never altered."
         )
+    narrator = " ".join((narrator or "").split()) or None
+    if join and narrator:
+        raise VaultNewError("--narrator applies to a new vault; a joined vault already carries its own vault.yaml "
+                            "and vocabulary. Drop --narrator, or run `artmind vocabulary narrator` in the vault.")
     if join and local_only:
         raise VaultNewError("--join clones the vault's GitHub repo, so it cannot be combined with --localOnly.")
     connection = (neo4j_uri, neo4j_user, neo4j_password)
@@ -123,7 +129,7 @@ def build_plan(
     return Plan(
         name=name, dir=vault_dir.resolve(), join=join, owner=owner,
         neo4j_uri=neo4j_uri, neo4j_user=neo4j_user, neo4j_password=neo4j_password,
-        neo4j_database=neo4j_database, plugins=plugins, open_obsidian=open_obsidian,
+        neo4j_database=neo4j_database, plugins=plugins, open_obsidian=open_obsidian, narrator=narrator,
     )
 
 
@@ -287,12 +293,15 @@ def describe(plan: Plan, resuming: bool) -> str:
         github = f"{plan.repo}  (existing, cloned)"
     else:
         github = f"{plan.repo}  (new, private)"
-    return "\n".join([
+    lines = [
         f"{verb} vault {plan.name}:",
         f"  folder   {plan.dir}",
         f"  neo4j    {neo4j}",
         f"  github   {github}",
-    ])
+    ]
+    if plan.narrator:
+        lines.append(f"  narrator {plan.narrator}  (first-person documents; set at the first ingest)")
+    return "\n".join(lines)
 
 
 # ── steps ─────────────────────────────────────────────────────────────────────
@@ -403,6 +412,11 @@ def _step_scaffold(ctx: _Ctx) -> None:
     summary = scaffold_vault(ctx.plan.dir, config_answers=_neo4j_connection(ctx))
     plugin = (summary.get("obsidian_plugin") or {}).get("status")
     ctx.echo(f"  scaffold: .artmind/ written (artmind plugin: {plugin})")
+    if ctx.plan.narrator:
+        from artmind.manifest import write_narrator
+
+        write_narrator(ctx.plan.dir, ctx.plan.narrator)
+        ctx.echo(f"  narrator: {ctx.plan.narrator} recorded in vault.yaml")
 
 
 def _step_plugins(ctx: _Ctx) -> None:

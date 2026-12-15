@@ -24,7 +24,8 @@
       "accepted": 0,
       "pending": 0,
       "file": false,
-      "empty": true
+      "empty": true,
+      "narrator": null
     }
   },
   "stderr": null

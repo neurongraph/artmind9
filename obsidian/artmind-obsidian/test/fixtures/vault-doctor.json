@@ -77,6 +77,12 @@
         "status": "ok",
         "detail": "every linking domain with documents has accepted names",
         "fix": null
+      },
+      {
+        "name": "narrator",
+        "status": "ok",
+        "detail": "every first-person domain has its narrator",
+        "fix": null
       }
     ]
   },

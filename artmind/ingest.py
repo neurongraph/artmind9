@@ -4800,6 +4800,21 @@ def extract_kg(
             file_result["kg_error"] = message
             logger.error("{}: {}", registered_path.name, message)
             return None
+        # A first-person domain needs its narrator, or no "I" links (refused before any LLM call).
+        from artmind.vocabulary import status as vocabulary_status
+        from artmind.vocabulary.model import VocabularyError
+
+        try:
+            missing_narrator = vocabulary_status.ensure_narrator(domain, schema=schema)
+        except VocabularyError as exc:
+            file_result["kg_error"] = f"{domain}: the vocabulary cannot be read: {exc}"
+            logger.error("{}: {}", registered_path.name, file_result["kg_error"])
+            return None
+        if missing_narrator:
+            message = vocabulary_status.missing_message(missing_narrator)
+            file_result["kg_error"] = message
+            logger.error("{}: {}", registered_path.name, message)
+            return None
 
     # A note's id is in `file_result` already; a binary's folder is named by
     # its key and needs no id, so this stays above the identity block below.

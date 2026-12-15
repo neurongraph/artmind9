@@ -58,6 +58,8 @@ that has documents and no accepted name. Until it has names, spellings of one na
 2. Run `artmind vocabulary propose --domain <d>` only after the user's yes.
 3. Review the pending names with `vocabulary list --status pending` before same-as work.
 
+A first-person domain (its schema declares `narrator:`) whose `vocabulary list` summary says "narrator: missing", or a `narrator` row in WARN, has no one for "I" to link to: ask who the writer is and offer `artmind vocabulary narrator --domain <d> --name "<name>" --dryRun` (then without `--dryRun` after the user's yes).
+
 ## 2. Where to go
 
 | The work | Open |

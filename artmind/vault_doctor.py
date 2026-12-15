@@ -332,6 +332,28 @@ def check_vocabulary() -> Check:
     return Check(name, WARN, detail, "; ".join(status.propose_command(s["domain"]) for s in empty))
 
 
+def check_narrator(vault_dir: Path | None = None) -> Check:
+    """Staged or mapped domains whose schema declares a narrator and that have none: their
+    first-person mentions would stay unlinked. Reads schemas, vocabulary files and the manifest
+    only."""
+    from artmind.vocabulary import status
+
+    name = "narrator"
+    try:
+        domains = set(status.staged_domains())
+        if vault_dir is not None:
+            from artmind.manifest import load
+
+            domains |= {m.domain for m in load(vault_dir).mappings}
+        missing = [m for m in (status.narrator_missing(d) for d in sorted(domains)) if m]
+    except Exception as exc:  # noqa: BLE001 - a doctor row must not break the others
+        return Check(name, UNKNOWN, f"could not be read: {exc}")
+    if not missing:
+        return Check(name, OK, "every first-person domain has its narrator")
+    return Check(name, WARN, "; ".join(f"{m['domain']}: no narrator" for m in missing),
+                 "; ".join(m["command"] for m in missing))
+
+
 def run(vault_dir: Path) -> dict:
     vault_dir = Path(vault_dir)
     checks = [
@@ -346,6 +368,7 @@ def run(vault_dir: Path) -> dict:
         check_libreoffice(),
         check_ffmpeg(),
         check_vocabulary(),
+        check_narrator(vault_dir),
     ]
     return {
         "vault": str(vault_dir),

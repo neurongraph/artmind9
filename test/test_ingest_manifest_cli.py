@@ -31,6 +31,10 @@ def vault(tmp_path, monkeypatch):
     (tmp_path / ".artmind").mkdir()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(paths, "ARTMIND_VAULT_DIR", tmp_path)
+    # These tests are about routing; the narrator gate (test_vocabulary_narrator.py) is not under test.
+    from artmind.vocabulary import status as vocabulary_status
+
+    monkeypatch.setattr(vocabulary_status, "missing_for", lambda domains, repair: [])
     return tmp_path
 
 

@@ -347,6 +347,27 @@ def _get_available_domains() -> list[str]:
     return domains
 
 
+def _narrator_message(missing: dict) -> str:
+    from artmind.vocabulary.status import missing_message
+
+    return missing_message(missing)
+
+
+def _narrator_gate(domains, *, dry_run: bool) -> list[dict]:
+    """Domains whose schema declares a narrator and that have none. A real run refuses before any
+    file is processed (a vault-manifest narrator is set first); a dry run reports. An unreadable
+    vocabulary is a ClickException."""
+    from artmind.vocabulary import model, status
+
+    try:
+        missing = status.missing_for(domains, repair=not dry_run)
+    except model.VocabularyError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if missing and not dry_run:
+        raise click.ClickException("; ".join(_narrator_message(m) for m in missing))
+    return missing
+
+
 def _prompt_for_domain() -> str:
     """Show available domains and prompt user to select one."""
     domains = _get_available_domains()
@@ -423,7 +444,7 @@ click.rich_click.COMMAND_GROUPS = {
     "artmind vocabulary": [
         {"name": "Build", "commands": ["propose", "promote"]},
         {"name": "Read", "commands": ["list", "show"]},
-        {"name": "Review", "commands": ["accept", "merge", "rename", "split", "reject", "batch"]},
+        {"name": "Review", "commands": ["accept", "narrator", "merge", "rename", "split", "reject", "batch"]},
         {"name": "Repair", "commands": ["rekey"]},
     ],
     "artmind mart": [{"name": "Mart", "commands": ["build", "enrich", "status", "review", "calendar"]}],
@@ -1211,6 +1232,8 @@ def ingest_sync(
         reextract=reextract, chunk_size=chunk_size, root=ARTMIND_VAULT_DIR,
     )
     effect = ingest_plan.effect_for(plan, model=text_model, stage_only=stage_only, reextract=reextract)
+    narrator_missing = _narrator_gate(
+        {p["domain"] for p in plan["files"] if p["tier"] != "unchanged" and p.get("domain")}, dry_run=dry_run)
     if dry_run:
         by_tier = {t: [p for p in plan["files"] if p["tier"] == t] for t in ingest_plan.TIERS}
         _echo_json(with_effect({
@@ -1219,6 +1242,8 @@ def ingest_sync(
             "plan": plan["files"],
             "errors": plan["errors"],
             "stage_only": stage_only,
+            **({"warnings": [_narrator_message(m) for m in narrator_missing],
+                "next": narrator_missing[0]["command"]} if narrator_missing else {}),
         }, effect, dry_run=True), compact)
         return
 
@@ -1488,6 +1513,7 @@ def ingest_async(
     if not files:
         raise click.ClickException(f"No files found in {', '.join(file_paths)}")
 
+    _narrator_gate({d for d in [domain, *(_mapped_domain(f) for f in files)] if d}, dry_run=False)
     batch_files = [str(f.resolve()) for f in files]
     _submit_job(
         batch_files, domain=domain, force=force, stage_only=stage_only, reextract=reextract,
@@ -1832,6 +1858,7 @@ def ingest_extract_kg(document_name: str, domain: str, max_workers: int | None, 
             "run 'ingest sync' first to split and register the document"
         )
 
+    _narrator_gate({domain}, dry_run=False)
     logger.info("extract_kg: {} (domain={}) — {} chunk(s)", document_name, domain, file_result["chunk_count"])
     doc_kg_dir = extract_kg(file_result, domain, text_model, embed_model, max_workers=max_workers)
     if doc_kg_dir:
@@ -5332,7 +5359,7 @@ def preprocess_names_reject(heard: str, domain: str, dry_run: bool, compact: boo
 def vocabulary_group() -> None:
     """The domain vocabulary: the reviewed list of named things a domain knows (spec 2026-12-10 §10).
     `propose` reads the domain's documents (LLM); every other write is a review decision on
-    `domains/vocabulary/<domain>.yaml`."""
+    `domains/vocabulary/<domain>.yaml`. `narrator` sets the person "I" refers to in a first-person domain."""
 
 
 def _vocabulary_load(domain: str, *, own: bool = False):
@@ -5648,6 +5675,35 @@ def vocabulary_accept(entry_id: str, domain: str, aliases: tuple[str, ...], narr
 
     _vocabulary_decide(domain, dry_run, compact,
                        lambda v: review.accept(v, entry_id, aliases=aliases, narrator=narrator))
+
+
+@vocabulary_group.command("narrator")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary gets the narrator")
+@click.option("--name", "name", required=True, help="The narrator's name as the documents write it")
+@click.option("--alias", "aliases", multiple=True, help="Another name the narrator goes by (repeatable)")
+@click.option("--entityClass", "entity_class", default=None,
+              help="Class of the narrator (default: the schema's `narrator.entity_class`)")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_narrator(domain: str, name: str, aliases: tuple[str, ...], entity_class: str | None,
+                        dry_run: bool, compact: bool) -> None:
+    """Set the domain's narrator, the person "I", "me" and "my" refer to: link an existing entry or
+    create one. Needed before a first-person domain (its schema declares `narrator:`) can be ingested."""
+    from artmind.schema_validate import _own_schema, classes_with_identity, domain_narrator
+    from artmind.vocabulary import review
+
+    declared = domain_narrator(domain)
+    entity_class = entity_class or (declared or {}).get("entity_class")
+    if not entity_class:
+        raise click.ClickException(f"{domain}: its schema declares no narrator class; pass --entityClass")
+    schema = _own_schema(domain)
+    allowed = classes_with_identity(schema, "name") if schema else set()
+    if entity_class not in allowed:
+        raise click.ClickException(
+            f"{domain}: {entity_class!r} is not a name-identity class of its schema"
+            + (f" (choose from {', '.join(sorted(allowed))})" if allowed else ""))
+    _vocabulary_decide(domain, dry_run, compact,
+                       lambda v: review.set_narrator(v, name, entity_class, aliases=aliases))
 
 
 @vocabulary_group.command("reject")
@@ -8422,10 +8478,11 @@ def vault_status(compact: bool):
 @click.option("--neo4jDatabase", "neo4j_database", default="neo4j", show_default=True, help="Neo4j database name.")
 @click.option("--noPlugins", "no_plugins", is_flag=True, help="Skip the Obsidian plugins: no community plugins, and Web Viewer is not switched on.")
 @click.option("--noOpen", "no_open", is_flag=True, help="Don't open Obsidian at the end.")
+@click.option("--narrator", "narrator", default=None, help="Name of the person \"I\" refers to in this vault's first-person documents (a journal). Kept in vault.yaml; the first ingest makes it the narrator of a domain whose schema declares one. Not with --join.")
 @click.option("--yes", "yes", is_flag=True, help="Don't ask for confirmation.")
 @compact_option
 def vault_new_cmd(name, join, directory, github_owner, local_only, neo4j_uri, neo4j_user,
-                  neo4j_password, neo4j_database, no_plugins, no_open, yes, compact):
+                  neo4j_password, neo4j_database, no_plugins, no_open, narrator, yes, compact):
     """Create a ready-to-open vault NAME, or join an existing one with --join.
 
     NAME is also the GitHub repo (private, owned by the active `gh` account)
@@ -8446,7 +8503,7 @@ def vault_new_cmd(name, join, directory, github_owner, local_only, neo4j_uri, ne
             name, join=join, directory=directory, github_owner=github_owner,
             local_only=local_only, neo4j_uri=neo4j_uri, neo4j_user=neo4j_user,
             neo4j_password=neo4j_password, neo4j_database=neo4j_database,
-            plugins=not no_plugins, open_obsidian=not no_open,
+            plugins=not no_plugins, open_obsidian=not no_open, narrator=narrator,
         )
         resuming = vn.preflight(plan)
     except vn.VaultNewError as e:

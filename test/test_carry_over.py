@@ -201,3 +201,41 @@ def test_refuses_a_target_that_is_not_fresh(vaults, marker):
     r = run("--from", str(v1), expect=1)
     assert "not a fresh vault" in r.output
     assert not (v2 / "Notes").exists()
+
+
+# ── the narrator of a first-person domain ────────────────────────────────────
+
+NARRATING = "domain: journal\nnarrator: {entity_class: PERSON}\nentity_types:\n  PERSON: {identity: name, description: A person.}\n"
+
+
+def _narrating(v1, v2, name="Asha Bose"):
+    write(v1 / ".artmind" / "domains" / "schemas" / "journal_schema.yaml", NARRATING)
+    write(v1 / ".artmind" / "domains" / "plan" / "journal.yaml",
+          yaml.safe_dump({"narrator": {"entity_class": "PERSON", "name": name}}))
+
+
+def test_the_narrator_is_marked_from_the_v1_plan_config(vaults):
+    v1, v2 = vaults
+    _narrating(v1, v2, "AB")  # an alias of the carried entry
+    out = run("--from", str(v1))
+    assert out["vocabulary"]["narrator"]["journal"] == f"set: {model.load('journal').narrator().id} Asha Bose"
+    assert model.load("journal").narrator().name == "Asha Bose"
+    assert not any(w.startswith("vocabulary: journal:") and "narrator" in w for w in out["warnings"])
+
+
+def test_a_missing_or_ambiguous_narrator_warns_with_the_command(vaults):
+    v1, v2 = vaults
+    _narrating(v1, v2, "Nobody Known")
+    out = run("--from", str(v1))
+    assert out["vocabulary"]["narrator"]["journal"] == "missing"
+    assert any("artmind vocabulary narrator --domain journal" in w for w in out["warnings"])
+    assert model.load("journal").narrator() is None
+
+
+def test_the_narrator_dry_run_writes_nothing(vaults):
+    v1, v2 = vaults
+    _narrating(v1, v2, "AB")
+    before = snapshot(v2)
+    out = run("--from", str(v1), "--dryRun")
+    assert out["vocabulary"]["narrator"]["journal"].startswith("set:")
+    assert snapshot(v2) == before

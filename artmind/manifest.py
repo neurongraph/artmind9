@@ -16,6 +16,7 @@ is imported only by ingestion paths, which already pay for it.
 """
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -218,6 +219,13 @@ vault_id: "{vault_id}"
 """
 
 
+_NARRATOR_BLOCK = """
+# The person "I", "me" and "my" refer to in this vault's first-person documents (`vault new
+# --narrator`). Ingest sets it as the narrator of a domain whose schema declares one.
+narrator: {name}
+"""
+
+
 def _read_yaml_dict(path: Path) -> dict | None:
     """vault.yaml parsed, `{}` when empty, None when absent."""
     try:
@@ -267,6 +275,31 @@ def ensure_vault_id(vault_root: Path) -> tuple[str, bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(raw + _VAULT_ID_BLOCK.format(vault_id=vault_id), encoding="utf-8")
     return vault_id, True
+
+
+def read_narrator(vault_root: Path) -> str | None:
+    """The narrator's name `vault new --narrator` put in vault.yaml, or None. Never raises."""
+    try:
+        data = _read_yaml_dict(Path(vault_root) / MARKER / MANIFEST)
+    except ManifestError:
+        return None
+    value = (data or {}).get("narrator")
+    return " ".join(value.split()) if isinstance(value, str) and value.strip() else None
+
+
+def write_narrator(vault_root: Path, name: str) -> bool:
+    """Append `narrator: NAME` to vault.yaml unless it has one (as text, like `ensure_vault_id`,
+    so the user's comments and layout stay). True when written."""
+    path = Path(vault_root) / MARKER / MANIFEST
+    data = _read_yaml_dict(path)
+    if data and "narrator" in data:
+        return False
+    raw = _strip_trailing_document_end_marker(path.read_text(encoding="utf-8")) if path.is_file() else ""
+    if raw and not raw.endswith("\n"):
+        raw += "\n"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(raw + _NARRATOR_BLOCK.format(name=json.dumps(" ".join(name.split()))), encoding="utf-8")
+    return True
 
 
 def _strip_trailing_document_end_marker(raw: str) -> str:
