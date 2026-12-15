@@ -285,42 +285,152 @@ v1 has no saved views; nothing to compare.
 
 ## brain01 → brain01-v2
 
-Status: not run. Counts only.
+Status: run 2026-12-14/15, benchmarked on a **patched** graph (see "Narrator links" below).
+Private vault: counts, question ids and class names only. v1 baselines are the stored runs
+8573bf4e, 68439594, f21999c5 (classic, claude-sdk, 2026-11-14/21). v2 runs: old set 9d5c1655,
+03e9c4ef, e13feadc; acceptance e3db786c, 875ba563, e143d170. Vocabulary as reviewed by the user
+before ingest (680 accepted, 79 rejected, 741 pending at the start).
+
+### Narrator links (patched for this benchmark)
+
+The vocabulary had no narrator entry. The narrator lives in the plan config
+(`domains/plan/personal_journal.yaml`); `domain_config.narrator` falls back to it, but
+`linking.candidates.build` reads only `vocab.narrator()`, and neither carry-over nor `propose`
+writes the entry. So no call-1 prompt offered a narrator candidate, the model filed first-person
+spans as `described` (1,240 of 1,250), the check refused them (`not_admitted`, 1,241) and every
+role that pointed at them (`unlinked_endpoint`, 4,540 of 4,782). The narrator entity had 7 edges
+(v1: about 10,200) and no HAPPENING had the narrator as a participant.
+
+For the benchmark only, the graph was patched without LLM calls: the logged call-1 answers
+(1,759 chunks) were replayed through `check_links` with a narrator candidate, first-person spans
+linked to it, and only edges touching the narrator kept; each occasion end was matched to its
+staged observation (same chunk, name; 4 ambiguous skipped). 4,052 `RELATES_TO` edges were MERGEd,
+tagged `_patch: 'p9-narrator'` (PARTICIPATES_IN 3,645, ATTENDED 136, HAS_PLAN 117, ORGANISED 67,
+WITNESSES 55, other 33); 4,052 of 6,405 happenings now have the narrator. Staging is unchanged,
+so the extraction check and drop log below describe the unpatched extraction, and a re-extract
+replaces the patch. A real re-extract gives the model the candidate, which can change other
+answers too, so scores on the patched graph may differ slightly from it.
 
 ### Old benchmark (29 questions)
 
 | Section | Questions | v1 correct | v2 correct (median of 3) | Δ | Pass |
 |---|---|---|---|---|---|
+| All | 29 | 7 [9, 7, 5] | 9 [11, 9, 8] | +2 | yes |
+
+| | v1 per run | v2 per run |
+|---|---|---|
+| Musts met | 132/171, 124/171, 119/173 | 146/173, 141/169, 151/177 |
+| Wrong | 0, 1, 0 | 0, 0, 0 |
+| Ungraded | 1, 1, 1 | 1, 1, 0 |
+
+Questions where v2 is correct in at least 2 more of 3 runs: Q07, Q17, Q18, Q21, Q22. Where v1
+is: Q16, Q28.
 
 ### Acceptance (journal set, 15 questions)
 
 | Musts | Answered in ≥ 2 of 3 | Must-nots hit | Pass |
 |---|---|---|---|
+| 66 | 53 | 0 / 1 / 0 | no |
+
+Correct per run 8 / 7 / 10; wrong 1 / 1 / 0 (Q312 each time it is wrong). The misses gather in
+two questions:
+- **Q312** (overnight trips per year): misses its 4 count Musts in all 3 runs. The mart
+  `whole_trip` table has 0 rows in v2 (v1: 167): the trip rule reads LOCATION `place_type`
+  against `home.away_place_types`, and the v2 journal schema no longer declares `place_type`
+  (P8b moved it to `type_examples`, which extraction left empty on all 2,357 LOCATION
+  observations). The agent counts trips from text and over-counts.
+- **Q307** (plans that did not happen): 3-5 of 6 Musts missed per run. Note 12's path was PLAN
+  `status` free text; v2 PLAN is an occasion with closed types, and no failed-plan type or
+  property is read for it.
 
 ### Extraction recall
 
+`extraction check --sample 30`, seed 0, each side its own chunks (v1 2,091 chunks, v2 1,759; only
+1 of v1's 30 sampled chunks has the same text in v2, so no like-for-like row).
+
 | Domain | Sample | v1 claims | v2 claims | v1 roles | v2 roles | v1 dates | v2 dates | Pass |
 |---|---|---|---|---|---|---|---|---|
+| personal_journal | 30 / 30 | 0.92 | 0.88 | 0.96 | 0.94 | 0.88 | 0.92 | no (claims, roles) |
+
+v2 is 4 points lower on claims and 2 on roles, 4 higher on dates; all within a few items on 30
+chunks. The v2 check reads unpatched staging, so the missing narrator roles count against it.
 
 ### Drop log
 
+58,212 items; 7,037 dropped, 30 adjusted.
+
 | Reason | Items | Share | Documents | Explanation |
 |---|---|---|---|---|
+| unlinked_endpoint | 4,782 | 8.2 % | 1,309 | **over threshold**: 4,540 in the documents with a first-person `not_admitted`; the missing narrator entry (above) |
+| not_admitted | 1,247 | 2.1 % | 1,241 | 1,241 are first-person spans, same cause |
+| bad_link | 296 | 0.5 % | 258 | under threshold |
+| undeclared_relationship | 291 | 0.5 % | 202 | under threshold |
+| bad_class | 247 | 0.4 % | 63 | under threshold |
+| ambiguous_relationship | 83 | 0.1 % | 78 | under threshold |
+| described_not_who | 48 | 0.1 % | 44 | under threshold |
+| span_missing | 43 | 0.1 % | 40 | under threshold |
+| downgraded | 30 | 0.1 % | 25 | adjusted, kept |
+
+Without the first-person drops the remaining reasons total about 1,250 (2.1 %).
 
 ### Cost and time
 
 | | Documents | Wall time | LLM calls | Est. cost (USD) |
 |---|---|---|---|---|
-| v1 | | | | |
-| v2 | | | | |
+| v1 | 1,734 | not measured (no ingest jobs left in the registry) | not measured | not measured |
+| v2 | 1,756 (0 failed) | 14.3 h (`ingest sync`, one file at a time) | 7,174 chat + 22,580 embedding; plus 99 `propose` | not measured |
 
 ### Views
 
 | View | v1 rows | v2 rows | Pass |
 |---|---|---|---|
+| meetings_in_range (2023-2026) | 829 | 0 | no |
+| trips_by_year | not run (needs `place`) | not run | — |
+
+Both views name v1 classes (`EVENT`, `ACTIVITY`) or v1 predicates (`WENT_TO` through
+`ASSERTS_RELATION`); v2 has one HAPPENING class. They need porting (`docs/schema-port-guide.md`),
+as the mart declaration was.
+
+### Graph shape
+
+| | v1 | v2 (before the patch) |
+|---|---|---|
+| Documents | 1,734 | 1,756 |
+| Chunks | 2,091 | 1,759 |
+| Entities | 10,076 | 9,578 |
+| Entity edges | 20,482 | 16,355 |
+| Entities per document (median / max) | 9 / 82 | 9 / 46 |
+| Edges per entity (median / p90 / max) | 2 / 5 / 9,102 | 2 / 5 / 976 |
+| Observations per entity (mean / max) | 1.95 / 2,035 | 1.80 / 378 |
+| Entities in 2+ documents | 1,067 | 1,103 |
+| Isolated entities | 433 | 634 |
+| Largest connected component | 9,591 (95 %) | 8,240 (86 %) |
+| Classes in use | 11 | 8 |
+| Relationship types in use | 160 | 49 |
+
+- **Same size, fewer kinds.** Entities fall 5 %; EVENT (2,833) and ACTIVITY (2,417) become one
+  HAPPENING class (6,405); IDEA 508 → 166, EMOTION 320 → 12 (a category class now), OBJECT
+  864 → 452, PLAN 514 → 281; PERSON, LOCATION and ORGANIZATION change little.
+- **Relationship types 160 → 49**, from the closed role vocabulary. v1's top types were
+  PARTICIPATES_IN, PERFORMS, WENT_TO, SPENDS_TIME_WITH; v2's are PARTICIPATES_IN, OCCURS_AT,
+  FOLLOWS_FROM (1,500, new: happening → happening), INVOLVES, IS_AFFECTED_BY, ABOUT_IDEA.
+- **The narrator hub** (v1 max degree 9,102, the narrator) is the missing piece in v2 (max 976);
+  the patch adds it back, with 4,052 edges.
+- **Cross-document identity grew** slightly (1,067 → 1,103 entities in 2+ documents).
 
 ### Cutover
 
-Not done. Needs the user's agreement (plan Task 6).
+Not done. Needs the user's agreement (plan Task 6), and the narrator fix and the user's schema
+and vocabulary work (IDEA narrowed, PROJECT added) first, then a re-extract.
 
 ### Findings and fixes
+
+- **Narrator entry missing from the vocabulary** (above). Fix in code: carry-over or the first
+  `propose` writes an accepted narrator entry from the plan config's narrator, or
+  `linking.candidates.build` falls back to `domain_config.narrator`. Not yet built.
+- **LOCATION `place_type` dropped by P8b** breaks the mart trip rule (Q312). Either declare the
+  property again or make the rule read LOCATION `type` and fill `type_examples` at extraction.
+- **Saved views and the mart declaration need porting** to v2 classes; the mart was ported by hand
+  before ingest, the two views were not.
+- **PLAN outcome** (Q307): a closed type or property for "did not happen" (cancelled, postponed,
+  on hold) would make it answerable from the graph.
