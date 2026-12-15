@@ -20,7 +20,7 @@ FORMAT = 1
 STATUSES = ("accepted", "pending", "rejected")
 SOURCES = ("proposal", "user", "graph", "promotion", "carry-over")
 _KEYS = ("id", "name", "class", "status", "aliases", "proposed_aliases", "documents", "source",
-         "disambiguator", "narrator", "merged_ids", "split_from", "split_alias")
+         "disambiguator", "narrator", "merged_ids", "split_from", "split_alias", "type")
 
 
 class VocabularyError(ValueError):
@@ -42,6 +42,7 @@ class Entry:
     merged_ids: list[str] = field(default_factory=list)
     split_from: str = ""
     split_alias: str = ""
+    type: str = ""
 
     def forms(self) -> set[str]:
         """Normalised name and aliases: what a mention may match."""
@@ -54,6 +55,8 @@ class Entry:
                 out[key] = list(getattr(self, key))
         out["documents"] = self.documents
         out["source"] = self.source
+        if self.type:
+            out["type"] = self.type
         if self.disambiguator:
             out["disambiguator"] = self.disambiguator
         if self.narrator:
@@ -139,6 +142,8 @@ def _entry(raw, source: str) -> Entry:
         raise VocabularyError(f"{source}: entry {raw['id']}: documents must be a count")
     if not isinstance(raw.get("narrator", False), bool):
         raise VocabularyError(f"{source}: entry {raw['id']}: narrator must be true or false")
+    if not isinstance(raw.get("type", ""), str):
+        raise VocabularyError(f"{source}: entry {raw['id']}: type must be a string")
     if not isinstance(raw.get("split_alias", ""), str):
         raise VocabularyError(f"{source}: entry {raw['id']}: split_alias must be a string")
     return Entry(id=raw["id"].strip(), name=raw["name"].strip(), entity_class=raw["class"].strip(),
@@ -146,7 +151,8 @@ def _entry(raw, source: str) -> Entry:
                  proposed_aliases=list(raw.get("proposed_aliases", [])), documents=raw.get("documents", 0),
                  source=src, disambiguator=str(raw.get("disambiguator") or ""),
                  narrator=raw.get("narrator") is True, merged_ids=list(raw.get("merged_ids", [])),
-                 split_from=str(raw.get("split_from") or ""), split_alias=raw.get("split_alias", "").strip())
+                 split_from=str(raw.get("split_from") or ""), split_alias=raw.get("split_alias", "").strip(),
+                 type=" ".join(str(raw.get("type") or "").split()))
 
 
 def check(vocab: Vocabulary, source: str = "") -> None:

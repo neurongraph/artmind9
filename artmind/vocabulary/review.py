@@ -31,7 +31,7 @@ def _done(v: Vocabulary, line: str, *, before: Vocabulary | None = None) -> tupl
     return v, line
 
 
-def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = False) -> tuple[Vocabulary, str]:
+def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = False, type: str | None = None) -> tuple[Vocabulary, str]:
     if isinstance(aliases, str):
         aliases = [aliases]
     v = vocab.copy()
@@ -43,6 +43,9 @@ def accept(vocab: Vocabulary, entry_id: str, *, aliases=(), narrator: bool = Fal
     e.proposed_aliases = [a for a in e.proposed_aliases if normalise(a) not in chosen]
     added = e.aliases[before:]
     note = f" (+ aliases: {', '.join(added)})" if added else ""
+    if type is not None and " ".join(str(type).split()) != e.type:
+        e.type = " ".join(str(type).split())
+        note += f" (type: {e.type or 'none'})"
     if narrator:
         previous = next((o for o in v.entries if o.narrator and o.id != e.id), None)
         for other in v.entries:
@@ -91,6 +94,7 @@ def merge(vocab: Vocabulary, keep_id: str, drop_id: str) -> tuple[Vocabulary, st
     keep.documents = max(keep.documents, drop.documents)
     keep.merged_ids = [*keep.merged_ids, drop.id, *drop.merged_ids]
     keep.narrator = keep.narrator or drop.narrator
+    keep.type = keep.type or drop.type
     if "accepted" in (keep.status, drop.status):
         keep.status = "accepted"
     v.entries = [e for e in v.entries if e.id != drop.id]
@@ -111,7 +115,22 @@ def reclass(vocab: Vocabulary, entry_id: str, new_class: str) -> tuple[Vocabular
         raise VocabularyError(f"{e.id} is the narrator; it stays a PERSON")
     old = e.entity_class
     e.entity_class = new_class
-    return _done(v, f"{e.id} {e.name} class {old} -> {new_class}", before=vocab)
+    dropped = f" (type {e.type} cleared)" if e.type else ""
+    e.type = ""  # a type belongs to its class's list
+    return _done(v, f"{e.id} {e.name} class {old} -> {new_class}{dropped}", before=vocab)
+
+
+def retype(vocab: Vocabulary, entry_id: str, new_type: str) -> tuple[Vocabulary, str]:
+    """Set an entry's `type` (empty clears it). Whether the type is one the class declares is the
+    caller's check: this module knows no schema."""
+    new_type = " ".join(str(new_type or "").split())
+    v = vocab.copy()
+    e = v.get(entry_id)
+    old = e.type
+    if old == new_type:
+        raise VocabularyError(f"{e.id} {e.name} already has type {new_type or 'none'}")
+    e.type = new_type
+    return _done(v, f"{e.id} {e.name} type {old or 'none'} -> {new_type or 'none'}")
 
 
 def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = None,
@@ -124,7 +143,7 @@ def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = No
     e.aliases = [a for a in e.aliases if a is not match]
     new_name = " ".join(str(name or match).split())
     new = Entry(id=v.new_id(e.entity_class, new_name), name=new_name, entity_class=e.entity_class,
-                status="pending", aliases=[match] if normalise(match) != normalise(new_name) else [],
+                status="pending", type=e.type, aliases=[match] if normalise(match) != normalise(new_name) else [],
                 source="user", disambiguator=" ".join(str(disambiguator or "").split()), split_from=e.id,
                 split_alias=match)
     v.entries.append(new)

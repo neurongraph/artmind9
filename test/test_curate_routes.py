@@ -401,3 +401,19 @@ def test_vocabulary_batch_route_runs_one_batch_command_and_defaults_to_a_dry_run
     assert seen[0][:4] == ["vocabulary", "batch", "--domain", "demo"] and seen[0][-1] == "--dryRun"
     assert seen[1][-1].startswith("@") and "--dryRun" not in seen[1]
     assert client.post("/api/curate/vocabulary/batch", json={"domain": "demo", "ops": []}).status_code == 400
+
+
+def test_vocabulary_batch_route_passes_type_and_class_through_to_the_ops_file(client, monkeypatch):
+    import json
+
+    seen = []
+
+    def fake(args):
+        seen.append(json.loads(open(args[args.index("--ops") + 1][1:], encoding="utf-8").read()))
+        return {"effect": {"summary": "s"}, "refused": []}
+
+    monkeypatch.setattr(curate_routes, "_cli", fake)
+    ops = [{"action": "retype", "id": "v-1", "type": "venue"}, {"action": "reclass", "id": "v-2", "class": "PROJECT", "type": "coding"}]
+    r = client.post("/api/curate/vocabulary/batch", json={"domain": "demo", "ops": ops, "dry_run": False})
+    assert r.status_code == 200
+    assert seen[0][0]["type"] == "venue" and seen[0][1]["class"] == "PROJECT" and seen[0][1]["type"] == "coding"

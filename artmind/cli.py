@@ -444,7 +444,7 @@ click.rich_click.COMMAND_GROUPS = {
     "artmind vocabulary": [
         {"name": "Build", "commands": ["propose", "promote"]},
         {"name": "Read", "commands": ["list", "show"]},
-        {"name": "Review", "commands": ["accept", "narrator", "merge", "rename", "split", "reject", "batch"]},
+        {"name": "Review", "commands": ["accept", "narrator", "merge", "rename", "split", "reject", "batch", "retype"]},
         {"name": "Repair", "commands": ["rekey"]},
     ],
     "artmind mart": [{"name": "Mart", "commands": ["build", "enrich", "status", "review", "calendar"]}],
@@ -5406,6 +5406,23 @@ def _vocabulary_failed_warnings(domain: str, failed: list[str]) -> list[str]:
             f"staging is rekeyed. Retry with: {_vocabulary_rekey_command(domain)}"]
 
 
+def _vocabulary_type_issue(domain: str, entry) -> tuple[str, str] | None:
+    """`("error"|"warn", message)` when the entry's `type` is not one its class declares, else None.
+    A closed `types:` list refuses; an illustrative `type_examples:` list only warns. A class that
+    declares no types (or no readable schema) accepts any type with a warning-free pass."""
+    if not entry.type:
+        return None
+    from artmind.schema_validate import _own_schema, class_types, type_key
+
+    schema = _own_schema(domain)
+    decl = ((schema or {}).get("entity_types") or {}).get(entry.entity_class)
+    declared = class_types(decl)
+    if not declared or type_key(entry.type) in {type_key(t) for t in declared}:
+        return None
+    where = f"{entry.id} {entry.name}: type {entry.type!r} is not declared for {entry.entity_class} ({', '.join(declared)})"
+    return ("error" if isinstance(decl, dict) and decl.get("types") else "warn", where)
+
+
 def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action, *, payload_extra=None) -> None:
     """Run one pure review action, save unless a dry run, print the entry and the effect.
     On a `linking` domain the decision also rekeys the staged observations (P4b spec 10.3)."""
@@ -5417,6 +5434,15 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action, *, pay
         new, line = action(vocab)
         model.check(new)
         path = model.vocabulary_file(vocab.domain)  # the file read: the root's for a child without its own
+        type_notes = []
+        before_types = {e.id: (e.entity_class, e.type) for e in vocab.entries}
+        for e in new.entries:
+            if e.type and before_types.get(e.id) != (e.entity_class, e.type):
+                issue = _vocabulary_type_issue(domain, e)
+                if issue and issue[0] == "error":
+                    raise model.VocabularyError(issue[1])
+                if issue:
+                    type_notes.append(issue[1])
     except model.VocabularyError as exc:
         raise click.ClickException(str(exc)) from exc
     lines = line if isinstance(line, list) else [line]
@@ -5436,7 +5462,7 @@ def _vocabulary_decide(domain: str, dry_run: bool, compact: bool, action, *, pay
         if extra:
             summary += f"; rekeys {plan['observations']} observations in {plan['folders']} documents"
     effect = Effect(summary=summary, changes=changes, reversible=True, travels=True, records=records)
-    payload = {"domain": domain, "path": str(path), "decision": line, "warnings": [], **payload_extra,
+    payload = {"domain": domain, "path": str(path), "decision": line, "warnings": list(type_notes), **payload_extra,
                "next": f"artmind vocabulary list --domain {shlex.quote(new.domain)} --status pending"}
     if payload_extra.get("refused"):
         payload["warnings"].append(f"{len(payload_extra['refused'])} of {payload_extra['requested']} decisions refused (see `refused`)")
@@ -5666,15 +5692,30 @@ def vocabulary_show(entry_id: str, domain: str, compact: bool) -> None:
 @click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
 @click.option("--alias", "aliases", multiple=True, help="Add an alias (repeatable); a proposed alias moves to aliases")
 @click.option("--narrator", is_flag=True, help="Make this entry the domain's narrator (first-person author)")
+@click.option("--type", "type_", default=None, help="Set the entry's type (one the class declares; empty clears it)")
 @dry_run_option("Report the decision; write nothing", legacy=False)
 @compact_option
-def vocabulary_accept(entry_id: str, domain: str, aliases: tuple[str, ...], narrator: bool, dry_run: bool,
-                      compact: bool) -> None:
+def vocabulary_accept(entry_id: str, domain: str, aliases: tuple[str, ...], narrator: bool, type_: str | None,
+                      dry_run: bool, compact: bool) -> None:
     """Accept an entry; extraction links mentions to it."""
     from artmind.vocabulary import review
 
     _vocabulary_decide(domain, dry_run, compact,
-                       lambda v: review.accept(v, entry_id, aliases=aliases, narrator=narrator))
+                       lambda v: review.accept(v, entry_id, aliases=aliases, narrator=narrator, type=type_))
+
+
+@vocabulary_group.command("retype")
+@click.argument("entry_id")
+@click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entry")
+@click.option("--type", "type_", required=True, help="The type (one the class declares); empty clears it")
+@dry_run_option("Report the decision; write nothing", legacy=False)
+@compact_option
+def vocabulary_retype(entry_id: str, domain: str, type_: str, dry_run: bool, compact: bool) -> None:
+    """Set an entry's type (venue, employer, ...). A closed `types:` list refuses another value; an
+    illustrative `type_examples:` list only warns."""
+    from artmind.vocabulary import review
+
+    _vocabulary_decide(domain, dry_run, compact, lambda v: review.retype(v, entry_id, type_))
 
 
 @vocabulary_group.command("narrator")
@@ -5765,8 +5806,8 @@ def vocabulary_split(entry_id: str, domain: str, alias: str, new_name: str | Non
 @click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entries")
 @click.option("--ops", "ops_arg", required=True,
               help="Decisions as JSON, or @FILE holding it: a list of {action, id, drop_id, name, alias, "
-                   "aliases, disambiguator, class} where action is accept, reject, rename, merge, split or "
-                   "reclass (move an entry to another class)")
+                   "aliases, disambiguator, class, type} where action is accept, reject, rename, merge, split, "
+                   "reclass (move an entry to another class; `type` may follow) or retype (set the type)")
 @dry_run_option("Report the decisions; write nothing", legacy=False)
 @compact_option
 def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) -> None:
@@ -5786,7 +5827,7 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
     if not isinstance(ops, list) or not ops or not all(isinstance(o, dict) for o in ops):
         raise click.ClickException("--ops must be a non-empty list of decisions")
     needs = {"accept": ("id",), "reject": ("id",), "rename": ("id", "name"), "merge": ("id", "drop_id"),
-             "split": ("id", "alias"), "reclass": ("id", "class")}
+             "split": ("id", "alias"), "reclass": ("id", "class"), "retype": ("id", "type")}
     refused: list[dict] = []
     applied: list[str] = []
 
@@ -5817,13 +5858,19 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
                         raise model.VocabularyError(f"{act} needs {field}")
                 eid = str(op["id"]).strip()
                 if act == "accept":
-                    new, line = review.accept(current, eid, aliases=list(op.get("aliases") or []))
+                    new, line = review.accept(current, eid, aliases=list(op.get("aliases") or []),
+                                              type=(str(op["type"]) if str(op.get("type") or "").strip() else None))
                 elif act == "reject":
                     new, line = review.reject(current, eid)
                 elif act == "rename":
                     new, line = review.rename(current, eid, str(op["name"]).strip())
                 elif act == "reclass":
                     new, line = review.reclass(current, resolve(current, eid), str(op["class"]))
+                    if str(op.get("type") or "").strip():
+                        new, line2 = review.retype(new, resolve(current, eid), str(op["type"]))
+                        line += "; " + line2.split(" ", 2)[-1]
+                elif act == "retype":
+                    new, line = review.retype(current, resolve(current, eid), str(op["type"]))
                 elif act == "merge":
                     new, line = review.merge(current, resolve(current, eid), str(op["drop_id"]).strip())
                 else:
@@ -5831,6 +5878,12 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
                                              name=(str(op.get("name") or "").strip() or None),
                                              disambiguator=str(op.get("disambiguator") or ""))
                 model.check(new)
+                before_types = {e.id: (e.entity_class, e.type) for e in current.entries}
+                for e in new.entries:
+                    if e.type and before_types.get(e.id) != (e.entity_class, e.type):
+                        issue = _vocabulary_type_issue(domain, e)
+                        if issue and issue[0] == "error":
+                            raise model.VocabularyError(issue[1])
             except model.VocabularyError as exc:
                 refused.append({"index": index, "action": act, "id": str(op.get("id") or ""), "error": str(exc)})
                 continue

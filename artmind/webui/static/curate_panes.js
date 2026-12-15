@@ -755,6 +755,8 @@ async function cpLoadVocabulary() {
         : op.action === "reject" ? `Reject “${nameOf(op.id)}”`
         : op.action === "rename" ? `Rename “${nameOf(op.id)}” → “${op.name}”`
         : op.action === "merge" ? `Merge “${nameOf(op.drop_id)}” into “${nameOf(op.id)}”` + (rowsById.has(op.id) ? "" : " (resolved when you apply)")
+        : op.action === "retype" ? `Set type of “${nameOf(op.id)}” to ${op.type}`
+        : op.action === "reclass" ? `Move “${nameOf(op.id)}” to ${op.class}` + (op.type ? ` (type ${op.type})` : "")
         : `Split alias “${op.alias}” off “${nameOf(op.id)}”`;
       if (op.action === "merge") cs.unstage(op.id);
       cs.stage(key, op, text);
@@ -789,7 +791,7 @@ async function cpLoadVocabulary() {
     const table = el("table", "dash-table curate-table");
     const head = el("thead"); const hr = el("tr");
     hr.appendChild(cpTd(master));
-    for (const h of ["Name", "Class", "Documents", "Aliases", ""]) hr.appendChild(el("th", null, h));
+    for (const h of ["Name", "Class", "Type", "Documents", "Aliases", ""]) hr.appendChild(el("th", null, h));
     head.appendChild(hr);
     table.appendChild(head);
     const tbody = el("tbody");
@@ -806,11 +808,12 @@ async function cpLoadVocabulary() {
         cpBtn("Reject", () => stage({ action: "reject", id: r.id })),
         cpBtn("Rename…", () => { const n = window.prompt("New name", r.name); if (n && n.trim()) stage({ action: "rename", id: r.id, name: n.trim() }); }),
         cpBtn("Merge into…", () => { const k = window.prompt(`Fold “${r.name}” into which entry? Type its name or id (accepted entries count too).`); if (k && k.trim()) stage({ action: "merge", id: k.trim(), drop_id: r.id }); }),
+        cpBtn("Set type…", () => { const t = window.prompt(`Type of “${r.name}” (${r.class}${r.type ? `, now ${r.type}` : ""})`, r.type || ""); if (t && t.trim()) stage({ action: "retype", id: r.id, type: t.trim() }); }),
         cpBtn("Split alias…", () => { const a = window.prompt("Which alias names someone else?"); if (a && a.trim()) stage({ action: "split", id: r.id, alias: a.trim() }); }));
-      tr.append(cpTd(box), nameCell, cpTd(r.class), cpTd(r.documents), cpTd(aliases), cpTd(acts));
+      tr.append(cpTd(box), nameCell, cpTd(r.class), cpTd(r.type || ""), cpTd(r.documents), cpTd(aliases), cpTd(acts));
       tr.title = r.id;
       tbody.appendChild(tr);
-      rowEls.push({ tr, r, box, badge, cls: r.class || "", text: `${r.name} ${aliases}`.toLowerCase() });
+      rowEls.push({ tr, r, box, badge, cls: r.class || "", text: `${r.name} ${aliases} ${r.type || ""}`.toLowerCase() });
     }
     table.appendChild(tbody);
     // Client-side filter: class dropdown + free text over name and aliases. Kept across reloads.

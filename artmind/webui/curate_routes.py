@@ -11,7 +11,7 @@ import os
 import threading
 
 from fastapi import Depends, FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from artmind.webui.data_model_gate import data_model_gate
 
@@ -405,6 +405,10 @@ class VocabularyBatchOp(BaseModel):
     alias: str = ""
     aliases: list[str] = []
     disambiguator: str = ""
+    type: str = ""                    # retype; accept and reclass may carry one
+    cls: str = Field("", alias="class")   # reclass: the class the entry moves to
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class VocabularyBatchRequest(BaseModel):
@@ -787,7 +791,7 @@ def register_curate_routes(app: FastAPI) -> FastAPI:
         if not req.ops:
             raise HTTPException(status_code=400, detail="no decisions to apply")
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as fh:
-            json.dump([op.model_dump(exclude_defaults=False) for op in req.ops], fh)
+            json.dump([op.model_dump(by_alias=True) for op in req.ops], fh)
             path = fh.name
         args = ["vocabulary", "batch", "--domain", req.domain, "--ops", f"@{path}"]
         if req.dry_run:

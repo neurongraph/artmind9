@@ -22,6 +22,7 @@ class Candidate:
     aliases: tuple[str, ...]
     narrator: bool
     forms: frozenset[str]
+    type: str = ""
 
 
 def _forms(entry: Entry) -> set[str]:
@@ -74,6 +75,6 @@ def build(chunk_text: str, vocab: Vocabulary, schema: dict, *, cap: int = CANDID
     room = max(cap - len(chosen), 0)
     chosen += [h[3] for h in hits[:room]]
     return [
-        Candidate(i, e.id, e.name, e.entity_class, tuple(e.aliases), e is narrator or e.narrator, frozenset(_forms(e)))
+        Candidate(i, e.id, e.name, e.entity_class, tuple(e.aliases), e is narrator or e.narrator, frozenset(_forms(e)), e.type)
         for i, e in enumerate(chosen, start=1)
     ], len(hits) > room

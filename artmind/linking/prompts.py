@@ -52,7 +52,7 @@ def call1(text: str, schema: dict, candidates) -> str:
     has_narrator = any(c.narrator for c in candidates)
     rows = []
     for c in candidates:
-        bits = [f"C{c.number} {c.entity_class} {c.name}"]
+        bits = [f"C{c.number} {c.entity_class}{'/' + c.type if getattr(c, 'type', '') else ''} {c.name}"]
         if c.aliases:
             bits.append("also: " + " | ".join(c.aliases))
         if c.narrator:
