@@ -129,3 +129,31 @@ def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = No
                 split_alias=match)
     v.entries.append(new)
     return _done(v, f"{match} split from {e.id} {e.name} as {new.id} {new.name}")
+
+
+def set_narrator(vocab: Vocabulary, name: str, entity_class: str, aliases=()) -> tuple[Vocabulary, str]:
+    """Make the entry of `entity_class` that has `name` among its forms the narrator (accepted, extra
+    `aliases` added), or create an accepted entry for it (`source: user`). Several matching entries
+    are refused, naming them. The previous narrator loses its flag (`accept` does that)."""
+    name = " ".join(str(name or "").split())
+    entity_class = str(entity_class or "").strip()
+    if not name:
+        raise VocabularyError("the narrator's name is empty")
+    wanted = normalise(name)
+    matches = [e for e in vocab.entries
+               if e.entity_class == entity_class and e.status in ("accepted", "pending") and wanted in e.forms()]
+    if len(matches) > 1:
+        raise VocabularyError(f"{name!r} matches {len(matches)} {entity_class} entries "
+                              f"({', '.join(f'{e.id} {e.name}' for e in matches)}); "
+                              "merge them or run `vocabulary accept ID --narrator`")
+    if matches:
+        return accept(vocab, matches[0].id, aliases=aliases, narrator=True)
+    v = vocab.copy()
+    entry = Entry(id=v.new_id(entity_class, name), name=name, entity_class=entity_class, status="accepted",
+                  aliases=_add_unique([], aliases, exclude=[name]), source="user", narrator=True)
+    previous = next((o for o in v.entries if o.narrator), None)
+    for other in v.entries:
+        other.narrator = False
+    v.entries.append(entry)
+    note = f" (narrator; was {previous.id} {previous.name})" if previous else " (narrator)"
+    return _done(v, f"{entry.id} {entry.name} created, accepted{note}", before=vocab)

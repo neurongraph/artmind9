@@ -72,6 +72,12 @@ def narrator(domain: str) -> dict | None:
                 aliases.append(alias)
         return {"entity_class": _class_name(entry.entity_class, str(vocabulary.vocabulary_file(domain))),
                 "name": entry.name, "aliases": aliases}
+    return plan_narrator(domain)
+
+
+def plan_narrator(domain: str) -> dict | None:
+    """The narrator the plan config file names (`{entity_class, name, aliases}`), ignoring the
+    vocabulary; None when there is none. Raises DomainConfigError for a malformed one."""
     path = config_file(domain)
     if path is None:
         return None

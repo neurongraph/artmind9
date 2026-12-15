@@ -49,6 +49,7 @@ def call1(text: str, schema: dict, candidates) -> str:
     names = _by_kind(schema, "name")
     categories = _by_kind(schema, "category")
     occasions = _by_kind(schema, "occasion")
+    has_narrator = any(c.narrator for c in candidates)
     rows = []
     for c in candidates:
         bits = [f"C{c.number} {c.entity_class} {c.name}"]
@@ -83,7 +84,7 @@ def call1(text: str, schema: dict, candidates) -> str:
     sections.append(
         "Rules:\n"
         "- A mention is a span copied exactly from TEXT. Link it to a known entity id (C<n>) when it refers to "
-        "one: by name, alias, nickname, or \"I/me/my\" for the narrator.\n"
+        "one: by name, alias, nickname" + (", or \"I/me/my\" for the narrator" if has_narrator else "") + ".\n"
         "- A named thing of a named class that is not in the list is \"proposed\", with its name as written "
         "and its class. Never propose a pronoun, a generic noun or a file name.\n"
         "- A person described but not named (\"a man in a grey suit\") is \"described\", and only as the who "
@@ -95,8 +96,9 @@ def call1(text: str, schema: dict, candidates) -> str:
         + ("- An occasion: what (a short name of what happened, never only its type), type (from its class's "
            "list), when (the date phrase as written, or omit; also your own ISO date for it as when_iso if you "
            "can tell), and its roles who/where/about/why, each a list of {\"ref\": mention or occasion id, "
-           "\"rel\": the relationship name for that role}. A first-person occasion's who includes the narrator. "
-           "Something planned for later is an occasion with a future when or none.\n" if occasions else "")
+           "\"rel\": the relationship name for that role}. "
+           + ("A first-person occasion's who includes the narrator. " if has_narrator else "")
+           + "Something planned for later is an occasion with a future when or none.\n" if occasions else "")
         + "- context: the sentence of TEXT it comes from, copied exactly. derivation: \"stated\" when TEXT "
         "says it, \"inferred\" when you conclude it.\n"
     )

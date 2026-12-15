@@ -30,6 +30,9 @@ property_aliases:
   emotional_significance_to_diarist: emotional_significance
   location_on_date: location
   outcome_or_result: outcome
+narrator:
+  entity_class: PERSON
+  guidance: The entries are written in the first person; I, me and my are this one person, the diarist.
 entity_types:
   PERSON:
     kind: recurrent

@@ -116,6 +116,52 @@ def domain_graph_extraction(domain: str) -> bool:
     return graph_extraction_enabled(schema if isinstance(schema, dict) else {})
 
 
+_NARRATOR_KEYS = ("entity_class", "guidance")
+
+
+def schema_narrator(schema: dict | None) -> dict | None:
+    """`{entity_class, guidance}` when the schema declares `narrator:` (its documents are written
+    in the first person by one person; the class holds that person), else None. A malformed
+    declaration reads as absent here; `domains validate` reports it."""
+    raw = (schema or {}).get("narrator")
+    if not isinstance(raw, dict) or not isinstance(raw.get("entity_class"), str) or not raw["entity_class"].strip():
+        return None
+    guidance = raw.get("guidance")
+    return {"entity_class": raw["entity_class"].strip(),
+            "guidance": guidance.strip() if isinstance(guidance, str) else ""}
+
+
+def domain_narrator(domain: str) -> dict | None:
+    """`schema_narrator` for `domain`'s own schema file. A dotted child does not inherit it; a
+    missing or unreadable schema declares none."""
+    return schema_narrator(_own_schema(domain))
+
+
+def _narrator_errors(schema: dict, entity_types: dict, label: str) -> list[str]:
+    """`narrator: {entity_class: CLASS, guidance?: TEXT}`: the class the first-person author is
+    an instance of. It must be a declared class whose identity is `name`."""
+    if "narrator" not in schema:
+        return []
+    setting = schema["narrator"]
+    where = f"{label}.narrator"
+    if not isinstance(setting, dict):
+        return [f"{where}: must be a map, e.g. {{entity_class: PERSON, guidance: ...}}"]
+    errors = [f"{where}: unknown key {k!r} (allowed: {', '.join(_NARRATOR_KEYS)})"
+              for k in setting if k not in _NARRATOR_KEYS]
+    cls = setting.get("entity_class")
+    if not isinstance(cls, str) or not cls.strip():
+        errors.append(f"{where}.entity_class: required, the class the narrator is an instance of")
+    elif cls not in entity_types:
+        errors.append(f"{where}.entity_class: {cls!r} is not a class of this schema's entity_types")
+    elif class_identity(schema, cls) != "name":
+        errors.append(f"{where}.entity_class: {cls!r} must have identity `name` "
+                      f"(it is {class_identity(schema, cls)!r})")
+    guidance = setting.get("guidance")
+    if guidance is not None and not isinstance(guidance, str):
+        errors.append(f"{where}.guidance: must be a string")
+    return errors
+
+
 NOTE_OUTPUT_DEFAULT_TO = "{dir}/{stem}.md"
 
 
@@ -438,6 +484,7 @@ def _validate_schema_checks(schema: dict, meta: dict, schema_name: str = "") -> 
     errors.extend(_property_alias_errors(schema, entity_types, prefix, label))
     errors.extend(_temporal_document_errors(schema, label))
     errors.extend(_document_entity_errors(schema, entity_types, label))
+    errors.extend(_narrator_errors(schema, entity_types, label))
     errors.extend(_property_decl_errors(entity_types, label))
     return errors
 

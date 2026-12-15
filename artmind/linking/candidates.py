@@ -32,6 +32,25 @@ def _forms(entry: Entry) -> set[str]:
     return forms
 
 
+def _configured_narrator(vocab: Vocabulary) -> Entry | None:
+    """Safety net: no entry carries the narrator flag but the domain's plan config names one. Use
+    the single accepted or pending entry of that class whose forms hold the configured name. No
+    synthetic candidate is made for a name with no entry: every link carries an entry id that
+    rekey and promotion look up in the vocabulary, and one that is not there would be rejected."""
+    from artmind import domain_config
+
+    try:
+        configured = domain_config.plan_narrator(vocab.domain)
+    except (domain_config.DomainConfigError, ValueError):
+        return None
+    if not configured:
+        return None
+    wanted = normalise(configured["name"])
+    matches = [e for e in vocab.entries
+               if e.entity_class == configured["entity_class"] and e.status in _LIVE and wanted in e.forms()]
+    return matches[0] if len(matches) == 1 else None
+
+
 def build(chunk_text: str, vocab: Vocabulary, schema: dict, *, cap: int = CANDIDATE_CAP
           ) -> tuple[list[Candidate], bool]:
     """`(candidates, capped)`: the narrator first (when its class is a vocabulary class), then
@@ -41,7 +60,7 @@ def build(chunk_text: str, vocab: Vocabulary, schema: dict, *, cap: int = CANDID
     allowed = set(classes(schema))
     text = normalise(chunk_text)
     chosen: list[Entry] = []
-    narrator = vocab.narrator()
+    narrator = vocab.narrator() or _configured_narrator(vocab)
     if narrator and narrator.entity_class in allowed:
         chosen.append(narrator)
     hits = []
@@ -55,6 +74,6 @@ def build(chunk_text: str, vocab: Vocabulary, schema: dict, *, cap: int = CANDID
     room = max(cap - len(chosen), 0)
     chosen += [h[3] for h in hits[:room]]
     return [
-        Candidate(i, e.id, e.name, e.entity_class, tuple(e.aliases), e.narrator, frozenset(_forms(e)))
+        Candidate(i, e.id, e.name, e.entity_class, tuple(e.aliases), e is narrator or e.narrator, frozenset(_forms(e)))
         for i, e in enumerate(chosen, start=1)
     ], len(hits) > room
