@@ -97,6 +97,23 @@ def merge(vocab: Vocabulary, keep_id: str, drop_id: str) -> tuple[Vocabulary, st
     return _done(v, f"{drop.id} {drop.name} merged into {keep.id} {keep.name}", before=vocab)
 
 
+def reclass(vocab: Vocabulary, entry_id: str, new_class: str) -> tuple[Vocabulary, str]:
+    """Move an entry to another class, keeping its id, aliases, status and counts. Refused when the new
+    class already holds an entry of that name (merge them instead) or the entry is the narrator."""
+    new_class = str(new_class or "").strip()
+    if not new_class.replace("_", "").isalnum() or new_class != new_class.upper():
+        raise VocabularyError(f"{new_class!r} is not a class name (capital letters, as in the schema)")
+    v = vocab.copy()
+    e = v.get(entry_id)
+    if e.entity_class == new_class:
+        raise VocabularyError(f"{e.id} {e.name} is already {new_class}")
+    if e.narrator:
+        raise VocabularyError(f"{e.id} is the narrator; it stays a PERSON")
+    old = e.entity_class
+    e.entity_class = new_class
+    return _done(v, f"{e.id} {e.name} class {old} -> {new_class}", before=vocab)
+
+
 def split(vocab: Vocabulary, entry_id: str, alias: str, *, name: str | None = None,
           disambiguator: str = "") -> tuple[Vocabulary, str]:
     v = vocab.copy()

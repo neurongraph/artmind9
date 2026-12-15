@@ -74,3 +74,20 @@ def test_a_single_decision_summary_is_text_not_a_list(voc_home):
     seed(voc_home, A)
     out = run("batch", "--domain", "journal", "--ops", json.dumps([{"action": "accept", "id": "v-a"}]), "--dryRun")
     assert out["effect"]["summary"].startswith("v-a Mara Quill -> accepted in ")
+
+
+def test_reclass_moves_an_entry_and_keeps_its_id_and_status(voc_home):
+    f = seed(voc_home, {**B, "status": "accepted", "aliases": ["NW"]})
+    run("batch", "--domain", "journal", "--ops", json.dumps([{"action": "reclass", "id": "v-b", "class": "PROJECT"}]))
+    e = entries(f)["v-b"]
+    assert e["class"] == "PROJECT" and e["status"] == "accepted" and e["aliases"] == ["NW"] and e["documents"] == 2
+
+
+def test_reclass_refuses_a_same_class_a_bad_name_and_a_taken_name(voc_home):
+    f = seed(voc_home, B, {**B, "id": "v-x", "class": "PROJECT"})
+    before = f.read_text()
+    for op in ({"action": "reclass", "id": "v-b", "class": "ORGANIZATION"},
+               {"action": "reclass", "id": "v-b", "class": "project"},
+               {"action": "reclass", "id": "v-b", "class": "PROJECT"}):
+        run("batch", "--domain", "journal", "--ops", json.dumps([op]), code=1)
+    assert f.read_text() == before

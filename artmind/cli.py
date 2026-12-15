@@ -5709,7 +5709,8 @@ def vocabulary_split(entry_id: str, domain: str, alias: str, new_name: str | Non
 @click.option("--domain", "domain", required=True, help="Domain whose vocabulary holds the entries")
 @click.option("--ops", "ops_arg", required=True,
               help="Decisions as JSON, or @FILE holding it: a list of {action, id, drop_id, name, alias, "
-                   "aliases, disambiguator} where action is accept, reject, rename, merge or split")
+                   "aliases, disambiguator, class} where action is accept, reject, rename, merge, split or "
+                   "reclass (move an entry to another class)")
 @dry_run_option("Report the decisions; write nothing", legacy=False)
 @compact_option
 def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) -> None:
@@ -5729,7 +5730,7 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
     if not isinstance(ops, list) or not ops or not all(isinstance(o, dict) for o in ops):
         raise click.ClickException("--ops must be a non-empty list of decisions")
     needs = {"accept": ("id",), "reject": ("id",), "rename": ("id", "name"), "merge": ("id", "drop_id"),
-             "split": ("id", "alias")}
+             "split": ("id", "alias"), "reclass": ("id", "class")}
     refused: list[dict] = []
     applied: list[str] = []
 
@@ -5765,6 +5766,8 @@ def vocabulary_batch(domain: str, ops_arg: str, dry_run: bool, compact: bool) ->
                     new, line = review.reject(current, eid)
                 elif act == "rename":
                     new, line = review.rename(current, eid, str(op["name"]).strip())
+                elif act == "reclass":
+                    new, line = review.reclass(current, resolve(current, eid), str(op["class"]))
                 elif act == "merge":
                     new, line = review.merge(current, resolve(current, eid), str(op["drop_id"]).strip())
                 else:
