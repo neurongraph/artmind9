@@ -204,6 +204,35 @@ with no meaningful working directory), then the walk up from the current
 directory. A `--vault` CLI flag is planned (see `docs/vault.md`) but isn't
 wired into any command yet.
 
+### Moving a v1 vault to a v2 vault
+
+Data model 2 (the schema-led extraction pipeline) has no in-place migration. A vault built
+before it (`data_model.yaml` `version: 1`, or no file) keeps answering queries, but refuses
+writes until it is replaced. To replace it (spec
+`docs/superpowers/specs/2026-12-10-extraction-redesign-design.md` §12):
+
+1. `artmind vault new <name>-v2 [--localOnly] [--narrator "Full Name"]`. `--narrator` is for a
+   first-person domain such as `personal_journal`: ingest refuses one with no narrator.
+2. Inside the new vault: `artmind vault carry-over --from <v1 vault> --dryRun`, then without
+   `--dryRun`. It copies documents, config, schemas and tables, seeds the vocabulary from v1's
+   same-as decisions, and writes `successor:` into v1's `data_model.yaml`. While no `cutover:`
+   is set, v1 stays writable, so both vaults can run side by side.
+3. `artmind vocabulary propose --domain D --dryRun`, then for real. Review the pending names
+   (`vocabulary list --status pending`, or the admin console's Curate → Vocabulary pane).
+   Binaries are proposed from only after their first conversion, so for pdf/pptx/docx run
+   step 4 once before proposing, then `--reextract`.
+4. Run `artmind ingest sync <folder>` for each mapped folder (with `--reextract` after a
+   vocabulary change). Then run `ingest embed-passages`, `catalogue refresh`,
+   `insights refresh` and `mart build`.
+5. Check: `artmind extraction drops`, `artmind extraction check --sample 30`, and
+   `artmind benchmark run --runs 3` against `traces compare --baselineVault <v1>`.
+6. Cutover: `vault sync` the v1 notes that changed since the copy, point Obsidian and `serve` at
+   v2, and record `cutover:` in v1's `data_model.yaml`. v1's writes then name v2, and it is
+   read-only for 30 days.
+
+Run real ingests from a Claude Code shell with `env -u ANTHROPIC_BASE_URL` (see CLAUDE.md,
+"Testing implications" §5).
+
 ## Manual install (without `bootstrap.sh`)
 
 Prerequisites:
