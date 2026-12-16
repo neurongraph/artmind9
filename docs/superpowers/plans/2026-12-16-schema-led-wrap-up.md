@@ -55,7 +55,7 @@ Phase B notes (2026-12-16):
   at E3.
 - B3 9dc7ad24. B4 16d89c01.
 - B5: 5 documents only (user, 2026-12-16). Vault 8c658a4 + 3037457; claims 0.54 → 0.63, roles 0.54 → 0.69, dates 0.32 → 0.62; observations 422 → 316, the drop being SOP checklist lines (`banking-document-facts.md`).
-- C1-C3 54841224. C4: suite 8761 passed after one test updated for B3; plugin fixtures unchanged; plugin tests 427 passed.
+- C1-C3 54841224. C4: suite 8761 passed after one test updated for B3; plugin fixtures unchanged; plugin tests 427 passed. `dev-test-cypher` on banking_corpus-v2: 8762 passed, 392 distinct queries, 0 rejected.
 - B6: `--type city` 33 LOCATIONs; unknown type warns; `pattern1 --type social` expands the family (12).
 
 ## Phase C — P9 Task 7
@@ -65,7 +65,7 @@ Phase B notes (2026-12-16):
 - [x] C2 `docs/INSTALL.md`: v2 vault procedure (vault new --narrator, carry-over, propose, ingest,
       post-steps, benchmark, cutover).
 - [x] C3 Roadmap P9 row with per-vault results.
-- [ ] C4 Full suite; `just dev-test-cypher` against banking_corpus-v2; plugin fixtures regenerate;
+- [x] C4 Full suite; `just dev-test-cypher` against banking_corpus-v2; plugin fixtures regenerate;
       `just obsidian-plugin-test`. Push.
 
 ## Phase D — merge origin/master into the branch
