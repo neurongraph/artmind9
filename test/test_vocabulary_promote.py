@@ -264,3 +264,17 @@ def test_a_retired_document_does_not_count_towards_promotion(voc_home, linking, 
     monkeypatch.setattr(lifecycle_records, "retired_in_working_tree", lambda doc_id: doc_id == "note~bbb")
     assert promote.find("journal", model.load("journal"), yaml.safe_load(
         (voc_home / "schemas" / "journal_schema.yaml").read_text())) == []
+
+
+def test_a_name_the_entry_spells_with_a_title_joins_it_not_a_second_entry(voc_home, linking):
+    """Mentions group by canonical name (`Wren`); the entry holds the spelling (`Dr. Wren`).
+    Promotion must join the entry, not add a same-named one that makes the vocabulary invalid."""
+    seed(voc_home, {"id": "v-w", "name": "Dr. Wren", "class": "PERSON", "status": "pending",
+                    "documents": 3, "source": "promotion"})
+    a = _stage(voc_home, "note~aaa", _scoped("note~aaa", "Dr. Wren", canonical_name="Wren"))
+    _stage(voc_home, "note~bbb", _scoped("note~bbb", "Dr. Wren", canonical_name="Wren"))
+    out = run("promote", "--domain", "journal")
+    assert [e.id for e in model.load("journal").entries] == ["v-w"]
+    (o,) = _obs_of(a)
+    assert o["_vocabulary_id"] == "v-w" and "_scope" not in o
+    assert out["promotions"][0]["new"] is False

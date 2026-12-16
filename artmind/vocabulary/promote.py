@@ -32,6 +32,7 @@ class Promotion:
     entry_id: str = ""        # the live entry it joins, or the id a new entry will get
     new: bool = True
     folders: list[str] = field(default_factory=list)
+    form: str = ""          # the normalised form the staged mentions were grouped under
 
 
 def _schema(domain: str) -> dict:
@@ -83,12 +84,16 @@ def find(domain: str, vocab: Vocabulary, schema: dict) -> list[Promotion]:
             continue  # the threshold is for creating entries; a known name links at once
         spelling = sorted(group["spellings"].items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
         folders = sorted(group["folders"])
+        if not hits:  # mentions group by canonical name, an entry may hold the spelling (`Dr. X` vs `X`)
+            hits = vocab.by_form(cls, normalise(spelling))
+            if any(e.status == "rejected" for e in hits):
+                continue
         if len(hits) > 1:
             continue  # ambiguous between entries: review decides, not code
         if hits:
-            out.append(Promotion(cls, spelling, n, hits[0].id, False, folders))
+            out.append(Promotion(cls, spelling, n, hits[0].id, False, folders, form))
         else:
-            out.append(Promotion(cls, spelling, n, vocab.new_id(cls, spelling), True, folders))
+            out.append(Promotion(cls, spelling, n, vocab.new_id(cls, spelling), True, folders, form))
     return out
 
 
@@ -119,7 +124,7 @@ def promote_domain(domain: str, *, dry_run: bool, rebuild: bool = True, check_wo
             rekey._refuse_while_worker_runs()  # before the vocabulary changes, not after
         if result["new_entries"]:
             model.save(vocab)
-    promoted = {(p.entity_class, normalise(p.name)): vocab.get(p.entry_id) for p in promotions}
+    promoted = {(p.entity_class, p.form or normalise(p.name)): vocab.get(p.entry_id) for p in promotions}
     done = rekey.rekey_family(domain, vocab, dry_run=dry_run, promoted=promoted, rebuild=rebuild,
                               check_worker=check_worker)
     for k in ("observations", "folders", "changed", "changed_paths", "sample", "committed", "commit_failed",
