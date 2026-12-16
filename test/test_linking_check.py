@@ -368,3 +368,18 @@ def test_converted_label_without_span_or_declared_about_has_no_edge():
 def test_an_occasion_class_label_with_an_undeclared_value_is_still_bad_class():
     ents, _, drops = run({"labels": [{"class": "EVENT", "value": "erasure", "span": "Mara"}]})
     assert ents == [] and drops.counts == {"bad_class": 1}
+
+
+def test_linked_mention_carries_the_entry_type():
+    from artmind.vocabulary import model
+
+    v = vocabulary()
+    for e in v.entries:
+        if e.name == "Mara Quill":
+            e.type = "friend"
+    cands, _ = build(TEXT, v, SCHEMA)
+    number = {c.name: c.number for c in cands}
+    ents, _, _ = check_links([{"mentions": [{"m": 1, "span": "Mara", "link": f"C{number['Mara Quill']}"}]}],
+                             TEXT, SCHEMA, cands, anchor=ANCHOR, stems=("journal_note",), interpreted=False)
+    assert by_name(ents)["Mara Quill"]["type"] == "friend"
+    assert model.Entry  # noqa: B018 (import used)

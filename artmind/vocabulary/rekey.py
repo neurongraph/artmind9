@@ -169,6 +169,10 @@ def _retarget(o: dict, vocab: Vocabulary, scope: str, promoted: dict) -> tuple[d
     if entry is not None:
         new["_vocabulary_id"] = entry.id
         new.pop("_scope", None)
+        if entry.type:  # the reviewed type is the entity's type; a retype reaches staging on the next rekey
+            new["type"] = entry.type
+        else:
+            new.pop("type", None)
         canonical, use_scope = entry.name, None
     else:
         new.pop("_vocabulary_id", None)

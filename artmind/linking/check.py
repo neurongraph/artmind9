@@ -266,7 +266,7 @@ def _mention(raw, chunk_text, text_n, by_number, name_classes, stems, drops) -> 
     context = [sentence(chunk_text, span)]
 
     def linked(cand) -> dict:
-        return {"name": cand.name, "entity_class": cand.entity_class, "type": "", "context": context,
+        return {"name": cand.name, "entity_class": cand.entity_class, "type": cand.type, "context": context,
                 "aliases": [span] if sn != normalise(cand.name) and sn not in FIRST_PERSON else [],
                 "_vocabulary_id": cand.entry_id}
 

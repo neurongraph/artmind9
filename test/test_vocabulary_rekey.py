@@ -313,3 +313,14 @@ def test_reject_then_reaccept_stays_scoped_until_promoted():
     back = plan(scoped, v, promoted={("PERSON", "mara"): accepted})
     assert back.observations[0]["_vocabulary_id"] == "v-1"
     assert "_scope" not in back.observations[0]
+
+
+def test_a_retyped_entry_reaches_its_staged_mentions_and_clearing_it_removes_the_type():
+    o = obs("Mara", vid="v-1", canonical="Mara Quill")
+    typed = plan([o], vocab(Entry("v-1", "Mara Quill", "PERSON", "accepted", type="friend")))
+    assert typed.changed and typed.observations[0]["type"] == "friend"
+    assert typed.observations[0]["id"] == o["id"]  # a type never moves the key
+    cleared = plan(typed.observations, vocab(Entry("v-1", "Mara Quill", "PERSON", "accepted")))
+    assert cleared.changed and "type" not in cleared.observations[0]
+    again = plan(typed.observations, vocab(Entry("v-1", "Mara Quill", "PERSON", "accepted", type="friend")))
+    assert not again.changed

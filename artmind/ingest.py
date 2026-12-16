@@ -4652,6 +4652,7 @@ def _stage_parts(nodes, body: str, *, schema: dict, domain: str, document: dict,
                     (same[0] if same else None)
                 if target is None:
                     entity = {"entity_class": known.entity_class, "_domain": domain, "name": known.name,
+                              "type": getattr(known, "type", ""),
                               "context": [" ".join(classify._shown(cand, body).split())[:200]]}
                     target = build_observation(
                         entity, canonical_name=known.name, domain_props={}, doc_id=document["id"],
