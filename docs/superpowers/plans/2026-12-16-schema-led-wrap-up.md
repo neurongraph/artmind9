@@ -29,23 +29,33 @@ Status 2026-12-16: approved decisions below; execution in this order. Branch
 
 ## Phase B — code before the merge (one commit each, test subset per step)
 
-- [ ] B1 Packaged `personal_journal_schema.yaml` = brain01-v2's class shape (classes, narrator key,
+- [x] B1 Packaged `personal_journal_schema.yaml` = brain01-v2's class shape (classes, narrator key,
       guidance), keeping packaged-only generic text; fix tests that name HAPPENING/PLAN for this
       schema (`test_shipped_schema_identity.py`, P8b contract, linking/mart fixtures); `domains
       validate` clean; mart declaration template, if packaged, renamed to EVENT.
-- [ ] B2 Trips by LOCATION `type`: `mart/tables.py` passes the entity `type` (fallback `place_type`)
+- [x] B2 Trips by LOCATION `type`: `mart/tables.py` passes the entity `type` (fallback `place_type`)
       to `rules.home_away`; tests for both; update brain01-v2's `away_place_types` to vocabulary type
       names and its `trips_by_year` view; rebuild mart on brain01-v2 and check `whole_trip` > 0
       (live, read of graph only + mart files).
-- [ ] B3 Vocabulary warnings: no-vocabulary warning only when the domain has neither accepted nor
+- [x] B3 Vocabulary warnings: no-vocabulary warning only when the domain has neither accepted nor
       pending entries (pending-only gets a "review N pending" line instead); single-document domains
       get a vocabulary (propose runs with one document). Plugin fixtures if JSON changes.
-- [ ] B4 Images over 5 MB: downscale (Pillow) to under the provider limit before `describe_image`;
+- [x] B4 Images over 5 MB: downscale (Pillow) to under the provider limit before `describe_image`;
       test with a synthetic large image.
 - [ ] B5 Banking `document-facts`: apply the built schema change to banking_corpus-v2 (vault commit),
       `ingest sync --reextract` the banking domains (LLM; `env -u ANTHROPIC_BASE_URL`, background),
       re-run benchmark 3× old set + acceptance, compare, add rows to the P9 README.
-- [ ] B6 Live check of `--type` on `entity-listing` / `pattern1` against brain01-v2 or banking-v2.
+- [x] B6 Live check of `--type` on `entity-listing` / `pattern1` against brain01-v2 or banking-v2.
+
+Phase B notes (2026-12-16):
+- B1 45111cbf. B2 5f87b93e: code only. brain01-v2's `whole_trip` stays 0 until the re-extract
+  (E3), because the current graph has 47 EVENT and 837 LOCATION, 465 of them with no type, and
+  0 mart dimension records (v1 had 2,569: 452 user, 981 llm). `away_place_types` names hotel and
+  resort words, so it needs the vocabulary types (venue) or an LLM enrich run (1,929 calls); decide
+  at E3.
+- B3 9dc7ad24. B4 16d89c01.
+- B5: 5 documents only (user, 2026-12-16).
+- B6: `--type city` 33 LOCATIONs; unknown type warns; `pattern1 --type social` expands the family (12).
 
 ## Phase C — P9 Task 7
 
