@@ -177,7 +177,8 @@ def test_sync_flags_an_empty_vocabulary(voc_home, monkeypatch, tmp_path):
     assert payload["next"] == "artmind vocabulary propose --domain general --dryRun"
 
 
-def test_sync_empty_with_pending_still_points_to_propose_dry_run(voc_home, monkeypatch, tmp_path):
+def test_sync_with_only_pending_entries_is_not_empty_and_points_to_review(voc_home, monkeypatch, tmp_path):
+    """Linking reads pending entries, so a pending-only vocabulary is built: review it (kgx P9 finding)."""
     payload = _sync_empty(monkeypatch, tmp_path, pending=1)
-    assert payload["vocabulary"]["general"]["empty"] is True
-    assert payload["next"] == "artmind vocabulary propose --domain general --dryRun"
+    assert "empty" not in payload["vocabulary"]["general"]
+    assert payload["next"] == "artmind vocabulary list --domain general --status pending"
