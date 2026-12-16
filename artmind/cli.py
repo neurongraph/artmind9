@@ -3657,22 +3657,32 @@ def graph_structural_metadata_cmd(domain: tuple, max_names: int, compact: bool) 
     _echo_json(result, compact)
 
 
+#: `--type` on the entity listings: an exact type as `orient` lists it, or a family its class declares.
+type_filter_option = click.option(
+    "--type", "type_", multiple=True,
+    help="Only entities of this type, spelled as `orient` lists it, or of a type family the class declares "
+         "(repeatable; comma-splittable; several are OR)")
+
+
 @graph.command("entity-listing")
 @click.option("--domain", "domain", required=True, multiple=True, help="Domain to query (repeatable; comma-splittable)")
 @click.option("--nameFilter", "name_filter", default=None, help="Fuzzy match entity names (case-insensitive substring)")
 @click.option("--countAll", "count_all", is_flag=True, help="Include total unfiltered entity count in output")
 @click.option("--maxNames", "max_names", type=int, default=graph_query.ENTITY_LISTING_MAX_NAMES, show_default=True, help="Max names returned per type group (sorted first); names_total carries the full count")
 @click.option("--all", "all_rows", is_flag=True, help="Every name in every type group (ignores --maxNames); `complete` says whether the list is whole")
+@click.option("--entityClass", "entity_class", default=None, help="Only this class (e.g. LOCATION)")
+@type_filter_option
 @compact_option
 def graph_entity_listing_cmd(
-    domain: tuple, name_filter: str | None, count_all: bool, max_names: int, all_rows: bool, compact: bool
+    domain: tuple, name_filter: str | None, count_all: bool, max_names: int, all_rows: bool,
+    entity_class: str | None, type_: tuple, compact: bool
 ) -> None:
-    """Return entity names grouped by label/type."""
+    """Return entity names grouped by label/type; `--type` keeps entities of that type or type family."""
     domains = _parse_domains(domain)
     try:
         result = graph_query.entity_listing(
             domains, name_filter=name_filter, count_all=count_all,
-            max_names=None if all_rows else max_names,
+            max_names=None if all_rows else max_names, types=_parse_repeatable(type_), entity_class=entity_class,
         )
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
@@ -3709,14 +3719,16 @@ def graph_filing_listing_cmd(domain: tuple, project: str | None, area: str | Non
 @click.option("--domain", "domain", required=True, multiple=True, help="Domain to query (repeatable; comma-splittable)")
 @click.option("--entityClass", "entity_class", required=True, help="Entity class label (e.g. CHARACTER, LOCATION)")
 @click.option("--limit", type=int, default=200, show_default=True, help="Max results")
+@type_filter_option
 @shape_option
 @compact_option
 @click.argument("question", required=False)
-def graph_pattern1(domain: tuple, entity_class: str, limit: int, shape: str, compact: bool,
+def graph_pattern1(domain: tuple, entity_class: str, limit: int, type_: tuple, shape: str, compact: bool,
                    question: str | None) -> None:
-    """List entities of a class. `--shape brief`: id, name, class, one-line description per row."""
+    """List entities of a class. `--type` keeps one type or type family. `--shape brief`: id, name, class, type, one-line description per row."""
     domains = _parse_domains(domain)
-    _run_graph_pattern("pattern1", domains, compact, question, shape=shape, entityClass=entity_class, limit=limit)
+    _run_graph_pattern("pattern1", domains, compact, question, shape=shape, entityClass=entity_class, limit=limit,
+                       type=_parse_repeatable(type_))
 
 
 @graph.command("pattern2")

@@ -169,7 +169,7 @@ Closed `types:` lists: an `occasion`, `category` or `part` class declares
 each type its `family` when a mart or a saved view groups by it (a `family`
 warning otherwise). Never put `type_examples` on an occasion or part class: it
 is an illustrative list and those classes need a closed one. A `name` class may
-keep `type_examples`.
+keep `type_examples` (a closed `types:` on a name class refuses any other value; `type_examples:` only warns).
 
 **What a class guidance says.** Write each class's `guidance` as *what a mention
 of this class is* (and what it is not, naming the neighbouring class). The model
@@ -299,8 +299,18 @@ entity_types:
 
 `types:` is the closed list of values the class's `type` takes; the extractor
 picks exactly one. A `name` class that wants only illustrative subcategories uses
-`type_examples:` (a plain list; the extractor may add more). An occasion, category
+`type_examples:` (a plain list; illustrative, never enforced). An occasion, category
 or part class never uses `type_examples`.
+
+How a `name` class (PERSON, LOCATION, ...) gets its `type`: from its vocabulary entry. A
+mention linked to an entry carries the entry's type into the graph, and the entry's
+type is set by `artmind vocabulary accept --type T`, `retype` or the Curate type column,
+checked against the class's declared list (a closed `types:` refuses any other value; `type_examples:` only warns).
+A name the vocabulary does not know yet has no type until it is accepted. So give a name
+class a `types:` or `type_examples:` list only when a question would filter by it
+("colleague", "venue"); pick values a person would say, and `family` them when views or
+the mart group by kind. The agent spells these values as `artmind query orient` lists
+them and filters with `--type`; a type nobody assigns never appears there.
 
 ### Step 5 — Declare properties per class
 
