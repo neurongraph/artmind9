@@ -49,7 +49,8 @@ def domain_status(domain: str) -> dict:
         "domain": domain, "documents": documents, "entries": len(vocab.entries),
         "accepted": accepted, "pending": pending,
         "file": model.vocabulary_file(domain).is_file(),
-        "empty": bool(linking and documents >= EMPTY_MIN_DOCUMENTS and accepted == 0),
+        # linking reads accepted and pending entries, so a pending-only vocabulary is built (to review)
+        "empty": bool(linking and documents >= EMPTY_MIN_DOCUMENTS and accepted + pending == 0),
         "narrator": _narrator_state(domain),
     }
 

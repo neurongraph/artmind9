@@ -50,3 +50,16 @@ def test_narrator_is_only_an_accepted_entry():
     assert Vocabulary("journal", [e]).narrator() is None
     e.status = "accepted"
     assert Vocabulary("journal", [e]).narrator() is e
+
+
+def test_one_long_document_counts_its_windows(voc_home, monkeypatch):
+    """A single-document domain (a novel): a name in two windows recurs; one in one window does not."""
+    para = "Tobin Vale walked along the harbour wall and looked at the boats. " * 30
+    stage(voc_home, "novel", para + "\n\n" + para + "\n\nOnce, Wren Holt waved.")
+    monkeypatch.setenv(sources.WINDOW_ENV, "2000")
+    monkeypatch.setattr(sources, "_call", lambda m, t: _answer(TOBIN, {"name": "Wren Holt", "class": "PERSON", "forms": []}))
+    out = run("propose", "--domain", "journal")
+    assert out["counted_over"].endswith("windows of the one document")
+    entries = yaml.safe_load((voc_home / "vocabulary" / "journal.yaml").read_text())["entries"]
+    assert [e["name"] for e in entries] == ["Tobin Vale"] and entries[0]["documents"] >= 2
+    assert out["stats"]["document_scoped"] == 1

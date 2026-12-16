@@ -5650,7 +5650,12 @@ def vocabulary_propose(domain: str, match: str | None, dry_run: bool, compact: b
         note = f"{unusable} windows got no usable answer; re-run to retry them"
         payload["warnings"].append(note)
         click.echo(f"artmind: {note}", err=True)
-    result = propose.admit(propose.group(candidates, all_docs), all_docs, schema, vocab)
+    # One long document (a novel, a manual): names recur across its windows, not across documents,
+    # so each window counts as a document for admission.
+    count_over = propose.window_documents(all_docs, size=size) if len(all_docs) == 1 else all_docs
+    result = propose.admit(propose.group(candidates, all_docs), count_over, schema, vocab)
+    if count_over is not all_docs:
+        payload["counted_over"] = f"{len(count_over)} windows of the one document"
     if result.stats["added"] or result.stats["updated"]:
         try:
             model.save(result.vocabulary)

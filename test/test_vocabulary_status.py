@@ -33,12 +33,15 @@ def test_few_documents_is_not_empty(voc_home):
     assert status.domain_status("journal")["empty"] is False
 
 
-def test_pending_only_still_empty_accepted_not(voc_home):
+def test_pending_or_accepted_entries_are_not_empty(voc_home):
+    """Linking reads pending entries too, so a pending-only vocabulary is built (kgx P9 finding)."""
     for n in range(3):
         _doc(voc_home, f"d{n}")
     seed(voc_home, _entry("e1", "Ann Ex", "pending"))
     s = status.domain_status("journal")
-    assert (s["entries"], s["pending"], s["accepted"], s["file"], s["empty"]) == (1, 1, 0, True, True)
+    assert (s["entries"], s["pending"], s["accepted"], s["file"], s["empty"]) == (1, 1, 0, True, False)
+    seed(voc_home, _entry("e1", "Ann Ex", "rejected"))
+    assert status.domain_status("journal")["empty"] is True
     seed(voc_home, _entry("e1", "Ann Ex", "accepted"))
     s = status.domain_status("journal")
     assert s["accepted"] == 1 and s["empty"] is False

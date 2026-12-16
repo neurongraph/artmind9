@@ -236,6 +236,21 @@ def _document_count(g: Group, documents: list[Document]) -> int:
     return count
 
 
+def window_documents(documents: list[Document], *, size: int) -> list[Document]:
+    """Each window of each document as a document of its own (`<id>#wN`), for counting recurrence
+    inside one long document. A document of one window stays itself."""
+    from artmind.vocabulary import sources
+
+    out: list[Document] = []
+    for d in documents:
+        pieces = [w.body for w in sources.windows([d], size=size)]
+        if len(pieces) <= 1:
+            out.append(d)
+            continue
+        out.extend(Document(f"{d.id}#w{n}", d.stem, body) for n, body in enumerate(pieces, 1))
+    return out
+
+
 def _owned(e: Entry) -> set[str]:
     """Every normalised form an entry holds: name, aliases and proposed aliases."""
     return {f for f in (normalise(x) for x in [e.name, *e.aliases, *e.proposed_aliases]) if f}
