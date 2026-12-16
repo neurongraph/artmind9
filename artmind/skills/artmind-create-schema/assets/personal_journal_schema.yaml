@@ -3,6 +3,9 @@ description: Personal diary entries, journals, and daily logs that record events
   emotions, and plans over time. Typically written in first person, covering family life, work, social
   encounters, and inner thoughts.
 subject: personal journal analysis
+narrator:
+  entity_class: PERSON
+  guidance: The documents are written in the first person; I, me and my are this one person.
 temporal:
   document:
     valid_from:
@@ -25,45 +28,24 @@ temporal:
 # `artmind ingest retime` (no LLM); singular/plural variants of a declared key
 # fold onto it automatically and need no entry here.
 # Time of day belongs in date_or_time text (e.g. "2026-01-07 (evening)"), not in a key of its own.
+# One concept, one key. Singular/plural variants of a declared key fold onto it automatically.
+# Time of day belongs in date_or_time text (e.g. "2026-01-07 (evening)"), not in a key of its own.
 property_aliases:
-  narrative_function: narrative_role
-  emotional_significance_to_diarist: emotional_significance
-  location_on_date: location
   outcome_or_result: outcome
+# Properties are kept to a minimum: a fact that is a relationship (who, where, what it involves, what it
+# evoked) is an edge, a label is a type, and prose about a thing is its description. A property stays only
+# when it is a value a question filters or sorts on.
 entity_types:
   PERSON:
     kind: recurrent
     identity: name
-    description: Any individual named or meaningfully described in the entry — family members, colleagues,
-      friends, service providers, or the diarist themselves. Include people who are merely mentioned or
-      discussed.
+    description: Any individual named or meaningfully described in the entry, including the diarist
+      themselves, family, friends, colleagues, professionals and pets that are named. Include people who
+      are merely mentioned or discussed.
     guidance: A mention is a person the entry names or describes, whether or not they appear in the
       scene. A person's relation to the diarist (wife, son, colleague) is a relationship to the diarist's
       own PERSON entity, never a property.
-    type_examples:
-    - self
-    - spouse
-    - child
-    - parent
-    - sibling
-    - friend
-    - colleague
-    - professional
-    - pet
-    - acquaintance
-    properties:
-      current_state:
-        hint: health, mood, life situation as mentioned
-      recurring_behaviour:
-        hint: patterns evident across entries
-      notable_characteristic:
-        hint: distinguishing qualities
-      personality_trait:
-        hint: list — as revealed in this entry
-      age_or_life_stage:
-        hint: if mentioned
-      occupation_or_school_year:
-        hint: if relevant
+    type_examples: [self, spouse, child, parent, sibling, friend, colleague, client, professional, public_figure, pet, relative, acquaintance]
     relates_to:
       PERSON:
       - spouse_of
@@ -83,16 +65,16 @@ entity_types:
       - works_at
       - studies_at
       - frequents
-      HAPPENING:
+      - visits
+      - went_to
+      EVENT:
       - {name: PARTICIPATES_IN, role: who}
       - {name: ORGANISED, role: who}
       - {name: ATTENDED, role: who}
       - {name: WITNESSES, role: who}
       - {name: IS_AFFECTED_BY, role: about}
-      PLAN:
       - {name: HAS_PLAN, role: who}
       - {name: NEEDS_TO, role: who}
-      - {name: DISCUSSED_WITH, role: who}
       EMOTION:
       - experiences
       - expresses
@@ -108,41 +90,48 @@ entity_types:
       - left
       IDEA:
       - has_idea
+      PROJECT:
+      - {name: WORKS_ON, role: who}
+      - {name: LEADS, role: who}
   LOCATION:
     kind: recurrent
     identity: name
-    description: Any location mentioned or visited — rooms, buildings, neighbourhoods, cities, or institutions.
-      Include places only referenced in plans or memories.
-    guidance: A mention is a named place the entry says someone is at, goes to, or talks about.
-    type_examples:
-    - home
-    - workplace
-    - school
-    - restaurant
-    - park
-    - hospital
-    - shop
-    - neighbourhood
-    - city
-    - transit
-    properties:
-      atmosphere:
-        hint: how it feels when mentioned
-      frequency_of_visit:
-        hint: daily, occasional, first-time
-      location:
-        hint: city, neighbourhood if mentioned
-      narrative_role:
-        hint: why it matters in this entry
-  HAPPENING:
+    description: A place mentioned or visited, from a region or city to a neighbourhood, a venue (a
+      building, shop, restaurant, office or park) or a transit point. Include places only referenced in
+      plans or memories.
+    guidance: A mention is a named place the entry says someone is at, goes to, or talks about. A place
+      that is also a business (a hotel, a restaurant, an office) is one LOCATION of type venue; the
+      company that runs it is a separate ORGANIZATION only when the entry talks about the company.
+    types: [region, city, neighbourhood, venue, transit]
+  ORGANIZATION:
+    kind: recurrent
+    identity: name
+    description: A formal or informal group, institution, company or collective mentioned in the entry.
+    guidance: A mention is a named group or institution the writer deals with or talks about. A named
+      project is a PROJECT, not an organization, even when it has a team; the team itself is. A building
+      or site is a LOCATION; the organization is the body that runs or works in it.
+    type_examples: [employer, client, team, business, community, educational, hospitality, cultural, religious, public, healthcare]
+  OBJECT:
+    kind: recurrent
+    identity: name
+    description: A named or singled-out thing that is owned, used, kept, given, eaten or taken, such as
+      a device, vehicle, document, piece of clothing, food, medical item, product or software. A trip,
+      flight, ride, meal or appointment is an EVENT, not an object; the vehicle, ticket or document
+      involved is an object only when the text is about the thing itself.
+    guidance: A mention is a thing the entry is about, by name or by a description that picks out one
+      item. A named project or programme of work is a PROJECT, not an object.
+    types: [device, document, vehicle, clothing, food, medical_item, product, software, asset, other_thing]
+  EVENT:
     kind: occurrent
     identity: occasion
-    description: One thing that happened on a day — an outing, a conversation, a task, a meeting, an
-      appointment, a celebration, an incident, or a change in how things stand. Not a feeling and not
-      an intention (those are EMOTION and PLAN).
-    guidance: A mention is something that took place, however small, with its day. Pick the one type
-      that fits best; a change in a person's state or situation is type state_change, and a routine
-      background action needs no entity.
+    description: One thing that happened, or is planned to happen, on a day, such as an outing, a
+      conversation, a task, a meeting, an appointment, a celebration, an incident, a change in how things
+      stand, or an arrangement for a future day. Not a feeling.
+    guidance: A mention is something that took place or is arranged, however small, with its day. Pick the
+      one type that fits best. A change in a person's state or situation is type state_change; something
+      that has not happened yet (an intention, a booking, a plan with a day or a timeframe) is type
+      planned_event; a routine background action needs no entity. An idea with no commitment to act is an
+      IDEA, not an event.
     types:
       celebration: {family: social}
       social_gathering: {family: social}
@@ -165,27 +154,25 @@ entity_types:
       milestone: {family: milestone}
       routine_disruption: {family: milestone}
       state_change: {family: change}
+      planned_event: {family: plan}
     properties:
       date_or_time:
-        hint: ISO date (YYYY-MM-DD) resolved against the entry date, then any time of day
+        required: true
+        hint: ISO date (YYYY-MM-DD) resolved against the entry date, then any time of day; for a planned_event the day or timeframe it is planned for
         temporal: valid_from
       outcome:
-        hint: what happened, was it positive/negative/neutral
-      emotional_significance:
-        hint: how it affected the diarist
-      cause:
-        hint: what triggered it
-      is_recurring:
-        hint: one-off or part of a pattern
+        hint: what came of it, in a few words; for a state_change how things stood before and after
+      status:
+        hint: planned_event only; firm, tentative, done or dropped
     relates_to:
+      PERSON:
+      - {name: INVOLVES, role: who}
+      - {name: ASSIGNED_TO, role: who}
       LOCATION:
       - {name: OCCURS_AT, role: where}
       EMOTION:
       - {name: EVOKES, role: about}
       - {name: RELIEVES, role: about}
-      PLAN:
-      - {name: PROMPTED_BY, role: why}
-      - {name: LEADS_TO, role: about}
       OBJECT:
       - {name: INVOLVES, role: about}
       ORGANIZATION:
@@ -193,138 +180,85 @@ entity_types:
       - {name: ORGANISED_BY, role: who}
       IDEA:
       - {name: ABOUT_IDEA, role: about}
-      HAPPENING:
+      PROJECT:
+      - {name: PART_OF_PROJECT, role: about}
+      EVENT:
       - {name: CAUSED_BY, role: why}
       - {name: FOLLOWS_FROM, role: why}
-  EMOTION:
-    kind: recurrent
-    identity: category
-    description: A feeling, mood, or emotional state experienced or observed in the entry. Extract as
-      a named entity when it is explicitly described or strongly implied, and has significance to the
-      narrative.
-    guidance: A mention is a feeling the entry states or strongly implies; the label comes from the
-      closed type list.
-    types:
-    - joy
-    - pride
-    - anxiety
-    - exhaustion
-    - relief
-    - frustration
-    - love
-    - sadness
-    - excitement
-    - contentment
-    - guilt
-    - worry
-    properties:
-      experienced_by:
-        hint: who feels it
-      trigger:
-        hint: what caused it
-      intensity:
-        hint: mild, moderate, strong
-      resolution:
-        hint: did it pass, was it addressed
-      duration:
-        hint: momentary, lingering
-  PLAN:
-    kind: occurrent
-    identity: occasion
-    description: Any stated intention, goal, task, or future arrangement mentioned in the entry. Includes
-      both firm plans and tentative thoughts about what needs to happen.
-    guidance: A mention is something the writer or someone else intends or needs to do; what already
-      happened is a HAPPENING, and an idea with no commitment to act is an IDEA.
-    types:
-      family: {family: personal}
-      social: {family: personal}
-      long_term: {family: personal}
-      resolution: {family: personal}
-      work: {family: work}
-      health: {family: health}
-      errand: {family: home}
-      reminder: {family: home}
-    properties:
-      timeframe:
-        hint: today, this week, vague future
-        temporal: valid_from
-      motivation:
-        hint: why this plan matters
-      status:
-        hint: firm intention, tentative, wishful
-      urgency:
-        hint: low, medium, high
-    relates_to:
-      PERSON:
-      - {name: INVOLVES, role: who}
-      - {name: ASSIGNED_TO, role: who}
-      LOCATION:
-      - {name: PLANNED_AT, role: where}
-      IDEA:
-      - {name: ABOUT_IDEA, role: about}
   IDEA:
     kind: recurrent
     identity: name
-    description: A specific, recurring thought, insight, opinion or creative notion the writer returns to
-      — a business idea, a theory about why something happens, a name for a project.
-    guidance: A mention is an idea the entry names or describes well enough to recognise next time; a
-      passing remark is not an idea. A happening can be about an idea (`ABOUT_IDEA`).
-    type_examples:
-    - creative
-    - business
-    - insight
-    - opinion
-    - hypothesis
+    description: The writer's own idea, a notion they wrote down and want to explore or act on, such as a
+      business idea, a theory they are testing, a creative project they dream up or a name they are
+      weighing. It is the writer's thinking, not a subject they read or work about.
+    guidance: A mention is an idea the writer names or describes as theirs, well enough to recognise next
+      time; a passing remark is not an idea. A TOPIC OR SUBJECT AREA is not an idea, and is not extracted
+      (examples of topics, not ideas - "agentic AI", "AI in finance", "mortgage rates", "photography as a
+      field"; examples of ideas - "an app that sorts my receipts by mood", "my theory that I write more
+      when I walk first"). A piece of work the writer is doing or running is a PROJECT, not an idea,
+      even when it began as one. An event can be about an idea (`ABOUT_IDEA`).
+    type_examples: [creative, business, insight, opinion, hypothesis]
     properties:
       status:
         hint: raw, developing, tried, dropped
-  OBJECT:
+  PROJECT:
     kind: recurrent
     identity: name
-    description: A physical thing that is owned, used, kept, given, eaten or taken — gifts, household
-      items, vehicles, devices, documents, food, medicine, or objects with emotional significance. A
-      trip, flight, ride, meal or appointment is a HAPPENING, not an object; the vehicle, ticket
-      or document involved is an object only when the text is about the thing itself.
-    guidance: A mention is a thing the entry is about, by name or by a description that picks out one
-      item.
-    types:
-    - device
-    - document
-    - vehicle
-    - clothing
-    - household_item
-    - possession
-    - gift
-    - food
-    - medication
-    - medical_item
-    - decoration
-    - pet
+    description: A named piece of work or undertaking the writer is involved in over time, such as a
+      work engagement or programme, a product they are building, a house move, a course or a writing
+      project. It has a start, work done on it, and sometimes an end.
+    guidance: A mention is a project the entry names or clearly refers to by a short name it is known
+      by. The people on it are PERSON, the team or client is an ORGANIZATION, a document about it is an
+      OBJECT, and what happened on a given day is an EVENT; the project is only the named undertaking.
+      A subject area is not a project.
+    type_examples: [work_engagement, coding, writing, learning, creative, home]
     properties:
-      what_it_is:
-        hint: brief description
-      who_owns_or_uses_it: {}
-      emotional_significance:
-        hint: if any
-      narrative_role:
-        hint: why it matters in this entry
-  ORGANIZATION:
+      status:
+        hint: planned, active, paused, done, dropped
+    relates_to:
+      ORGANIZATION:
+      - {name: FOR_ORGANIZATION, role: who}
+      PERSON:
+      - {name: INVOLVES, role: who}
+      IDEA:
+      - {name: INSPIRED_BY, role: about}
+  EMOTION:
     kind: recurrent
-    identity: name
-    description: Any formal or informal group, institution, company, or collective mentioned in the journal
-      entry.
-    guidance: A mention is a named group or institution the writer deals with or talks about.
-    type_examples:
-    - employer
-    - school
-    - club
-    - community_group
-    - government
-    - healthcare
-    - business
-    - religious_group
+    identity: category
+    description: A feeling, mood, or emotional state experienced or observed in the entry. Extract it
+      when it is explicitly described or strongly implied, and has significance to the narrative.
+    guidance: A mention is a feeling the entry states or strongly implies; the label comes from the
+      closed type list.
+    types: [joy, pride, anxiety, exhaustion, relief, frustration, love, sadness, excitement, contentment, guilt, worry]
     properties:
-      org_type:
-        hint: employer | school | healthcare | etc.
-      sentiment:
-        hint: positive | negative | neutral | mixed
+      intensity:
+        hint: mild, moderate, strong
+guidance:
+  entities: |-
+    PEOPLE ARE NEVER LOCATIONS. A person's name is always a PERSON entity, never
+    a LOCATION, however the sentence is built. Before you emit a LOCATION, ask:
+    is this a place someone can go to, or is it someone's name? A name is a
+    PERSON.
+    BENEFICIARY vs DESTINATION. "for <Name>" after booking, buying, holding or
+    arranging something (tickets, gifts, clothes, documents, appointments) names
+    the BENEFICIARY of the thing, not a place. The destination, if the entry
+    gives one, is a different word ("to Chicago"). Example: "I booked return
+    tickets for Sarah for Sunday. I cancelled my own trip to Chicago." has TWO
+    entities: Sarah is a PERSON (who has the tickets) and Chicago is the
+    LOCATION. Sarah is never a destination, even when a trip is also mentioned.
+  relationships: |-
+    NARRATOR. First-person actions ("I drove", "I went", "I stayed", "I worked") belong to the
+    narrator's PERSON entity, named as the vocabulary names it.
+    COMPANIONS. "I went to X with Y", "Y and I travelled to X", "we went to X",
+    "I dropped Y at the station for their trip to X": emit a went_to (or the
+    schema's travel relationship) edge to X for EVERY traveller — the narrator and
+    each named companion — not only for the grammatical subject. This includes
+    a companion who travels without the narrator when the narrator only drops
+    them off or sees them off.
+    INDEPENDENT TRAVEL. When a named person other than the narrator travels to
+    a place — "Y went to X", "Y is going to X", "Y travelled to X" — emit a
+    went_to edge from that person's PERSON entity to the LOCATION entity for X,
+    dated to the entry date or the date the entry mentions. Treat each such
+    trip as a new visit, even when the narrator is not part of it.
+    RETURNS. "Y returned from X" describes the end of a trip already started;
+    do not emit a second visit/went_to edge for it.

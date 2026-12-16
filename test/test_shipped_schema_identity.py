@@ -11,7 +11,7 @@ SCHEMAS = ROOT / "domains" / "schemas"
 PATHS = sorted(SCHEMAS.glob("*_schema.yaml")) + sorted(
     (ROOT / "skills" / "artmind-create-schema" / "assets").glob("*_schema.yaml"))
 JOURNAL = {"PERSON": "name", "LOCATION": "name", "ORGANIZATION": "name", "IDEA": "name", "OBJECT": "name",
-           "HAPPENING": "occasion", "PLAN": "occasion", "EMOTION": "category"}
+           "PROJECT": "name", "EVENT": "occasion", "EMOTION": "category"}
 BANKING_PARTS = {"POLICY_PROVISION", "PROCESS_STEP", "ESCALATION_LEVEL", "TERMS_CLAUSE", "FEE"}
 BANKING_OCCASIONS = {"TRANSACTION", "SAR", "INCIDENT_EVENT", "GOVERNANCE_DECISION", "AUDIT_FINDING",
                      "IMPACT_ASSESSMENT", "RETENTION_DECISION", "ACCESS_REQUEST", "DOCUMENT_VERSION",
@@ -32,12 +32,11 @@ def test_journal_identities():
     schema = _load(SCHEMAS / "personal_journal_schema.yaml")
     types = schema["entity_types"]
     assert {c: sv.class_identity(schema, c) for c in types} == {c: JOURNAL[c] for c in types}
-    assert types["HAPPENING"]["kind"] == "occurrent" and types["PLAN"]["kind"] == "occurrent"
-    assert "state_change" in types["HAPPENING"]["types"]
-    assert all(sv.type_family(types["HAPPENING"], t) for t in types["HAPPENING"]["types"])
-    assert not {"EVENT", "ACTIVITY", "STATE_CHANGE"} & set(types)
-    assert types["HAPPENING"]["properties"]["date_or_time"]["temporal"] == "valid_from"
-    assert types["PLAN"]["properties"]["timeframe"]["temporal"] == "valid_from"
+    assert types["EVENT"]["kind"] == "occurrent"
+    assert {"state_change", "planned_event"} <= set(types["EVENT"]["types"])
+    assert all(sv.type_family(types["EVENT"], t) for t in types["EVENT"]["types"])
+    assert not {"HAPPENING", "PLAN", "ACTIVITY", "STATE_CHANGE"} & set(types)
+    assert types["EVENT"]["properties"]["date_or_time"]["temporal"] == "valid_from"
     assert "relationship_to_diarist" not in str(schema)
 
 
@@ -50,18 +49,15 @@ def test_journal_voice_note_filename_is_dated():
     assert not re.match(pat, "2026-04-15 notes")
 
 
-def test_journal_asset_follows_the_happening_rework():
-    """Decision 2 (roadmap, 2026-12-13): one HAPPENING occasion with typed families, PLAN apart,
-    STATE_CHANGE a type, IDEA a name class."""
+def test_journal_asset_follows_the_event_rework():
+    """2026-12-16: one EVENT occasion with typed families (a plan and a state change are types),
+    IDEA and PROJECT name classes. Supersedes decision 2's HAPPENING / PLAN split."""
     schema = _load(ROOT / "skills" / "artmind-create-schema" / "assets" / "personal_journal_schema.yaml")
     types = schema["entity_types"]
-    assert {c: sv.class_identity(schema, c) for c in types} == {
-        "PERSON": "name", "LOCATION": "name", "HAPPENING": "occasion", "EMOTION": "category",
-        "PLAN": "occasion", "IDEA": "name", "OBJECT": "name", "ORGANIZATION": "name"}
-    assert "state_change" in types["HAPPENING"]["types"]
-    assert all(sv.type_family(types["HAPPENING"], t) for t in types["HAPPENING"]["types"])
-    assert not {"EVENT", "ACTIVITY", "STATE_CHANGE"} & set(types)
-    assert types["PLAN"]["properties"]["timeframe"]["temporal"] == "valid_from"
+    assert {c: sv.class_identity(schema, c) for c in types} == JOURNAL
+    assert {"state_change", "planned_event"} <= set(types["EVENT"]["types"])
+    assert all(sv.type_family(types["EVENT"], t) for t in types["EVENT"]["types"])
+    assert not {"HAPPENING", "PLAN", "ACTIVITY", "STATE_CHANGE"} & set(types)
 
 
 def test_banking_identities():

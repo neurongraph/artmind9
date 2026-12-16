@@ -34,12 +34,13 @@ def schema():
     return yaml.safe_load(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
-def test_guidance_names_one_narrator_and_forbids_the_placeholders(schema):
-    rule = schema["guidance"]["entities"]
-    assert 'named exactly "Diarist"' in rule
-    for placeholder in ('"Self"', '"Journal Author"', '"Narrator"'):
-        assert placeholder in rule
-    assert "NEVER as another person named in the" in rule
+def test_narrator_comes_from_the_schema_key_not_a_fixed_name(schema):
+    """The narrator is named by the vocabulary; the schema only says first person is one PERSON."""
+    assert schema["narrator"]["entity_class"] == "PERSON"
+    assert "first person" in schema["narrator"]["guidance"]
+    rules = schema["guidance"]["entities"] + schema["guidance"]["relationships"]
+    assert "Diarist" not in rules
+    assert "named as the vocabulary names it" in _flat(schema["guidance"]["relationships"])
 
 
 def _flat(text):
@@ -48,7 +49,7 @@ def _flat(text):
 
 def test_relationships_guidance_carries_companion_and_return_rules(schema):
     rule = _flat(schema["guidance"]["relationships"])
-    assert 'Attribute first-person actions ("I drove", "I went", "I stayed",' in rule
+    assert 'First-person actions ("I drove", "I went", "I stayed",' in rule
     assert "for EVERY traveller" in rule
     assert "RETURNS." in rule
 

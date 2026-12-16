@@ -22,7 +22,7 @@ def _errors(decl):
 def test_object_declares_a_closed_type_list():
     for schema in (JOURNAL, ASSET):
         obj = schema["entity_types"]["OBJECT"]
-        assert "type_examples" not in obj and "medication" in obj["types"] and "flight" not in obj["types"]
+        assert "type_examples" not in obj and "medical_item" in obj["types"] and "flight" not in obj["types"]
         assert "not an object" in obj["description"]
     assert JOURNAL["entity_types"]["OBJECT"]["types"] == ASSET["entity_types"]["OBJECT"]["types"]
     assert not any("OBJECT" in e for e in sv.validate_schema(JOURNAL, META))

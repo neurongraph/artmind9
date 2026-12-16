@@ -69,7 +69,7 @@ This skill ships with two worked examples in `assets/`. Both follow the contract
 |---|---|
 | `assets/fiction_schema.yaml` | Template for a narrative domain — study how `kind`, `identity`, closed `types` with families, `properties`, and role-bearing `relates_to` are declared per class |
 | `assets/fiction_extract.md` | The kind of document that produced the fiction schema |
-| `assets/personal_journal_schema.yaml` | Second example — a journal: one `HAPPENING` occasion class, `PLAN` apart, `IDEA` a name class, a `temporal:` block |
+| `assets/personal_journal_schema.yaml` | Second example — a journal: one `EVENT` occasion class (a plan is a type), `IDEA` and `PROJECT` name classes, a `narrator:` key, a `temporal:` block |
 | `assets/personal_journal_extract.md` | The kind of journal entry that produced the personal_journal schema |
 | `references/table_mapping.md` | The table-mapping format for `ingest table2graph`: every key, transform and rule, with a worked example |
 
@@ -260,13 +260,17 @@ the date of this Amendment"), to the document's own header date.
 kind of happening, and do not split the same thing across `EVENT` and `ACTIVITY`:
 the two overlap and the model files the same text under either. Declare:
 
-- **one `HAPPENING` occasion class** with a closed `types:` list, each type naming
+- **one `EVENT` occasion class** with a closed `types:` list, each type naming
   its `family` (`conversation: {family: social}`); a change in someone's state is
-  the type `state_change`, never a class;
-- **`PLAN` as its own occasion class** (an intention, not something that happened),
-  dated by its `timeframe`;
-- **`IDEA` as a name class** (a specific idea the writer returns to; a happening
-  is `about` it);
+  the type `state_change`, and something not yet done (an intention, a booking) the
+  type `planned_event`, dated by the day it is planned for — never a class of its own;
+- **`IDEA` as a name class** (the writer's own idea, not a topic or subject area; an
+  event is `about` it);
+- **`PROJECT` as a name class** (a named undertaking over time; what happened on it on
+  a day is an `EVENT` `about` it);
+- **a `narrator:` key** (`entity_class: PERSON` and a one-line `guidance`); the name
+  itself lives in the vault's vocabulary (`artmind vocabulary narrator`, or
+  `vault new --narrator`);
 - **a person's relation to the narrator as a relationship** (`spouse_of`,
   `parent_of`) to the narrator's PERSON entity, not a `relationship_to_diarist`
   property.
@@ -374,7 +378,7 @@ percentages, dates, ranges), name the exact format with a worked example.
       OtherClass:                # a name or category class: plain names
       - rel_type_one
       - rel_type_two
-      HAPPENING:                 # an occasion on either side: name + role
+      EVENT:                     # an occasion on either side: name + role
       - {name: PARTICIPATES_IN, role: who}
       - {name: OCCURS_AT, role: where}
 ```
@@ -893,7 +897,7 @@ guidance:                              # optional — schema-wide, not per-class
 □ no class/property/relates_to name starts with an underscore
 □ recurrent class names carry no measurement, amount, percentage, or date
 □ an occasion class is named without its date; its date is in `temporal: valid_from`
-□ 5–8 entity classes total, POOLE+ base types included (a journal: one HAPPENING class, not EVENT + ACTIVITY)
+□ 5–8 entity classes total, POOLE+ base types included (a journal: one EVENT occasion class, not EVENT + ACTIVITY + PLAN)
 □ every non-obvious property's hint pins a FORMAT when the value could be
   written more than one way (currency, dates, ranges, percentages)
 □ at most one or two properties per class tagged temporal: valid_from/valid_to;
