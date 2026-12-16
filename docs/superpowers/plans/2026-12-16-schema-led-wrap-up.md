@@ -42,7 +42,7 @@ Status 2026-12-16: approved decisions below; execution in this order. Branch
       get a vocabulary (propose runs with one document). Plugin fixtures if JSON changes.
 - [x] B4 Images over 5 MB: downscale (Pillow) to under the provider limit before `describe_image`;
       test with a synthetic large image.
-- [ ] B5 Banking `document-facts`: apply the built schema change to banking_corpus-v2 (vault commit),
+- [x] B5 Banking `document-facts`: apply the built schema change to banking_corpus-v2 (vault commit),
       `ingest sync --reextract` the banking domains (LLM; `env -u ANTHROPIC_BASE_URL`, background),
       re-run benchmark 3× old set + acceptance, compare, add rows to the P9 README.
 - [x] B6 Live check of `--type` on `entity-listing` / `pattern1` against brain01-v2 or banking-v2.
@@ -54,16 +54,17 @@ Phase B notes (2026-12-16):
   resort words, so it needs the vocabulary types (venue) or an LLM enrich run (1,929 calls); decide
   at E3.
 - B3 9dc7ad24. B4 16d89c01.
-- B5: 5 documents only (user, 2026-12-16).
+- B5: 5 documents only (user, 2026-12-16). Vault 8c658a4 + 3037457; claims 0.54 → 0.63, roles 0.54 → 0.69, dates 0.32 → 0.62; observations 422 → 316, the drop being SOP checklist lines (`banking-document-facts.md`).
+- C1-C3 54841224. C4: suite 8761 passed after one test updated for B3; plugin fixtures unchanged; plugin tests 427 passed.
 - B6: `--type city` 33 LOCATIONs; unknown type warns; `pattern1 --type social` expands the family (12).
 
 ## Phase C — P9 Task 7
 
-- [ ] C1 CLAUDE.md rows: data_model 2 (successor, cutover, v1 read-only), `vault carry-over`,
+- [x] C1 CLAUDE.md rows: data_model 2 (successor, cutover, v1 read-only), `vault carry-over`,
       `benchmark run/list`, `traces compare --baselineVault`, vocabulary type/retype/reclass.
-- [ ] C2 `docs/INSTALL.md`: v2 vault procedure (vault new --narrator, carry-over, propose, ingest,
+- [x] C2 `docs/INSTALL.md`: v2 vault procedure (vault new --narrator, carry-over, propose, ingest,
       post-steps, benchmark, cutover).
-- [ ] C3 Roadmap P9 row with per-vault results.
+- [x] C3 Roadmap P9 row with per-vault results.
 - [ ] C4 Full suite; `just dev-test-cypher` against banking_corpus-v2; plugin fixtures regenerate;
       `just obsidian-plugin-test`. Push.
 
@@ -92,3 +93,4 @@ Phase B notes (2026-12-16):
 - Type on `proposed` mentions (suggest at review time instead).
 - `--type` on `entity-context` / `entity-resolve`.
 - Old EVENT class name in `general` / `fiction` vs the journal's new EVENT.
+- Remove native audio processing from artmind and replace with hex cli (https://github.com/anomalyco/hex/blob/dev/docs/cli.md)

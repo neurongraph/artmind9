@@ -60,3 +60,25 @@ New-class observations: DOCUMENT_VERSION 20, MILESTONE 13, MARKET_COMPARISON 6, 
 Dates nearly double and roles rise 13 points. Claims rise only 4 points, and total observations fall
 from 412 to 284: what the new classes displaced is not yet examined. Not yet applied to
 banking_corpus-v2 (a vault's schemas are its own files: `artmind init --force --schema NAME`).
+
+## Applied to banking_corpus-v2 (2026-12-16)
+
+The nine schemas copied into the vault (it held exactly the pre-change files), and the same five
+documents re-extracted in the vault with `ingest sync --reextract` (12 chunks, 5 files ok, 0 failed),
+then scored with the same check:
+
+| Run | claims | roles | dates | observations |
+|---|---|---|---|---|
+| vault before (P8b schemas) | 0.54 | 0.54 | 0.32 | 422 |
+| scratch copy, this change (2026-12-14) | 0.58 | 0.67 | 0.63 | 294 |
+| vault, this change | 0.63 | 0.69 | 0.62 | 316 |
+
+New-class observations: DOCUMENT_VERSION 24, DOCUMENT_OWNER 11, MILESTONE 10, MARKET_COMPARISON 6.
+
+**What the drop in observations is.** Almost all of it is one document, the change-of-address
+SOP: PROCESS_STEP 174 → 31 and ESCALATION_LEVEL 17 → 17. The 174 counted every checklist line,
+sub-heading and option ("Option 1: In-Person (Branch)", 69 lines starting `[ ]`). The re-extract
+keeps the nine numbered steps, the joint-account steps and the closing checklist, and drops the
+sub-headings and repeated checklists. Claims still rise, so the dropped observations were not
+holding facts the check finds. Other classes moved by a few observations each. The benchmark was
+not re-run (user, 2026-12-16: these five documents only).
