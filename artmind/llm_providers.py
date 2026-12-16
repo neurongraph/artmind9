@@ -159,9 +159,47 @@ def _ollama_embed_client(host: str | None = None) -> ollama.Client:
     return client
 
 
+#: Most raw bytes of one image sent inline: providers cap an image at 5 MB of base64 (Bedrock
+#: through LiteLLM refused a 7.7 MB slide image, P9), and base64 is 4/3 of the raw size.
+MAX_IMAGE_BYTES = 3_700_000
+
+
+def _fit_image(data: bytes, limit: int | None = None) -> tuple[bytes, str] | None:
+    """`data` re-encoded as JPEG, scaled down until it fits `limit`; None when Pillow cannot
+    read it (the caller sends the original and the provider decides)."""
+    import io
+
+    limit = MAX_IMAGE_BYTES if limit is None else limit
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception:  # noqa: BLE001 - not an image Pillow reads
+        return None
+    if img.mode not in ("RGB", "L"):
+        img = img.convert("RGB")
+    scale = 1.0
+    for _ in range(12):
+        size = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
+        out = io.BytesIO()
+        (img if scale == 1.0 else img.resize(size, Image.LANCZOS)).save(out, format="JPEG", quality=85)
+        if out.tell() <= limit:
+            return out.getvalue(), "image/jpeg"
+        scale *= 0.75
+    return None
+
+
 def _image_data_url(image: Path) -> str:
     mime = mimetypes.guess_type(image.name)[0] or "application/octet-stream"
-    b64 = base64.b64encode(image.read_bytes()).decode("ascii")
+    data = image.read_bytes()
+    if len(data) > MAX_IMAGE_BYTES:
+        fitted = _fit_image(data)
+        if fitted:
+            data, mime = fitted
+    b64 = base64.b64encode(data).decode("ascii")
     return f"data:{mime};base64,{b64}"
 
 
