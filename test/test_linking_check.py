@@ -148,6 +148,7 @@ def test_labels_attach_to_declared_values_only():
                          {"class": "EMOTION", "value": "rage", "of": 1}]}
     ents, _, drops = run(answer)
     assert by_name(ents)["anxiety"]["entity_class"] == "EMOTION"
+    assert by_name(ents)["anxiety"]["type"] == "anxiety"  # a label is its own type
     assert drops.counts == {"undeclared_label": 1}
 
 

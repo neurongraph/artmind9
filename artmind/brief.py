@@ -400,6 +400,8 @@ def entity_line(entity: dict, declared: list[str] | None = None, budget: int = E
     out = {"id": entity.get("_id") or entity.get("id"), "name": entity.get("name"),
            "class": entity.get("entity_class"),
            "description": one_line(entity.get("description") or entity.get("summary"))}
+    if entity.get("type"):
+        out["type"] = entity["type"]
     if declared:
         props, truncated, cut_off = _bounded_properties(entity, declared, budget)
         if props:

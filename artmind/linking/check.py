@@ -334,7 +334,8 @@ def _label(raw, schema, chunk_text, drops) -> dict | None:
         drops.add("undeclared_label", item=str(raw.get("value")))
         return None
     span = str(raw.get("span") or "")
-    return {"name": match, "entity_class": cls, "type": "",
+    # a category's label is its name and its type: insights' outcome block and `--type` read it
+    return {"name": match, "entity_class": cls, "type": match,
             "context": [sentence(chunk_text, span)] if span else [], "aliases": []}
 
 

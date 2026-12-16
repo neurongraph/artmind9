@@ -44,7 +44,7 @@ def test_graph_entity_listing_cli_outputs_json(runner):
         )
 
     assert result.exit_code == 0, result.output
-    query.assert_called_once_with(["fiction"], name_filter=None, count_all=False, max_names=50)
+    query.assert_called_once_with(["fiction"], name_filter=None, count_all=False, max_names=50, types=[], entity_class=None)
     assert plain(json.loads(result.output)) == plain(payload)
 
 
@@ -63,7 +63,7 @@ def test_graph_entity_listing_cli_passes_name_filter(runner):
         )
 
     assert result.exit_code == 0, result.output
-    query.assert_called_once_with(["fiction"], name_filter="holmes", count_all=False, max_names=50)
+    query.assert_called_once_with(["fiction"], name_filter="holmes", count_all=False, max_names=50, types=[], entity_class=None)
     assert plain(json.loads(result.output)) == plain(payload)
 
 
@@ -82,7 +82,7 @@ def test_graph_entity_listing_cli_passes_count_all(runner):
         )
 
     assert result.exit_code == 0, result.output
-    query.assert_called_once_with(["fiction"], name_filter=None, count_all=True, max_names=50)
+    query.assert_called_once_with(["fiction"], name_filter=None, count_all=True, max_names=50, types=[], entity_class=None)
     assert json.loads(result.output)["total_entities"] == 42
 
 

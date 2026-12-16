@@ -750,6 +750,49 @@ def filing_listing(
     }
 
 
+def resolve_type_filter(domains: "Sequence[str]", value: "str | Sequence[str] | None",
+                        entity_class: str | None = None) -> list[str] | None:
+    """The folded `type` values a `--type` filter selects, or None when no filter was given.
+
+    Each requested value is an exact type (as `orient` lists it) or a family a class's `types:`
+    map declares; a family expands to its types. Values compare case-, space- and hyphen-folded
+    (`schema_validate.type_key`), as the graph stores the model's or the vocabulary's spelling.
+    Several values are an OR."""
+    from artmind.schema_validate import class_types, family_schema, type_family, type_key
+
+    wanted = [type_key(v) for v in _flatten_repeatable(value) if str(v).strip()]
+    if not wanted:
+        return None
+    families: dict[str, set[str]] = {}
+    for domain in domains:
+        try:
+            schema = family_schema(domain)
+        except Exception:  # an unreadable schema only costs the family expansion
+            continue
+        for cls, decl in (schema.get("entity_types") or {}).items():
+            if entity_class and str(cls).upper() != entity_class.upper():
+                continue
+            for t in class_types(decl):
+                fam = type_family(decl, t)
+                if fam:
+                    families.setdefault(type_key(fam), set()).add(type_key(t))
+    out: list[str] = []
+    for w in wanted:
+        for t in sorted(families.get(w, ())) + [w]:
+            if t not in out:
+                out.append(t)
+    return out
+
+
+_TYPE_FOLD = "toLower(replace(replace(trim(toString({var}.type)), ' ', '_'), '-', '_'))"
+
+
+def type_predicate(var: str, param: str = "types") -> str:
+    """Cypher clause: the entity's `type` (folded as `type_key` does) is one of `$types`."""
+    return f"{_TYPE_FOLD.format(var=var)} IN ${param}"
+
+
+
 # A single type group (e.g. EVENT) can hold hundreds of names in a dense
 # domain. Capped per group like structural_metadata's Document names: sorted
 # for a stable cut, the first `max_names`, with `names_total` carrying the
@@ -762,6 +805,8 @@ def entity_listing(
     name_filter: str | None = None,
     count_all: bool = False,
     max_names: int | None = ENTITY_LISTING_MAX_NAMES,
+    types: "str | Sequence[str] | None" = None,
+    entity_class: str | None = None,
 ) -> dict:
     """`max_names=None` (`--all`) keeps every name. No `--asOf` (Phase 4) — the projection is current by construction, and
     there is nothing left in force "by a date" to filter to: an Entity is
@@ -777,16 +822,22 @@ def entity_listing(
         max_names = int(max_names)
         if max_names < 0:
             raise ValueError("--maxNames must be >= 0")
+    if entity_class:
+        entity_class = normalize_entity_class(entity_class)
+    type_values = resolve_type_filter(domains, types, entity_class)
     cypher = f"""
     MATCH (n:Entity)
     WHERE {domain_predicate("n")} AND n.name IS NOT NULL AND {member_hidden("n")}
       AND ($nameFilter IS NULL OR toLower(n.name) CONTAINS toLower($nameFilter))
+      AND ($class IS NULL OR n.entity_class = $class)
+      AND ($types IS NULL OR {type_predicate("n")})
     UNWIND [l IN labels(n) WHERE l <> 'Entity'] AS label
     WITH label, n.type AS type, collect(DISTINCT n.name) AS names
     RETURN label, collect({{type: type, names: names}}) AS typeGroups
     ORDER BY label
     """
-    rows = _run_read_query(cypher, {"domains": domains, "nameFilter": name_filter})
+    rows = _run_read_query(cypher, {"domains": domains, "nameFilter": name_filter, "class": entity_class,
+                                      "types": type_values})
     complete = True
     for row in rows:
         for group in row.get("typeGroups", []):
@@ -804,6 +855,14 @@ def entity_listing(
     }
     if name_filter is not None:
         result["name_filter"] = name_filter
+    if type_values is not None:
+        result["type_filter"] = type_values
+        if entity_class:
+            result["entity_class"] = entity_class
+        if not any(g.get("names") for r in rows for g in r.get("typeGroups", [])):
+            result.setdefault("warnings", []).append(
+                "no entity has that type: spell it as `artmind query orient --domain D` lists it, "
+                "or name a family its class declares")
     if count_all:
         count_cypher = f"""
         MATCH (n:Entity)
@@ -1036,13 +1095,15 @@ def _pattern_query(pattern: str, parameters: dict) -> tuple[str, dict]:
             f"""
             MATCH (e:{label})
             WHERE {domain_predicate("e")}
+              AND ($types IS NULL OR {type_predicate("e")})
             WITH e ORDER BY e.name
             WITH collect(e) AS hits
             WITH size(hits) AS _rowsTotal, hits[0..$limit] AS page
             UNWIND page AS e
             RETURN e {{.*, label: labels(e)}} AS entityData, _rowsTotal
             """,
-            {"domains": parameters["domains"], "limit": parameters.get("limit", 200)},
+            {"domains": parameters["domains"], "limit": parameters.get("limit", 200),
+             "types": parameters.get("types")},
         )
     # Patterns 2/3/4 return `source_documents` for an answer's Sources list,
     # joined on the observation's `doc_id` rather than through its chunk: a
@@ -1492,6 +1553,11 @@ def execute_pattern(
         raise ValueError(f"--shape brief is not available for {pattern}")
     domains = normalize_domains(domains)
     as_of = resolve_as_of(as_of)
+    requested_type = parameters.pop("type", None)
+    if requested_type:
+        if pattern != "pattern1":
+            raise ValueError(f"--type is not available for {pattern}")
+        parameters["types"] = resolve_type_filter(domains, requested_type, parameters.get("entityClass"))
     if parameters.get("knownAsOf") is not None:
         if pattern != "pattern10":
             raise ValueError(f"--knownAsOf is not available for {pattern}")
