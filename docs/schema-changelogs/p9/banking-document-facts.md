@@ -76,7 +76,7 @@ then scored with the same check:
 New-class observations: DOCUMENT_VERSION 24, DOCUMENT_OWNER 11, MILESTONE 10, MARKET_COMPARISON 6.
 
 **What the drop in observations is.** Almost all of it is one document, the change-of-address
-SOP: PROCESS_STEP 174 → 31 and ESCALATION_LEVEL 17 → 17. The 174 counted every checklist line,
+SOP (303 → 171 observations): PROCESS_STEP 174 → 31, ESCALATION_LEVEL unchanged at 17. The 174 counted every checklist line,
 sub-heading and option ("Option 1: In-Person (Branch)", 69 lines starting `[ ]`). The re-extract
 keeps the nine numbered steps, the joint-account steps and the closing checklist, and drops the
 sub-headings and repeated checklists. Claims still rise, so the dropped observations were not
