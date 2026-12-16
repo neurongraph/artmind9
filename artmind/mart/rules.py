@@ -41,13 +41,20 @@ def decide_type(value, type_dim, schema_families: dict | None = None) -> dict | 
     return {"family": family} if family else None
 
 
+def place_type(props: dict) -> str | None:
+    """A place's kind, lower-case: its `place_type` property (v1 schemas) or else its `type`
+    (v2: the vocabulary entry's type, e.g. city, venue, transit)."""
+    value = props.get("place_type") or props.get("type")
+    return str(value).strip().lower() or None if value else None
+
+
 def decide_place(props: dict, seed_property: str | None, cities: set | None = None) -> dict | None:
     """Graph seeds for a place. The `location` text sets the city only when it names a known
     city (`cities`: the home city and city-level places, lower-case); any other text is kept as
     the locality, and the city is left for the LLM (brain01: 'near Hanuman Mandir', '7th floor,
     Tech Park One, Pune', a locality name)."""
     name = props.get("name")
-    if str(props.get("place_type") or props.get("type") or "").lower() == "city":
+    if place_type(props) == "city":
         return {"city": name}
     parent = props.get(seed_property) if seed_property else None
     if isinstance(parent, list):

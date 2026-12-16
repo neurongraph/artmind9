@@ -72,7 +72,7 @@ def assemble(decl, happenings, mentions, bridges, recs, periods, *, members, sam
         found = (rec or {}).get("levels", {}).get("family") or decl.type.family_of(value)
         return found or _schema_family(decl, cls, value)
 
-    place_types = {p["key"]: (p.get("props") or {}).get("place_type") for p in members.get(decl.place.entity_class, [])}
+    place_types = {p["key"]: rules.place_type(p.get("props") or {}) for p in members.get(decl.place.entity_class, [])}
 
     def ha(pk):
         return rules.home_away(place_levels(pk), decl.home_city, place_types.get(pk), decl.away_place_types) if pk else None

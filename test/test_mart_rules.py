@@ -55,3 +55,10 @@ def test_home_away_counts_a_stay_without_a_city_as_away():
     assert rules.home_away({}, "Hometown", "resort", ["resort", "villa"]) == "away"
     assert rules.home_away({}, "Hometown", "restaurant", ["resort", "villa"]) is None
     assert rules.home_away({"city": "Hometown"}, "Hometown", "resort", ["resort"]) == "home"
+
+
+def test_place_type_reads_place_type_then_the_vocabulary_type():
+    assert rules.place_type({"place_type": "Resort", "type": "venue"}) == "resort"
+    assert rules.place_type({"type": "City"}) == "city"
+    assert rules.place_type({"type": ""}) is None and rules.place_type({}) is None
+    assert rules.decide_place({"name": "Metro City", "type": "city"}, "location", set()) == {"city": "Metro City"}

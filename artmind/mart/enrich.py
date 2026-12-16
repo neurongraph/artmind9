@@ -38,7 +38,7 @@ def enrich(decl, domains, *, dry_run: bool, use_llm: bool, llm=None, limit: int 
             pending.append({"dimension": "person", **m})
     places = mart_graph.members(domains, decl.place.entity_class)
     cities = {str((m["props"] or {}).get("name")).strip().lower() for m in places
-              if str((m["props"] or {}).get("place_type") or "").lower() == "city" and (m["props"] or {}).get("name")}
+              if rules.place_type(m["props"] or {}) == "city" and (m["props"] or {}).get("name")}
     if decl.home_city:
         cities.add(decl.home_city.strip().lower())
     seeded = {m["key"]: rules.decide_place(m["props"] or {}, decl.place.seed_property, cities) for m in places}

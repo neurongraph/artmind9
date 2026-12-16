@@ -85,3 +85,13 @@ def test_old_declarations_keep_todays_bridges():
                                    "derivation": "stated"}]
     assert t["bridge_place"] == [{"entity_key": "e1", "place_key": "l1", "role": "where",
                                  "derivation": "stated"}]
+
+
+def test_a_place_without_place_type_uses_its_type():
+    """v2 LOCATION entries carry the vocabulary type, not place_type (2026-12-16)."""
+    decl = MartDeclaration("j", 1, "Hometown", ["EVENT"], ["EVENT"], True, PersonDim("PERSON"), PlaceDim("LOCATION"),
+                           TypeDim(["EVENT"], "type", {"trip": ["outing"]}), {}, {}, away_place_types=["venue"])
+    t = tables.assemble(decl, HAPPEN, MENTION, BRIDGE, {}, [],
+                        members={"PERSON": [{"key": "p1", "props": {"name": "A"}}],
+                                 "LOCATION": [{"key": "l1", "props": {"name": "Inn", "type": "venue"}}]})
+    assert t["dim_place"][0]["place_type"] == "venue" and t["fact_happening"][0]["home_away"] == "away"
