@@ -20,11 +20,11 @@ Status 2026-12-16: approved decisions below; execution in this order. Branch
 
 ## Phase A — housekeeping
 
-- [ ] A1 Commit `docs/kg-extraction-study/05-closed-task-extraction.md` from the
+- [x] A1 Commit `docs/kg-extraction-study/05-closed-task-extraction.md` from the
       closed-task-extraction worktree onto the branch; then remove that worktree and branch.
-- [ ] A2 Remove worktrees `awesome-pare-a1a25d` (merged) and `elegant-jones-38433b` (no commits; report
+- [x] A2 Remove worktrees `awesome-pare-a1a25d` (merged) and `elegant-jones-38433b` (no commits; report
       is in the vault) and their branches.
-- [ ] A3 Vault commits: banking_corpus `successor:` line; brain01-v2 `mart.meta.yaml`. Explicit paths,
+- [x] A3 Vault commits: banking_corpus `successor:` line; brain01-v2 `mart.meta.yaml`. Explicit paths,
       push. Leave `insights/` and other sessions' files alone.
 
 ## Phase B — code before the merge (one commit each, test subset per step)
