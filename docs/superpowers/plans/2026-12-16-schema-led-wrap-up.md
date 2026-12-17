@@ -75,7 +75,7 @@ Phase B notes (2026-12-16):
 - [x] D2 Read through the merged `artmind-query` SKILL (federation step 0 + P5/P6 edits).
 - [x] D3 An html file through linking ingest in a scratch v2 vault.
 - [x] D4 Full suite, plugin tests and fixtures, `dev-test-cypher`. Push the branch.
-- [ ] D5 **Ask the user** before opening the PR to master. PR body: results table, the v1
+- [x] D5 **Ask the user** before opening the PR to master. PR body: results table, the v1
       read-only effect per vault, the tag to fall back to.
 
 Phase D notes (2026-12-17): merge 80e67583. 8 files conflicted (the trial's 6 plus
@@ -87,6 +87,8 @@ branch's orient/parts text, so nothing to reconcile. html through linking: new h
 (real docling, stubbed LLM) 2ab000df. Suite 9032 passed; `dev-test-cypher` on banking_corpus-v2
 392 queries, 0 rejected; plugin 425 passed (master removed 2 serve tests; `serve.test.ts` equals
 master's), fixtures unchanged.
+
+Merged to master 2026-12-17 without a PR (user): fast-forward to fa7d7ab3, pushed. Previous master tagged `baseline/pre-schema-led-merge` (fa91d5f6); the base of the branch stays `baseline/pre-schema-led-extraction`.
 
 ## Phase E — after the PR merges (each step on the user's yes)
 
