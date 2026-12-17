@@ -588,3 +588,31 @@ def test_the_manifest_narrator_is_set_at_ingest(run_extract, monkeypatch):
 def test_a_schema_without_a_narrator_key_is_unaffected(run_extract):
     _drop_narrator()
     assert run_extract(NOTE, call1={"mentions": []}).staged is not None
+
+
+def test_an_html_page_is_converted_and_extracted_by_linking(run_extract, ingest_env, monkeypatch):
+    """Master's html converter feeds the linking pipeline (merge check, 2026-12-17)."""
+    pytest.importorskip("docling")
+    vault, _ = ingest_env
+    page = vault / "notes" / "page.html"
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text("<html><body><h1>Harbour</h1><p>" + NOTE + "</p></body></html>", encoding="utf-8")
+    run_extract("seed")  # writes the schema and installs the LLM seam; its own note is ignored
+    seen = []
+
+    def llm(step_name, model, prompt, debug_dir):
+        seen.append(_kind(prompt))
+        if _kind(prompt) == "call1":
+            return _resolve_links({"mentions": [{"m": 1, "span": "Mara", "link": "@Mara Quill"}]}, prompt), True
+        return ({"relationships": []} if _kind(prompt) == "call2" else []), True
+
+    monkeypatch.setattr(ing, "_llm_extract", llm)
+    file_result = ing.ingest_file(page, "m", "journal")
+    staged = ing.extract_kg(file_result, "journal", max_workers=1)
+    folder = ing._document_staging_dir("journal", Path(file_result["registered_path"]),
+                                       file_result.get("artmind_id") or "")
+    assert staged is not None and "call1" in seen
+    chunks = json.loads((folder / "chunks.json").read_text())
+    assert any("Northwind Harbour" in c["text"] for c in chunks)
+    obs = json.loads((folder / "observations.json").read_text())
+    assert any(o.get("_vocabulary_id") == "v-00000001" for o in obs)
