@@ -70,13 +70,23 @@ Phase B notes (2026-12-16):
 
 ## Phase D — merge origin/master into the branch
 
-- [ ] D1 `git merge origin/master` (merge, not rebase). Resolve as the trial merge did; P8b schema
+- [x] D1 `git merge origin/master` (merge, not rebase). Resolve as the trial merge did; P8b schema
       count 18; re-check any new conflicts from commits since the trial.
-- [ ] D2 Read through the merged `artmind-query` SKILL (federation step 0 + P5/P6 edits).
-- [ ] D3 An html file through linking ingest in a scratch v2 vault.
-- [ ] D4 Full suite, plugin tests and fixtures, `dev-test-cypher`. Push the branch.
+- [x] D2 Read through the merged `artmind-query` SKILL (federation step 0 + P5/P6 edits).
+- [x] D3 An html file through linking ingest in a scratch v2 vault.
+- [x] D4 Full suite, plugin tests and fixtures, `dev-test-cypher`. Push the branch.
 - [ ] D5 **Ask the user** before opening the PR to master. PR body: results table, the v1
       read-only effect per vault, the tag to fall back to.
+
+Phase D notes (2026-12-17): merge 80e67583. 8 files conflicted (the trial's 6 plus
+`vault_new.py` and its test, from `--narrator` beside master's `--dryRun` and registry line), all
+additive. Tier-1 count 59; packaged schemas 18; `vault` group docstring names the registry
+commands; `vault new --dryRun` JSON carries `narrator`. The merged `artmind-query` SKILL gains
+only master's step 0 (federation) and the `ARTMIND_VAULT=` exception; it does not touch the
+branch's orient/parts text, so nothing to reconcile. html through linking: new hermetic test
+(real docling, stubbed LLM) 2ab000df. Suite 9032 passed; `dev-test-cypher` on banking_corpus-v2
+392 queries, 0 rejected; plugin 425 passed (master removed 2 serve tests; `serve.test.ts` equals
+master's), fixtures unchanged.
 
 ## Phase E — after the PR merges (each step on the user's yes)
 
