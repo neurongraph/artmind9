@@ -446,6 +446,21 @@ def strip_document_context(text: str) -> str:
 
 
 @pytest.fixture(autouse=True)
+def _no_live_port_probes(tmp_path, monkeypatch):
+    """The vault registry (spec 2026-12-12) probes 127.0.0.1 when it allocates a port
+    (`port_in_use`) and asks `/health` (`probe_health`); `init` and `vault new` now
+    register. No test may depend on what this machine happens to have listening, so both
+    seams answer "nothing there", and the registry file is per test (HOME is already a
+    temp dir, but one shared by every test, so allocations would leak between tests)."""
+    from artmind import vault_registry
+
+    path = tmp_path / "machine-home" / "vaults.yaml"
+    monkeypatch.setattr(vault_registry, "registry_file", lambda: path)
+    monkeypatch.setattr(vault_registry, "port_in_use", lambda port: False)
+    monkeypatch.setattr(vault_registry, "probe_health", lambda port: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_preprocess_provider(monkeypatch):
     """Spec 2026-12-05 §6: a preprocess LLM step never reaches a provider in tests. The seam
     answers None (the step keeps its input); a test that needs answers patches it."""

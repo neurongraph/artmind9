@@ -161,3 +161,27 @@ describe("next steps and readiness (checklist spec §3.1, §5)", () => {
     );
   });
 });
+
+describe("Index folders", () => {
+  it("says per root what was indexed, deferred and skipped", async () => {
+    const { indexedText } = await import("../src/texts");
+    const text = indexedText({
+      roots: [
+        { root: "docs", files: 12, changed: 2, new: 1, llm_calls: 3, deferred: 0 },
+        { root: "work", files: 4, changed: 0, new: 0, llm_calls: 0, deferred: 0 },
+        { root: "big", files: 100, changed: 0, new: 100, llm_calls: 100, deferred: 37 },
+      ],
+      skipped: [{ root: "box", reason: "/Users/me/Box is not on this machine" }],
+      warnings: [],
+    });
+    expect(text).toBe(
+      "Indexed folders.\ndocs: 12 indexed, 3 changed\nwork: 4 indexed, nothing changed\n" +
+        "big: 100 indexed, 100 changed; 37 more wait for the next run\nbox: skipped (/Users/me/Box is not on this machine)",
+    );
+  });
+
+  it("points at the config when no root is configured", async () => {
+    const { indexedText } = await import("../src/texts");
+    expect(indexedText({ roots: [], skipped: [], warnings: [] })).toContain(".artmind/index_lite.yaml");
+  });
+});

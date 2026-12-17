@@ -59,6 +59,7 @@ describe("ArtmindPlugin", () => {
       "Restart admin console",
       "Stop admin console",
       "Restart serve",
+      "Index folders",
       "This note supersedes…",
       "Undo a supersession of this note",
       "Retire this note",

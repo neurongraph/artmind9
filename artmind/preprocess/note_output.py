@@ -22,6 +22,7 @@ REGENERATED_KEY = "_regenerated"
 REGENERATED_FOR_KEY = "_regenerated_for"
 INBOX = "_Inbox"
 CANDIDATE_SUFFIX = " (regenerated)"
+MAX_NUMBERED = 20
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,14 @@ class NoteOutcome:
     note: str
     candidate: str | None = None
     reason: str | None = None
+    #: The name the binding asked for, when a file of the user's sat there and the note was
+    #: written beside it as `<stem>~N`.
+    numbered_from: str | None = None
 
     def to_json(self) -> dict:
         out = {"note": self.note, "note_action": self.action}
+        if self.numbered_from:
+            out["numbered_from"] = self.numbered_from
         if self.candidate:
             out["candidate"] = self.candidate
         if self.reason:
@@ -100,6 +106,39 @@ def _write(vault: Path, rel: str, text: str) -> None:
     frontmatter.write_note(path, text, scratch_dir=note_scratch_dir(vault))
 
 
+def numbered(note_rel: str, n: int) -> str:
+    """`<dir>/<stem>~N.md` beside `note_rel` (N = 0 is `note_rel` itself)."""
+    if n == 0:
+        return note_rel
+    p = PurePosixPath(note_rel)
+    return str(p.with_name(f"{p.stem}~{n}{p.suffix}"))
+
+
+def _written_from(path: Path, source_rel: str) -> bool:
+    try:
+        meta, _, _ = split_note(frontmatter.read_note(path))
+    except (OSError, UnicodeDecodeError):
+        return False
+    return meta.get(SOURCE_KEY) == source_rel
+
+
+def _pick_slot(vault: Path, note_rel: str, source_rel: str) -> tuple[str | None, bool]:
+    """Where this source's note goes: `(path, free)`. A note already written from this source
+    (the plain name or a `~N` one) is found again; otherwise the first free name, so a file the
+    user wrote at the target is never touched and the output lands beside it as `~1`, `~2`..."""
+    first_free = None
+    for n in range(MAX_NUMBERED + 1):
+        cand = numbered(note_rel, n)
+        path = vault / cand
+        if not path.exists():
+            if first_free is None:
+                first_free = cand
+            continue
+        if _written_from(path, source_rel):
+            return cand, False
+    return first_free, first_free is not None
+
+
 def write_note_output(
     vault: Path, *, source_rel: str, source_sha256: str, recipe_label: str, prepared: str, template: str,
 ) -> NoteOutcome:
@@ -109,17 +148,19 @@ def write_note_output(
     body = note_body(PurePosixPath(source_rel).name, prepared)
     stamp = {SOURCE_KEY: source_rel, SOURCE_SHA_KEY: source_sha256, RECIPE_KEY: recipe_label,
              PREPARED_KEY: body_sha(body)}
+    wanted = note_rel
+    note_rel, free = _pick_slot(vault, note_rel, source_rel)
+    if note_rel is None:
+        return NoteOutcome("refused", wanted, reason=(
+            f"{wanted} and its {MAX_NUMBERED} numbered neighbours exist and none was written from "
+            f"{source_rel}; move some of them or set another `to` in the binding"))
     path = vault / note_rel
-    if not path.exists():
+    if free:
         _write(vault, note_rel, frontmatter.set_fields(body, stamp))
-        return NoteOutcome("written", note_rel)
+        return NoteOutcome("written", note_rel, numbered_from=wanted if note_rel != wanted else None)
 
     raw = frontmatter.read_note(path)
     meta, head, existing_body = split_note(raw)
-    if meta.get(SOURCE_KEY) != source_rel:
-        return NoteOutcome("refused", note_rel, reason=(
-            f"{note_rel} exists and was not written from {source_rel}; set another `to` in the "
-            f"binding (for example \"{{dir}}/{{stem}} notes.md\")"))
 
     if meta.get(PREPARED_KEY) == stamp[PREPARED_KEY]:
         # The text artmind would write is what it wrote last time: nothing to do but keep the

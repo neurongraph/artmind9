@@ -16,6 +16,7 @@ when the constants below are computed; already-set environment variables win.
 
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from dotenv import dotenv_values, load_dotenv
@@ -23,7 +24,19 @@ from dotenv import dotenv_values, load_dotenv
 # ── run folder root ────────────────────────────────────────────────────────────
 _SELF_DIR = Path(__file__).resolve().parent  # repo root (dev) or site-packages (wheel)
 
-from artmind.vault import VaultLayout, resolve_vault
+from artmind.vault import CONFIG_KEYS_ENV, VaultLayout, drop_inherited_config, resolve_vault
+
+# ── config keys inherited from a parent artmind process ───────────────────────
+# Config files are loaded into os.environ (below), so a child process inherits
+# their values looking exactly like real environment variables -- and a real
+# environment variable beats every config file. A child that runs in ANOTHER
+# vault (an agent's Bash after `cd`) would then use the parent vault's graph.
+# So a parent names the keys that came from config files (`child_env()`), and a
+# child drops them here, before anything reads the environment, and loads its
+# own vault's files. The values stay in the environment for the programs in
+# between (the agent runtimes read API keys from it).
+drop_inherited_config()
+_REAL_ENV_KEYS = frozenset(os.environ)
 
 # ── vault discovery ───────────────────────────────────────────────────────────
 # A vault is a directory containing `.artmind/` (docs/vault.md). When we are
@@ -135,6 +148,32 @@ for _candidate in _candidates:
 # Retained for backward compatibility. Prefer LOADED_ENV_FILES, which reports
 # every file read rather than just the first.
 ENV_FILE = LOADED_ENV_FILES[0] if LOADED_ENV_FILES else ARTMIND_HOME / ".env"
+
+#: What the config files put into os.environ: key -> value as loaded.
+CONFIG_ENV_VALUES: "dict[str, str]" = {
+    k: v for k, v in os.environ.items() if k not in _REAL_ENV_KEYS
+}
+
+
+def config_keys_marker(exclude: "Iterable[str]" = ()) -> "dict[str, str]":
+    """The variable telling an artmind child which inherited keys are config-file
+    values rather than the user's environment (see CONFIG_KEYS_ENV), as a
+    one-item dict to merge into a child's env; empty when there are none.
+
+    Left out, because someone set them on purpose and the child should see
+    them as set: a key this process changed since loading, and every key in
+    ``exclude`` (the explicit values a caller passes the child)."""
+    skip = set(exclude)
+    keys = sorted(
+        k for k, v in CONFIG_ENV_VALUES.items() if k not in skip and os.environ.get(k) == v
+    )
+    return {CONFIG_KEYS_ENV: ",".join(keys)} if keys else {}
+
+
+def child_env() -> "dict[str, str]":
+    """os.environ for a child process that may run artmind, possibly in
+    another vault: everything, plus the marker naming the config-file keys."""
+    return {**os.environ, **config_keys_marker()}
 
 # ── ingestion data root (query never touches this) ─────────────────────────────
 if os.environ.get("ARTMIND_DATA_DIR"):

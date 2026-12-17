@@ -18,6 +18,10 @@ dependencies = [
     "json-repair>=0.30.0",
     "loguru>=0.7.3",
     "neo4j>=5.26.0",
+    # docling's OCR (RapidOCR) runs its bundled .onnx models with onnxruntime;
+    # without it RapidOCR falls back to torch and downloads .pth weights from
+    # modelscope.cn on first use, re-downloading after every timed-out attempt.
+    "onnxruntime>=1.32.0",
     "networkx>=3.4",
     "ollama>=0.6.1",
     "openai>=1.50.0",

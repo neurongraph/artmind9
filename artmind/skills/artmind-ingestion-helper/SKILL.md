@@ -159,7 +159,7 @@ With `--compact`, each file in `job-status`/`job-results` carries `entities` and
 read `null` as "not extracted", never as "extracted nothing". While a file is in `extract_kg`,
 `job-status` also gives its `chunk_progress` (chunks done per step).
 
-**How a converted body looks.** Every converted document (pdf, pptx, docx) has its tables
+**How a converted body looks.** Every converted document (pdf, pptx, docx, html) has its tables
 unpadded, a cell merged across columns written once, empty rows and columns dropped, and each
 table as its own block; a pptx slide's speaker notes follow it under `**Speaker notes:**`.
 This only reaches a document when it is converted again.
@@ -720,6 +720,28 @@ a document. Re-runs never overwrite a note the user edited: the new text appears
   `--sampleFrom <first run file> --compare <first run file>`.
 - From a Claude Code shell, unset `ANTHROPIC_BASE_URL` for the run (`env -u ANTHROPIC_BASE_URL artmind
   extraction check ...`), as for any real LLM step.
+
+### N. Index working folders without a vault (`index-lite`)
+
+A folder that needs only to be *found* (statements, official papers, code projects) does not
+need its own vault: `artmind index-lite` writes a searchable index of it into this vault.
+Give a folder a vault when its *contents* should answer questions (entities, history,
+conflicts); give it an index when "which file is about X, and where is it?" is enough.
+
+Roots go in `.artmind/index_lite.yaml` (`mode: files` describes each file from its content,
+`readme` reads existing READMEs (or a `pyproject.toml` / `package.json` description), `project` also writes a generated README block per folder).
+Each root becomes `Index/<name>/index.md`; map `Index/**` to a chunks-only domain (the seeded
+`index` schema) and ingest it like any note.
+
+```bash
+artmind index-lite run --dryRun --compact     # what would be read, described and written
+artmind index-lite run --compact              # describes at most --maxFiles changed files per root
+artmind index-lite status --compact           # roots, last run, files waiting
+artmind ingest sync "Index" --compact         # make the indexes searchable
+```
+
+Re-runs are cheap: unchanged files are not read and cached descriptions are reused. File
+samples and READMEs go to the configured provider; nothing is kept from the conversions.
 
 ---
 

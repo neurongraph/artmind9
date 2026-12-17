@@ -3,12 +3,12 @@
  * serve.ts, where they are tested. */
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, promises as fs } from "node:fs";
-import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { requestUrl } from "obsidian";
 import { childEnv } from "./cli";
-import type { ServeDeps, ServeHealth, ServeProbe } from "./serve";
+import type { ArtmindCli } from "./cli";
+import type { PortLookup, ServeDeps, ServeHealth, ServeProbe } from "./serve";
 
 export function serveLogPath(vaultRoot: string): string {
   return join(vaultRoot, ".artmind", "logs", "serve.log");
@@ -21,6 +21,16 @@ export function classifyServeHealth(status: number, body: unknown): ServeProbe {
   if (status !== 200 || b.service !== "artmind") return { kind: "foreign" };
   if (typeof b.pid !== "number" || !("vault" in b)) return { kind: "old" };
   return { kind: "serve", health: { service: "artmind", version: b.version ?? null, vault: b.vault ?? null, pid: b.pid } };
+}
+
+/** This vault's serve port from the machine registry: `artmind vault ports --vault
+ * <root>`. A vault with no entry (exit 1) gives the CLI's own fix line. */
+export async function registeredServePort(cli: Pick<ArtmindCli, "run">, vaultRoot: string): Promise<PortLookup> {
+  const result = await cli.run(["vault", "ports", "--vault", vaultRoot]);
+  const port = (result.json as { ports?: { serve?: unknown } } | null)?.ports?.serve;
+  if (result.ok && typeof port === "number" && Number.isInteger(port)) return { kind: "port", port };
+  const why = result.error ?? (result.ok ? "artmind vault ports gave no serve port" : "artmind vault ports failed");
+  return { kind: "unregistered", message: `artmind serve not started: ${why}` };
 }
 
 export function realServeDeps(vaultRoot: string, artmindPath: () => string): ServeDeps {
@@ -39,13 +49,6 @@ export function realServeDeps(vaultRoot: string, artmindPath: () => string): Ser
       } catch {
         return { kind: "down" };
       }
-    },
-    isFree(port: number): Promise<boolean> {
-      return new Promise((resolve) => {
-        const server = createServer();
-        server.once("error", () => resolve(false));
-        server.listen(port, "127.0.0.1", () => server.close(() => resolve(true)));
-      });
     },
     spawn(port: number) {
       mkdirSync(dirname(log), { recursive: true });

@@ -96,3 +96,28 @@ def test_vault_new_join_refuses_narrator(world):
 
     assert result.exit_code == 1 and "--narrator" in result.output
     assert world.sent("gh", "repo", "clone") == []
+
+
+def test_vault_new_dry_run_creates_nothing_and_names_the_registration(world):
+    import json
+
+    from artmind import vault_registry as vr
+
+    result = CliRunner().invoke(cli, [*_args(world, "--dryRun"), "--compact"])
+
+    assert result.exit_code == 0, result.output
+    assert "Proceed?" not in result.output and "nothing was created" in result.output
+    out = json.loads(result.stdout)
+    assert out["dry_run"] is True and out["registry"].startswith("demo  (serve 8380, admin-ui 8381")
+    assert world.sent("neo4j-manager", "create") == [] and world.sent("gh", "repo", "create") == []
+    assert not (world.tmp / "vaults" / "demo").exists()
+    assert not vr.registry_file().exists()
+    assert not vn.state_path("demo").exists()
+
+
+def test_vault_new_dry_run_still_reports_preflight_problems(world):
+    world.repos.add("neurongraph/demo")
+
+    result = CliRunner().invoke(cli, _args(world, "--dryRun"))
+
+    assert result.exit_code == 1 and "already exists" in result.output

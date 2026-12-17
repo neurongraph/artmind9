@@ -20,11 +20,17 @@ convention it can forget); a per-command env prefix is applied by the harness.
 A sub-agent that was never bound (its start was not seen, or no turn was open)
 gets `ARTMIND_TRACE_ID=-`, meaning "record nothing", so it can never land on a
 later turn. The main agent (no `agent_id`) is untouched and keeps the file.
+
+A bound sub-agent's command also gets `ARTMIND_TRACE_ORIGIN=<this vault>` when the
+binder knows its vault: a federated sub-agent queries another vault, whose registry
+DB has no turn for the id and records a stub naming this vault
+(spec 2026-12-12-federated-vault-query-design.md §7).
 """
 
 from __future__ import annotations
 
 import re
+import shlex
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -38,8 +44,9 @@ _ARTMIND_CMD = re.compile(r"^((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*)artmind(?:\s|$)
 
 
 class SubagentTraceBinder:
-    def __init__(self, context_path: Path | None) -> None:
+    def __init__(self, context_path: Path | None, origin: Path | str | None = None) -> None:
         self._context_path = Path(context_path) if context_path else None
+        self._origin = str(origin) if origin else None
         self._bound: OrderedDict[str, str] = OrderedDict()
 
     def _current(self) -> str | None:
@@ -73,7 +80,9 @@ class SubagentTraceBinder:
             return command
         # Ours goes last among the assignments, so it wins over one the sub-agent wrote.
         prefix = _ARTMIND_CMD.match(stripped).group(1)
-        return f"{prefix}ARTMIND_TRACE_ID={self.trace_for(str(agent_id))} {stripped[len(prefix):]}"
+        trace = self.trace_for(str(agent_id))
+        origin = f"ARTMIND_TRACE_ORIGIN={shlex.quote(self._origin)} " if self._origin and trace != NO_TRACE else ""
+        return f"{prefix}{origin}ARTMIND_TRACE_ID={trace} {stripped[len(prefix):]}"
 
     # ── hook callbacks ──────────────────────────────────────────────────
     async def on_subagent_start(self, input_data, tool_use_id, context):  # noqa: ANN001

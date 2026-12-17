@@ -2,7 +2,11 @@
  * start one when its port is free, stop only the one this plugin started.
  * `artmind query` (the plugin's and the chat agent's) proxies to whatever
  * artmind answers `/health` on `ARTMIND_SERVE_PORT`, so every step starts
- * from that probe -- and a serve of another vault is never reused. */
+ * from that probe -- and a serve of another vault is never reused.
+ *
+ * The port is the vault's allocation in the machine vault registry
+ * (`artmind vault ports`, spec 2026-12-12-machine-vault-registry-design.md §5),
+ * the same number its config.env holds; the plugin no longer picks or stores one. */
 import type { Spawned } from "./admin";
 
 /** `GET /health` from `artmind serve`. */
@@ -24,8 +28,6 @@ export type ServeProbe =
 
 export interface ServeDeps {
   probe(baseUrl: string): Promise<ServeProbe>;
-  /** Nothing listens on 127.0.0.1:P (a probe can't tell a non-HTTP listener from none). */
-  isFree(port: number): Promise<boolean>;
   /** `artmind serve --port P`, detached, from the vault root. */
   spawn(port: number): Spawned;
   /** SIGTERM; false when there was no such process. */
@@ -35,10 +37,13 @@ export interface ServeDeps {
   sleep(ms: number): Promise<void>;
 }
 
+/** The registry's answer for this vault (`artmind vault ports --vault <root>`). */
+export type PortLookup = { kind: "port"; port: number } | { kind: "unregistered"; message: string };
+
 export interface ServeContext {
   enabled: () => boolean;
-  /** The port set in settings; 0 picks one per vault (`autoPorts`). */
-  port: () => number;
+  /** This vault's allocated serve port, asked of the registry. */
+  port: () => Promise<PortLookup>;
   vaultRoot: string;
   /** The pid of the serve this plugin started, or 0. */
   startedPid: () => number;
@@ -64,30 +69,10 @@ export const SERVE_START_TIMEOUT_MS = 30_000;
 export const SERVE_STOP_TIMEOUT_MS = 10_000;
 export const SERVE_POLL_MS = 500;
 
-/** Automatic serve ports: away from 8377-8379 (serve, chat-ui and admin-ui's
- * defaults) and the rest of 83xx, where a second admin-ui tends to land. */
-export const AUTO_PORT_MIN = 18400;
-export const AUTO_PORT_SPAN = 500;
-/** How many ports of the range one start tries before giving up. */
-export const AUTO_PORT_TRIES = 20;
-
 const normPath = (p: string) => p.replace(/[\\/]+$/, "");
 
 function samePath(a: string | null, b: string): boolean {
   return a !== null && normPath(a) === normPath(b);
-}
-
-/** The ports an automatic serve tries, in order: from a hash of the vault's
- * path, so a vault comes back to the same port after a reload and two vaults
- * rarely start on the same one. */
-export function autoPorts(vaultRoot: string): number[] {
-  let hash = 0x811c9dc5;
-  for (const ch of normPath(vaultRoot)) {
-    hash ^= ch.codePointAt(0) ?? 0;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  const first = hash % AUTO_PORT_SPAN;
-  return Array.from({ length: AUTO_PORT_TRIES }, (_, i) => AUTO_PORT_MIN + ((first + i) % AUTO_PORT_SPAN));
 }
 
 const base = (port: number) => `http://127.0.0.1:${port}`;
@@ -97,9 +82,11 @@ export class ServeManager {
   private ctx: ServeContext;
   private current: ServeState = { kind: "off" };
   private busy = false;
-  /** The port the running serve was found or started on: a port changed in
-   * settings since must not strand the one this plugin started. */
+  /** The port the running serve was found or started on: a port moved in the
+   * registry since must not strand the one this plugin started. */
   private activePort: number | null = null;
+  /** The registry's port at the last lookup, for `env()` (which cannot wait). */
+  private knownPort: number | null = null;
   private listener: ((state: ServeState) => void) | null = null;
 
   constructor(deps: ServeDeps, ctx: ServeContext) {
@@ -115,10 +102,11 @@ export class ServeManager {
     this.listener = listener;
   }
 
-  /** The ports serve may be on: the one set in settings, or (0) this vault's automatic ones. */
-  private candidates(): number[] {
-    const port = this.ctx.port();
-    return port ? [port] : autoPorts(this.ctx.vaultRoot);
+  /** This vault's registered port, or the registry's reason there is none. */
+  private async lookup(): Promise<PortLookup> {
+    const found = await this.ctx.port();
+    if (found.kind === "port") this.knownPort = found.port;
+    return found;
   }
 
   private set(state: ServeState): ServeState {
@@ -132,7 +120,9 @@ export class ServeManager {
    * artmind on that port is not this vault's serve. Nothing when off. */
   env(): Record<string, string> {
     if (!this.ctx.enabled()) return {};
-    const env: Record<string, string> = { ARTMIND_SERVE_PORT: String(this.activePort ?? this.candidates()[0]) };
+    const port = this.activePort ?? this.knownPort;
+    if (port === null) return {};
+    const env: Record<string, string> = { ARTMIND_SERVE_PORT: String(port) };
     if (this.current.kind === "other_vault" || this.current.kind === "old") env.ARTMIND_NO_PROXY = "1";
     return env;
   }
@@ -162,8 +152,8 @@ export class ServeManager {
       if (stopped.kind === "failed") return stopped;
       // Another vault's serve is not this restart's to refuse: start says so.
       if (stopped.kind === "not_ours" && samePath(stopped.vault, this.ctx.vaultRoot)) return stopped;
-      if (stopped.kind === "stopped") {
-        const port = this.activePort ?? this.candidates()[0];
+      if (stopped.kind === "stopped" && stopped.port != null) {
+        const port = stopped.port;
         for (let waited = 0; waited < SERVE_STOP_TIMEOUT_MS; waited += SERVE_POLL_MS) {
           if ((await this.deps.probe(base(port))).kind === "down") break;
           await this.deps.sleep(SERVE_POLL_MS);
@@ -179,12 +169,13 @@ export class ServeManager {
   async stop(): Promise<ServeStop> {
     const outcome = await this.stopOurs();
     if (outcome.kind === "stopped" || outcome.kind === "not_running") this.set({ kind: "off" });
-    return outcome;
+    // The port is restart's to wait on, not the caller's.
+    return outcome.kind === "stopped" ? { kind: "stopped" } : outcome;
   }
 
-  private async stopOurs(force = false): Promise<ServeStop> {
+  private async stopOurs(force = false): Promise<ServeStop & { port?: number | null }> {
     const ours = this.ctx.startedPid();
-    const { found } = await this.locate();
+    const { port, found } = await this.locate();
     if (found.kind !== "serve") {
       if (ours) await this.ctx.saveStartedPid(0);
       return { kind: "not_running" };
@@ -195,41 +186,24 @@ export class ServeManager {
     if (!this.deps.kill(pid)) return { kind: "failed", message: `Could not stop artmind serve (process ${pid}).` };
     await this.ctx.saveStartedPid(0);
     this.activePort = null;
-    return { kind: "stopped" };
+    return { kind: "stopped", port };
   }
 
   /** What is on the port this vault's serve is on: where it was found or
-   * started, else the first of this vault's ports with a serve of this vault
-   * on it (a reload forgets the port an automatic start fell back to). */
-  private async locate(): Promise<{ port: number; found: ServeProbe }> {
+   * started, else its registered port; nothing when it has none. */
+  private async locate(): Promise<{ port: number | null; found: ServeProbe }> {
     if (this.activePort !== null) return { port: this.activePort, found: await this.deps.probe(base(this.activePort)) };
-    const ports = this.candidates();
-    let first: ServeProbe | null = null;
-    for (const port of ports) {
-      const found = await this.deps.probe(base(port));
-      if (found.kind === "serve" && samePath(found.health.vault, this.ctx.vaultRoot)) return { port, found };
-      first ??= found;
-    }
-    return { port: ports[0], found: first ?? { kind: "down" } };
+    const registered = await this.lookup();
+    if (registered.kind !== "port") return { port: null, found: { kind: "down" } };
+    return { port: registered.port, found: await this.deps.probe(base(registered.port)) };
   }
 
   private async start(): Promise<ServeState> {
-    const port = this.ctx.port();
-    if (port) return this.startOn(port);
-    // Automatic: this vault's own serve on any of its ports (one that took a
-    // later port while an earlier one was busy is still found), else the first
-    // port that is free. Another vault's serve, or anything else listening, is skipped.
-    const ports = autoPorts(this.ctx.vaultRoot);
-    const probes: ServeProbe[] = [];
-    for (const candidate of ports) {
-      const found = await this.deps.probe(base(candidate));
-      if (found.kind === "serve" && samePath(found.health.vault, this.ctx.vaultRoot)) return this.startOn(candidate, found);
-      probes.push(found);
-    }
-    for (const [i, candidate] of ports.entries()) {
-      if (probes[i].kind === "down" && (await this.deps.isFree(candidate))) return this.startOn(candidate, probes[i]);
-    }
-    return this.set({ kind: "failed", message: `No free port for artmind serve (tried ${AUTO_PORT_TRIES} from ${ports[0]}). Set a serve port in settings.` });
+    // The registry's port, never a guess: an unregistered vault says so and how
+    // to fix it, rather than falling back to a default another vault may own.
+    const registered = await this.lookup();
+    if (registered.kind !== "port") return this.set({ kind: "failed", message: registered.message });
+    return this.startOn(registered.port);
   }
 
   private async startOn(port: number, probed?: ServeProbe): Promise<ServeState> {
@@ -276,11 +250,11 @@ export function serveText(outcome: ServeState | ServeStop): string | null {
     case "running":
       return outcome.started ? `Started artmind serve on port ${outcome.port}.` : null;
     case "other_vault":
-      return `Port ${outcome.port} is held by another vault's artmind serve${outcome.vault ? ` (${outcome.vault})` : ""}. Give this vault another serve port in settings; until then its queries run without serve.`;
+      return `Port ${outcome.port} is held by another vault's artmind serve${outcome.vault ? ` (${outcome.vault})` : ""}. Stop it, or move this vault with \`artmind vault register --port N\`; until then its queries run without serve.`;
     case "old":
-      return `The artmind serve on port ${outcome.port} is too old to say which vault it serves, so it is not used. Restart it from its vault, or give this vault another serve port in settings.`;
+      return `The artmind serve on port ${outcome.port} is too old to say which vault it serves, so it is not used. Restart it from its vault, or move this vault with \`artmind vault register --port N\`.`;
     case "foreign":
-      return `Something other than artmind serve is on port ${outcome.port}. Free the port, or change the serve port in settings.`;
+      return `Something other than artmind serve is on port ${outcome.port}. Free the port, or move this vault with \`artmind vault register --port N\`.`;
     case "failed":
       return outcome.message;
     case "stopped":

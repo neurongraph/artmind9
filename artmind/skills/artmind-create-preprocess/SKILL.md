@@ -82,12 +82,12 @@ Read `references/recipe_format.md` before drafting: it is the full contract.
          to: "{dir}/{stem}.md"     # optional; {dir} = the binary's folder, {stem} = its name
      ```
 
-     If a note of that name may already exist (a daily note `2026-12-03.md` beside a
-     recording `2026-12-03.m4a`), use another `to` such as `"{dir}/{stem} voice.md"`: path 3
-     never writes over a file it did not write. Then check the schema still dates the note:
-     a `document_patterns` filename pattern like `^(\d{4}-\d{2}-\d{2})$` no longer matches
-     `2026-12-03 voice`; allow the suffix in the pattern, or have the recipe put the date on
-     the first line.
+     If a note of that name already exists (a daily note `2026-12-03.md` beside a recording
+     `2026-12-03.m4a`), path 3 never writes over it: the note goes beside it as
+     `2026-12-03~1.md` (`~2`, ...) for the operator to fix by hand. A `~N` name does not match
+     a `document_patterns` filename pattern like `^(\d{4}-\d{2}-\d{2})$`; allow `(?:~\d+)?` in
+     the pattern, or have the recipe put the date on the first line. Another `to` such as
+     `"{dir}/{stem} voice.md"` also works but hides the note from date-named tooling.
 8. New conversions now use it. For documents already converted, go to Flow C. With
    `output: note`, the binary must be inside the vault, in a mapped folder: the operator
    moves it there from `_Inbox/`, and the next ingest writes and ingests the note.

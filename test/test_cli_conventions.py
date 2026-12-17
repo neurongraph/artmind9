@@ -234,7 +234,7 @@ def test_shape_brief_rows_carry_the_brief_keys(path: str, monkeypatch) -> None:
 # ── the data-model gate (spec 2026-11-15 §8.1) ──────────────────────────────
 
 
-@pytest.mark.parametrize("path", sorted((set(cc.WRITE_COMMANDS) | set(cc.GATED_EXTRA))))
+@pytest.mark.parametrize("path", sorted((set(cc.WRITE_COMMANDS) - cc.MACHINE_WRITES) | set(cc.GATED_EXTRA)))
 def test_every_write_command_is_refused_on_a_vault_behind(path: str, tmp_path, monkeypatch) -> None:
     """Calling a write command's callback on data at model 0 raises the gate's error
     before the command does anything (no arguments needed: the gate runs first).
@@ -253,6 +253,30 @@ def test_every_other_command_only_warns() -> None:
     gated = {p for p, c in _leaves() if getattr(c.callback, "_data_model_gated", False)}
     expected = {p for p, c in _leaves() if c.callback is not None and not p.startswith("migrate")}
     _check(set(), expected - gated, "commands neither gated nor warning")
+
+
+def test_machine_writes_are_tier_one_and_skip_the_gate() -> None:
+    """MACHINE_WRITES change only machine-local files: tier-1 dry runs, but no data-model
+    gate (it reads the cwd vault's data, which they never touch); they still warn."""
+    assert cc.MACHINE_WRITES
+    for path in cc.MACHINE_WRITES:
+        assert cc.WRITE_COMMANDS.get(path) == 1, path
+        assert getattr(_command(path).callback, "_data_model_gated", False), path
+
+
+def test_a_machine_write_runs_on_a_vault_behind(tmp_path, monkeypatch) -> None:
+    from click.testing import CliRunner
+
+    from artmind import data_model as dm
+
+    model_file = tmp_path / "data_model.yaml"
+    model_file.write_text("version: 0\n")
+    monkeypatch.setattr(dm, "MODEL_FILE", model_file)
+    result = CliRunner().invoke(cli, ["vault", "deregister", "--vault", str(tmp_path), "--compact"])
+
+    # The command itself ran (its own refusal), rather than the gate's DataModelBehind.
+    assert not isinstance(result.exception, dm.DataModelBehind), "the gate refused a machine-only write"
+    assert "not in the machine registry" in result.output
 
 
 def test_gated_extra_commands_exist_and_are_not_write_commands() -> None:

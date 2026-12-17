@@ -68,6 +68,12 @@ GATED_EXTRA: frozenset[str] = frozenset({
     "ingest extract-kg", "sameas propose",
 })
 
+#: Write commands that change only machine-local files (the vault registry and the named
+#: vault's port lines), never graph, staging or curation data. They keep the tier-1 dry-run
+#: contract but skip the data-model gate: the gate reads the cwd's vault and its graph, which
+#: these commands neither touch nor need (`vault register --vault X` can run from anywhere).
+MACHINE_WRITES: frozenset[str] = frozenset({"vault register", "vault deregister", "skills install"})
+
 #: Command path (space-separated) -> tier. Tier 1 has a real `--dryRun` with an
 #: `effect` block (this spec); tier 2 is listed so a later spec builds it, and
 #: its `--dryRun` refuses to run (`unbuilt_dry_run_option`) until then.
@@ -86,6 +92,7 @@ WRITE_COMMANDS: dict[str, int] = {
         "topic build", "topic refresh", "topic delete",
         "vault sync", "vault carry-over", "benchmark run", "traces prune", "catalogue refresh", "db metadata init", "db metadata describe",
         "mart enrich", "mart review set", "mart review accept", "mart review reject", "mart calendar set", "mart build",
+        "vault register", "vault deregister", "index-lite run", "skills install",
     )},
     **{p: 2 for p in (
         "db grain", "db mappings set", "db mappings confirm", "db mappings clear",
@@ -357,6 +364,7 @@ EFFECT_KINDS = frozenset({
     "same_as_link", "same_as_unlink", "same_as_proposal", "benchmark_run",
     "carry_over_documents", "carry_over_config", "carry_over_schemas", "carry_over_tables",
     "carry_over_successor",
+    "vault_registry", "index_write", "readme_regenerate", "harvest_note", "skill_install",
 })
 
 SAMPLE_CAP = 10

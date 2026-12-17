@@ -22,7 +22,7 @@ What decides the path for a file is **what the file is to you**:
 
 | | Path 1: note | Path 2: binary as the record | Path 3: binary to note |
 |---|---|---|---|
-| Source | `.md` in a mapped folder | pdf, pptx, docx, image, audio in a mapped folder | same file types, in a mapped folder whose binding says `output: note` |
+| Source | `.md` in a mapped folder | pdf, pptx, docx, html, image, audio in a mapped folder | same file types, in a mapped folder whose binding says `output: note` |
 | What becomes the document | the note itself | converted (and optionally repaired) text in `.artmind` | a new note artmind writes into the vault |
 | Who may edit the text | you | nobody (re-derived from the source) | you, after artmind writes it |
 | Recipe allowed to | (no recipe) | repair only: names, broken lines, page furniture | clean up and restructure |
@@ -52,7 +52,7 @@ keeps no derived copy of it.
 
 ## Path 2: a binary that is the record
 
-The binary is converted (docling for pdf, pptx, docx and images; docling's Whisper for
+The binary is converted (docling for pdf, pptx, docx, html and images; docling's Whisper for
 audio). Unbound, the converted text is the document as it is. Bound to a recipe in the
 domain schema (`preprocess: {pdf: contract-cleanup}`), the recipe repairs it first, and the
 converter's own output is kept as `raw.md`.
@@ -127,8 +127,11 @@ ingest the note by path 1. The binary is not versioned, chunked or extracted.
 **Rules**
 
 - **One new note per binary.** Never appended to or merged with another note. If the target
-  name exists and is not this binary's note, nothing is written and the ingest says why; use a
-  `to` template such as `{stem} voice.md`.
+  name holds a file this binary did not write (a daily note you typed beside `2026-12-03.m4a`),
+  that file is left alone and the note is written beside it as `<stem>~1.md` (then `~2`, up to
+  20), with `numbered_from` in the result. A re-run finds the numbered note again by its `_source`
+  stamp and applies the usual rules to it. Fix it by hand, then merge or delete it. A `~N` name is
+  not a date, so a date-pattern filename match (and the Daily Note Navbar) will not see it.
 - **Your edits win.** artmind knows whether you edited the note by hashing its body against
   `_prepared_sha256` (frontmatter changes do not count).
   - The binary changed, the recipe changed, or a name correction was approved, and the note

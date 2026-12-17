@@ -1,5 +1,5 @@
 import { type App, type Plugin, PluginSettingTab, Setting } from "obsidian";
-import { type ArtmindSettings, NOTICE_LABELS, type NoticeKind, validPort } from "../settings";
+import { type ArtmindSettings, NOTICE_LABELS, type NoticeKind } from "../settings";
 import { el } from "./dom";
 
 export interface SettingsHost extends Plugin {
@@ -90,18 +90,9 @@ export class ArtmindSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Serve port")
-      .setDesc("ARTMIND_SERVE_PORT for this vault. Leave empty to pick a free port automatically (recommended): each vault open at once needs its own. Takes effect on \"Restart serve\" or a reload.")
-      .addText((text) =>
-        text
-          .setPlaceholder("automatic")
-          .setValue(settings.servePort ? String(settings.servePort) : "")
-          .onChange((value) => {
-            const n = value.trim() === "" ? 0 : Number(value.trim());
-            if (n === 0 || validPort(n)) {
-              settings.servePort = n;
-              save();
-            }
-          }),
+      .setDesc(
+        "This vault's port comes from the machine vault registry (artmind init allocates it). " +
+          "To move it: artmind vault register --port N, then \"Restart serve\".",
       );
 
     el(containerEl, "h3", { text: "Notices" });

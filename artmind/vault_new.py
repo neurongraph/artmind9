@@ -298,10 +298,27 @@ def describe(plan: Plan, resuming: bool) -> str:
         f"  folder   {plan.dir}",
         f"  neo4j    {neo4j}",
         f"  github   {github}",
+        f"  registry {planned_registration(plan)}",
     ]
     if plan.narrator:
         lines.append(f"  narrator {plan.narrator}  (first-person documents; set at the first ingest)")
     return "\n".join(lines)
+
+
+def planned_registration(plan: Plan) -> str:
+    """The registry line of `describe`: the name and ports `register` will allocate."""
+    from artmind import vault_registry as vr
+
+    existing = vr.find(plan.dir)
+    if existing is not None:
+        return f"{existing.name}  (already registered: serve {existing.serve}, admin-ui {existing.admin_ui})"
+    entries = vr.load()
+    if plan.dir.name in {e.name for e in entries}:
+        return f"{plan.dir.name}  (name taken by another vault -- the register step will stop with the fix)"
+    used = {p for e in entries for p in (e.serve, e.admin_ui)}
+    serve = vr.allocate_port(base=vr.SERVE_DEFAULT, used=used)
+    admin = vr.allocate_port(base=vr.ADMIN_UI_DEFAULT, used=used | {serve})
+    return f"{plan.dir.name}  (serve {serve}, admin-ui {admin}, in {vr.registry_file()})"
 
 
 # ── steps ─────────────────────────────────────────────────────────────────────
@@ -419,6 +436,19 @@ def _step_scaffold(ctx: _Ctx) -> None:
         ctx.echo(f"  narrator: {ctx.plan.narrator} recorded in vault.yaml")
 
 
+def _step_register(ctx: _Ctx) -> None:
+    """Give the vault its machine ports (registry spec §4). A refusal -- the name is taken
+    by another registered vault -- fails the step; the fix is in the message and a re-run
+    resumes here."""
+    from artmind import vault_registry as vr
+
+    try:
+        plan = vr.register(ctx.plan.dir)
+    except vr.RegistryError as e:
+        raise VaultNewError(str(e)) from e
+    ctx.echo(f"  register: {plan.entry.name} -- serve {plan.entry.serve}, admin-ui {plan.entry.admin_ui}")
+
+
 def _step_plugins(ctx: _Ctx) -> None:
     if not ctx.plan.plugins:
         ctx.echo("  plugins: skipped (--noPlugins)")
@@ -480,6 +510,7 @@ STEPS: dict[str, Callable[[_Ctx], None]] = {
     "neo4j": _step_neo4j,
     "folder": _step_folder,
     "scaffold": _step_scaffold,
+    "register": _step_register,
     "plugins": _step_plugins,
     "setup": _step_setup,
     "publish": _step_publish,

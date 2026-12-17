@@ -24,11 +24,66 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+#: Names the inherited keys a parent artmind process loaded from its config
+#: files (paths.config_keys_marker). Config files are loaded into os.environ,
+#: so without it a child would take the parent vault's values for real
+#: environment variables, which beat every config file: an `artmind` run after
+#: a `cd` into another vault would use the first vault's graph.
+CONFIG_KEYS_ENV = "ARTMIND_CONFIG_KEYS"
+
+
+def drop_inherited_config(environ: "dict[str, str] | os._Environ" = os.environ) -> None:
+    """Remove the keys a parent loaded from config files, and the marker.
+
+    Run before anything reads the environment (`_entry` for the serve port,
+    `paths` for everything else); idempotent, since the marker goes too."""
+    for key in environ.pop(CONFIG_KEYS_ENV, "").split(","):
+        if key.strip():
+            environ.pop(key.strip(), None)
+
+
 # The directory artmind keeps everything in, and the manifest inside it that
 # marks the containing directory as a vault. See the module docstring for why
 # the manifest rather than the directory is the marker.
 MARKER = ".artmind"
 MANIFEST = "vault.yaml"
+
+
+#: A `KEY=value` line of a config.env (an optional `export`).
+CONFIG_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def _config_value(raw: str) -> str:
+    raw = raw.strip()
+    if raw[:1] in ("'", '"'):
+        quote = raw[0]
+        end = raw.find(quote, 1)
+        return raw[1:end] if end > 0 else raw[1:]
+    return raw.split("#", 1)[0].strip()
+
+
+def config_port(vault_dir: "Path | str", key: str) -> int | None:
+    """`key` from the vault's `.artmind/config.env` as a port, or None when absent or
+    not a port. Quotes and trailing comments are tolerated."""
+    try:
+        lines = (Path(vault_dir) / MARKER / "config.env").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        match = CONFIG_LINE.match(line)
+        if match and match.group(1) == key:
+            try:
+                port = int(_config_value(match.group(2)))
+            except ValueError:
+                return None
+            return port if 0 < port <= 65535 else None
+    return None
+
+
+def serve_port_from_config(vault_dir: "Path | str") -> int | None:
+    """The vault's own `ARTMIND_SERVE_PORT` (written by `artmind init` from the machine
+    vault registry), read without loading `paths`: `_entry` picks the serve with it."""
+    return config_port(vault_dir, "ARTMIND_SERVE_PORT")
 
 
 def is_vault(path: Path) -> bool:
@@ -540,6 +595,16 @@ def _write_block(path: Path, block: str) -> bool:
     splicing only the block's own bytes into the file. Lines outside the
     block -- including their exact line endings -- are the user's and are
     never touched. Returns True when the file changed."""
+    new = _planned_block(path, block)
+    if new is None:
+        return False
+    path.write_bytes(new.encode("utf-8"))
+    return True
+
+
+def _planned_block(path: Path, block: str) -> str | None:
+    """The file text `_write_block` would write, or None when it would change nothing.
+    Reads only; raises the same VaultError for a file it cannot safely edit."""
     raw = _read_raw(path)
     blocks, orphans = _find_blocks(raw)
     if orphans:
@@ -575,14 +640,11 @@ def _write_block(path: Path, block: str) -> bool:
                 "then re-run `artmind init`"
             )
         if raw[start:end].replace("\r\n", "\n") == block:
-            return False
+            return None
         eol = _line_eol(raw, start)
         block_eol = block if eol == "\n" else block.replace("\n", eol)
         new = raw[:start] + block_eol + raw[end:]
-    if new == raw:
-        return False
-    path.write_bytes(new.encode("utf-8"))
-    return True
+    return None if new == raw else new
 
 
 def write_gitignore(root: Path) -> bool:
@@ -600,6 +662,16 @@ def write_gitattributes(root: Path) -> bool:
     """Write artmind's merge rules into the vault's `.gitattributes` (R3),
     same append/replace-in-place contract as `write_gitignore`."""
     return _write_block(Path(root) / ".gitattributes", GITATTRIBUTES_BLOCK)
+
+
+def gitignore_would_change(root: Path) -> bool:
+    """`write_gitignore` would change the file (read-only; for `init --dryRun`)."""
+    return _planned_block(Path(root) / ".gitignore", GITIGNORE_BLOCK) is not None
+
+
+def gitattributes_would_change(root: Path) -> bool:
+    """`write_gitattributes` would change the file (read-only; for `init --dryRun`)."""
+    return _planned_block(Path(root) / ".gitattributes", GITATTRIBUTES_BLOCK) is not None
 
 
 def read_state(layout: VaultLayout) -> dict:

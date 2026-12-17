@@ -100,13 +100,15 @@ It never changes the name, so the three always match. In order, it:
 2. creates `$ARTMIND_VAULTS_DIR/NAME` (`~/artmind_vaults/NAME` by default), runs `git init`, and creates `.obsidian/`;
 3. runs the same scaffold as `artmind init`, which installs and enables the
    artmind Obsidian plugin;
-4. installs and enables the community plugins (Obsidian Git, Unhide, VSCode
+4. registers the vault in the machine vault registry, which gives it its own
+   `serve` and `admin-ui` ports (see "Ports: the machine vault registry");
+5. installs and enables the community plugins (Obsidian Git, Unhide, VSCode
    Editor, Termy) and switches on Obsidian's core Web Viewer;
-5. runs `artmind setup` (graph constraints and indexes);
-6. makes the first commit, creates the private GitHub repo, and pushes;
-7. records the first sync bookmark (`vault sync --bootstrapSynced`).
+6. runs `artmind setup` (graph constraints and indexes);
+7. makes the first commit, creates the private GitHub repo, and pushes;
+8. records the first sync bookmark (`vault sync --bootstrapSynced`).
 
-With `--join`, it clones `<owner>/NAME` instead of steps 2 and 6, and rebuilds
+With `--join`, it clones `<owner>/NAME` instead of steps 2 and 7, and rebuilds
 this machine's graph from the commits (`vault sync --bootstrapEmpty`). `<owner>`
 is the active `gh` account unless you pass `--githubOwner`. The clone and the
 repo lookup run as the active `gh` account, so a private repo owned by another
@@ -136,13 +138,14 @@ the same command: finished steps are skipped (progress is kept in
 | `--noPlugins` | Skip the Obsidian plugins |
 | `--noOpen` | Don't open Obsidian at the end |
 | `--yes` | Don't ask for confirmation |
+| `--dryRun` | Run the checks and print the steps and the planned registry entry; create nothing |
 
 ### `vault new`, `init`, `setup` and `vault sync`: which one when
 
 | Command | Job |
 |---|---|
 | `artmind vault new NAME [--join]` | Create a vault from nothing, or join an existing one |
-| `artmind init` | Bring an existing folder or vault up to date: the `.gitignore` block, skills and Obsidian plugin. Re-run it inside each vault after upgrading artmind. It never prompts and never overwrites a schema or config you have edited |
+| `artmind init` | Bring an existing folder or vault up to date: the `.gitignore` block, skills and Obsidian plugin, and its entry in the machine vault registry. Re-run it inside each vault after upgrading artmind. It never prompts and never overwrites a schema or config you have edited. `--dryRun` lists what it would do |
 | `artmind setup` | (Re)apply the graph's constraints and indexes, for example after pointing a vault at a different Neo4j |
 | `artmind vault sync` | Replay committed changes into this machine's graph and structured store. `--bootstrapEmpty`/`--bootstrapSynced` set a store's first bookmark |
 
@@ -392,6 +395,13 @@ standard macOS install is found even though `which soffice` prints nothing. Set
 `DOCLING_LIBREOFFICE_CMD` for any other location. `artmind vault doctor` reports
 whether it is found (a warning, never a failure).
 
+**OCR for scanned pages.** docling OCRs a page with no text layer through
+RapidOCR. artmind depends on `onnxruntime` so RapidOCR runs the `.onnx` models
+it ships with. Without it, RapidOCR falls back to torch and downloads `.pth`
+weights from `modelscope.cn` on first use; a timed-out download leaves a file
+that fails its checksum, so every later conversion downloads it again. torch
+itself stays: docling's layout and table models and Whisper need it.
+
 **Page check after conversion.** docling can lose text from a pdf or pptx page
 without failing. Every conversion therefore compares each page with the file's own
 text (`pypdfium2` and `python-pptx`; artmind does not declare them, docling brings
@@ -422,6 +432,61 @@ prints the same block. Exit codes: 0 ok, 1 bad input, 2 usage error, 3 the store
 the registry) is unreachable or failed. Options are camelCase; an old kebab-case spelling
 still works, prints one `artmind:` line on stderr, and is removed in a later release.
 
+## Ports: the machine vault registry
+
+Each vault on a machine gets its own `serve` and `admin-ui` ports, so two
+vaults' daemons never fight over 8377. The allocation lives in
+`~/.artmind/vaults.yaml` (machine-local, never committed). It records which
+port belongs to which vault, not whether anything is running.
+
+- **Writers.** `artmind setup` (outside a vault) creates the empty file;
+  `artmind init` and `artmind vault new` register the vault they make;
+  `artmind vault register` / `vault deregister` change it by hand
+  (`--dryRun` on both).
+- **Allocation.** The first free pair from 8380 upward, skipping ports in the
+  registry and ports something listens on. 8377, 8378 and 8379 stay the
+  defaults for a run outside any vault and are never allocated.
+- **The vault's `config.env`.** Registration writes `ARTMIND_SERVE_PORT` and
+  `ARTMIND_ADMIN_UI_PORT` there, so `artmind serve` and `artmind admin-ui`
+  started inside the vault bind its ports with no `--port`. A port you set
+  there by hand is adopted into the registry, never overwritten.
+- **Reading it.** `artmind vault list` shows every entry with its ports and
+  whether its serve is `up`, `down`, held by another vault, or its folder is
+  missing; `artmind vault ports` prints one vault's ports (the Obsidian plugin
+  reads this).
+- **Moving a vault to other ports:** `artmind vault register --port N`.
+  A renamed or moved vault folder is recognised by its `vault_id`; re-run
+  `artmind init` in it to update the entry.
+
+**Asking several vaults at once.** The admin console's agent asks every
+vault in the registry with `federation: true`: once per conversation it runs
+`artmind vault list`, sends one read-only sub-agent per other vault, and
+answers side by side, citing (vault, document). A query naming another vault
+(`ARTMIND_VAULT=<path> artmind query …`) uses that vault's serve on its own
+port. Set `federation: false` on an entry in `vaults.yaml` to leave a vault
+out. The end-user chat UI asks only its own vault.
+
+**Indexing folders that are not vaults.** List folders in
+`<vault>/.artmind/index_lite.yaml` and run `artmind index-lite run` (or the
+plugin's "Index folders"): each becomes `Index/<name>/index.md` in the vault,
+searchable once ingested into a chunks-only domain. A `files` root with pdf,
+pptx, docx or xlsx files needs the `[ingest]` extra; `readme` roots do not.
+
+**Skills for a project folder.** A project folder outside every vault gets
+`artmind-search` (ask the vaults from there) and `artmind-baseline` (record a
+finished project's deliverable and research notes for the vault) with:
+
+```bash
+cd <project folder> && artmind skills install
+```
+
+It copies them into `.claude/skills/`, which Claude Code and opencode both read;
+it refuses inside a vault and never overwrites a skill folder already there.
+
+`artmind serve` in a vault that is not registered warns and points at
+`artmind init`; one whose port is already held fails and names
+`vault register --port`.
+
 ## Daemons
 
 `artmind serve` and the background ingestion worker load code at **start**
@@ -430,8 +495,9 @@ lingering `serve` also holds its port, so the next `artmind serve` fails to
 bind with `[Errno 48] address already in use`.
 
 The Obsidian plugin can keep a `serve` running for the vault it has open
-(setting "Start artmind serve with this vault", off by default; one port per
-open vault). Its command **Restart serve** restarts the one it started.
+(setting "Start artmind serve with this vault", off by default). It serves on
+the vault's registered port (`artmind vault ports`); a vault that is not
+registered starts nothing and says to run `artmind init`. Its command **Restart serve** restarts the one it started.
 `artmind query` uses a serve only when its `/health` names the vault the
 command runs in; another vault's serve on the port means a cold, in-process
 run and a one-line `artmind:` note on stderr.
@@ -443,7 +509,7 @@ just dev-stop-daemons
 ```
 
 It finds `serve`, `chat-ui` and `admin-ui` by the ports they actually hold
-(`$ARTMIND_SERVE_PORT`, default 8377; 8378; 8379), and confirms each process
+(`$ARTMIND_SERVE_PORT`, default 8377; 8378; `$ARTMIND_ADMIN_UI_PORT`, default 8379), and confirms each process
 is artmind before killing it, so an unrelated process on those ports is left
 alone.
 

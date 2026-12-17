@@ -1,33 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { ArtmindCli, type Runner } from "../src/cli";
 import {
-  AUTO_PORT_MIN,
-  AUTO_PORT_SPAN,
-  AUTO_PORT_TRIES,
+  type PortLookup,
   SERVE_POLL_MS,
   SERVE_START_TIMEOUT_MS,
   type ServeDeps,
   type ServeHealth,
   ServeManager,
   type ServeProbe,
-  autoPorts,
   serveStatusText,
   serveText,
 } from "../src/serve";
 import { classifyServeHealth, serveLogPath } from "../src/serveDeps";
 
 const VAULT = "/Users/me/vault";
+const UNREGISTERED = `vault ${VAULT} is not in the machine registry; run \`artmind init\` in it.`;
+const probesAndSpawns = (calls: string[]) => calls.filter((c) => c !== "lookup");
 const serve = (over: Partial<ServeHealth> = {}): ServeProbe => ({
   kind: "serve",
   health: { service: "artmind", version: "0.9.0", vault: VAULT, pid: 4242, ...over },
 });
 
 /** Probes answer from a script, one per call (the last repeats). */
-function setup(probes: ServeProbe[], opts: { enabled?: boolean; port?: number; busyPorts?: number[]; afterSpawn?: ServeProbe; startedPid?: number; exitCode?: number | null; log?: string } = {}) {
+function setup(probes: ServeProbe[], opts: { enabled?: boolean; port?: number | null; afterSpawn?: ServeProbe; startedPid?: number; exitCode?: number | null; log?: string } = {}) {
   const calls: string[] = [];
   const killed: number[] = [];
   let pid = opts.startedPid ?? 0;
-  let port = opts.port ?? 8377;
+  let port: number | null = opts.port === undefined ? 8377 : opts.port;
   let enabled = opts.enabled ?? true;
   let i = 0;
   const deps: ServeDeps = {
@@ -36,7 +35,6 @@ function setup(probes: ServeProbe[], opts: { enabled?: boolean; port?: number; b
       if (opts.afterSpawn && calls.some((c) => c.startsWith("spawn"))) return opts.afterSpawn;
       return probes[Math.min(i++, probes.length - 1)];
     },
-    isFree: async (p) => !(opts.busyPorts ?? []).includes(p),
     spawn: (p) => {
       calls.push(`spawn ${p}`);
       return { pid: 4242, exited: opts.exitCode === undefined ? new Promise(() => {}) : Promise.resolve(opts.exitCode) };
@@ -47,7 +45,10 @@ function setup(probes: ServeProbe[], opts: { enabled?: boolean; port?: number; b
   };
   const manager = new ServeManager(deps, {
     enabled: () => enabled,
-    port: () => port,
+    port: async (): Promise<PortLookup> => {
+      calls.push("lookup");
+      return port === null ? { kind: "unregistered", message: UNREGISTERED } : { kind: "port", port };
+    },
     vaultRoot: VAULT,
     startedPid: () => pid,
     saveStartedPid: async (p) => {
@@ -59,7 +60,7 @@ function setup(probes: ServeProbe[], opts: { enabled?: boolean; port?: number; b
     calls,
     killed,
     pid: () => pid,
-    setPort: (p: number) => (port = p),
+    setPort: (p: number | null) => (port = p),
     setEnabled: (on: boolean) => (enabled = on),
   };
 }
@@ -77,7 +78,7 @@ describe("serve: reuse or start", () => {
     const t = setup([serve({ vault: `${VAULT}/`, pid: 900 })]);
 
     expect(await t.manager.ensure()).toEqual({ kind: "running", port: 8377, pid: 900, started: false });
-    expect(t.calls).toEqual(["probe http://127.0.0.1:8377"]);
+    expect(probesAndSpawns(t.calls)).toEqual(["probe http://127.0.0.1:8377"]);
     expect(t.pid()).toBe(0);
     expect(t.manager.env()).toEqual({ ARTMIND_SERVE_PORT: "8377" });
   });
@@ -99,7 +100,7 @@ describe("serve: reuse or start", () => {
 
     expect(state).toEqual({ kind: "running", port: 8390, pid: 777, started: true });
     expect(t.calls.filter((c) => c.startsWith("spawn"))).toEqual(["spawn 8390"]);
-    expect(t.calls[0]).toBe("probe http://127.0.0.1:8390");
+    expect(probesAndSpawns(t.calls)[0]).toBe("probe http://127.0.0.1:8390");
     expect(t.pid()).toBe(777);
     expect(seen).toEqual(["starting", "running"]);
     expect(serveText(state)).toBe("Started artmind serve on port 8390.");
@@ -164,90 +165,57 @@ describe("serve: reuse or start", () => {
   });
 });
 
-describe("serve: automatic port", () => {
-  const ports = autoPorts(VAULT);
-
-  it("picks the same ports for a vault every time, outside 83xx", () => {
-    expect(autoPorts(`${VAULT}/`)).toEqual(ports);
-    expect(ports).toHaveLength(AUTO_PORT_TRIES);
-    expect(new Set(ports).size).toBe(AUTO_PORT_TRIES);
-    for (const p of ports) {
-      expect(p).toBeGreaterThanOrEqual(AUTO_PORT_MIN);
-      expect(p).toBeLessThan(AUTO_PORT_MIN + AUTO_PORT_SPAN);
-    }
-    expect(autoPorts("/Users/me/other")).not.toEqual(ports);
-  });
-
-  it("starts on the vault's first port when it is free, and runs artmind with it", async () => {
-    const t = setup([{ kind: "down" }], { port: 0, afterSpawn: serve({ pid: 777 }) });
-    expect(t.manager.env()).toEqual({ ARTMIND_SERVE_PORT: String(ports[0]) });
+describe("serve: the registry's port", () => {
+  it("serves on the port the registry allocated to this vault", async () => {
+    const t = setup([{ kind: "down" }], { port: 8380, afterSpawn: serve({ pid: 777 }) });
 
     const state = await t.manager.ensure();
 
-    expect(state).toEqual({ kind: "running", port: ports[0], pid: 777, started: true });
-    expect(t.calls.filter((c) => c.startsWith("spawn"))).toEqual([`spawn ${ports[0]}`]);
-    expect(t.manager.env()).toEqual({ ARTMIND_SERVE_PORT: String(ports[0]) });
+    expect(state).toEqual({ kind: "running", port: 8380, pid: 777, started: true });
+    expect(t.calls.filter((c) => c.startsWith("spawn"))).toEqual(["spawn 8380"]);
+    expect(t.manager.env()).toEqual({ ARTMIND_SERVE_PORT: "8380" });
   });
 
-  it("reuses this vault's serve found on its first port", async () => {
-    const t = setup([serve({ pid: 900 })], { port: 0 });
-
-    expect(await t.manager.ensure()).toEqual({ kind: "running", port: ports[0], pid: 900, started: false });
-    expect(t.calls.some((c) => c.startsWith("spawn"))).toBe(false);
-  });
-
-  it("skips another vault's serve, anything foreign, and a port something else listens on", async () => {
-    const t = setup([serve({ vault: "/Users/me/other" }), { kind: "foreign" }, { kind: "down" }], {
-      port: 0,
-      busyPorts: [ports[2]],
-      afterSpawn: serve({ pid: 777 }),
-    });
+  it("starts nothing for a vault not in the registry, and says how to fix it", async () => {
+    const t = setup([{ kind: "down" }], { port: null });
 
     const state = await t.manager.ensure();
 
-    expect(state).toEqual({ kind: "running", port: ports[3], pid: 777, started: true });
-    expect(t.calls.filter((c) => c.startsWith("spawn"))).toEqual([`spawn ${ports[3]}`]);
-    expect(t.manager.env()).toEqual({ ARTMIND_SERVE_PORT: String(ports[3]) });
+    expect(state).toEqual({ kind: "failed", message: UNREGISTERED });
+    expect(serveText(state)).toContain("artmind init");
+    expect(probesAndSpawns(t.calls)).toEqual([]);
+    expect(t.manager.env()).toEqual({});
   });
 
-  it("finds this vault's serve on a later port after a reload, though an earlier port has since freed up", async () => {
-    const t = setup([{ kind: "down" }, serve({ pid: 777 })], { port: 0 });
+  it("carries no port into the plugin's runs before the registry has answered", () => {
+    const t = setup([{ kind: "down" }], { port: 8380 });
 
-    expect(await t.manager.ensure()).toEqual({ kind: "running", port: ports[1], pid: 777, started: false });
-    expect(t.calls.some((c) => c.startsWith("spawn"))).toBe(false);
+    expect(t.manager.env()).toEqual({});
   });
 
-  it("fails, saying so, when every port it tries is taken", async () => {
-    const t = setup([{ kind: "foreign" }], { port: 0 });
-
-    const state = await t.manager.ensure();
-
-    expect(state.kind).toBe("failed");
-    expect(serveText(state)).toContain(`tried ${AUTO_PORT_TRIES} from ${ports[0]}`);
-    expect(t.calls.some((c) => c.startsWith("spawn"))).toBe(false);
-  });
-
-  it("stops ours on the port it fell back to", async () => {
-    const t = setup([{ kind: "down" }], { port: 0, busyPorts: [ports[0]], afterSpawn: serve({ pid: 777 }) });
+  it("asks the registry again at each start, so a moved vault serves on its new port", async () => {
+    const t = setup([{ kind: "down" }], { port: 8380, afterSpawn: serve({ pid: 777 }) });
     await t.manager.ensure();
-    expect(t.manager.state).toMatchObject({ kind: "running", port: ports[1], started: true });
+    await t.manager.stop();
+    t.setPort(8384);
+
+    expect(await t.manager.ensure()).toMatchObject({ kind: "running", port: 8384 });
+    expect(t.calls.at(-1)).toBe("probe http://127.0.0.1:8384");
+    expect(t.manager.env()).toEqual({ ARTMIND_SERVE_PORT: "8384" });
+  });
+
+  it("stops the serve it started after a reload, found on the registered port", async () => {
+    const t = setup([serve({ pid: 777 })], { port: 8380, startedPid: 777 });
 
     expect(await t.manager.stop()).toEqual({ kind: "stopped" });
     expect(t.killed).toEqual([777]);
   });
 
-  it("stops the serve it started after a reload, found on its automatic port", async () => {
-    const t = setup([serve({ pid: 777 })], { port: 0, startedPid: 777 });
+  it("leaves a vault with no registered port alone on stop", async () => {
+    const t = setup([serve({ pid: 777 })], { port: null, startedPid: 777 });
 
-    expect(await t.manager.stop()).toEqual({ kind: "stopped" });
-    expect(t.killed).toEqual([777]);
-  });
-
-  it("keeps an explicit port in settings exactly as before", async () => {
-    const t = setup([{ kind: "down" }, { kind: "down" }, serve({ pid: 777 })], { port: 8390 });
-
-    expect((await t.manager.ensure()).kind).toBe("running");
-    expect(t.calls.filter((c) => c.startsWith("spawn"))).toEqual(["spawn 8390"]);
+    expect(await t.manager.stop()).toEqual({ kind: "not_running" });
+    expect(t.killed).toEqual([]);
   });
 });
 
@@ -286,7 +254,7 @@ describe("serve: stop only our own", () => {
     expect(t.pid()).toBe(0);
   });
 
-  it("stops ours on the port it started on, after the port setting changed", async () => {
+  it("stops ours on the port it started on, after the registry moved the vault", async () => {
     const t = setup([{ kind: "down" }, serve({ pid: 777 })], { port: 8377 });
     await t.manager.ensure();
     t.setPort(8390);

@@ -96,6 +96,8 @@ export const TIMEOUTS_MS: Record<string, number> = {
   // One LLM call per window of text; the dry run reads only.
   "vocabulary propose": 60 * 60_000,
   "vocabulary list": 60_000,
+  // One LLM call per changed file (capped at 100 per root per run), plus temp conversions.
+  "index-lite run": 60 * 60_000,
 };
 export const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 /** `projection synthesize --dryRun` shares its key with the real run, but
@@ -120,6 +122,7 @@ const WRITE_COMMANDS = new Set([
   "docs retire",
   "docs restore",
   "docs archive",
+  "index-lite run",
 ]);
 
 export function commandKey(args: string[]): string {
@@ -391,6 +394,7 @@ export class ArtmindCli {
   sync() { return this.run(["vault", "sync"]); }
   resolve(dryRun: boolean) { return this.run(dryRun ? ["vault", "resolve", "--dryRun"] : ["vault", "resolve"]); }
   doctor() { return this.run(["vault", "doctor"]); }
+  indexFolders() { return this.run(["index-lite", "run"]); }
   ingestPending() { return this.run(["ingest", "pending"]); }
   ingestAsyncPending() { return this.run(["ingest", "async", "--pending"]); }
   jobStatus(jobId: string) { return this.run(["ingest", "job-status", jobId]); }

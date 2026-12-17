@@ -12,7 +12,7 @@ ALL = sorted(p.name.removesuffix("_schema.yaml") for p in SCHEMAS.glob("*_schema
 
 
 def test_every_packaged_schema_is_checked():
-    assert len(ALL) == 17
+    assert len(ALL) == 18  # + index (master, chunks-only)
 
 
 @pytest.mark.parametrize("name", ALL)
