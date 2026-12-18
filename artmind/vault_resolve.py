@@ -237,7 +237,6 @@ def _note_state(
 
     `documents` is walked in the order given, and the first note found
     decides: callers order it by content, never by side."""
-    from artmind.document_identity import compute_content_sha256
     from artmind.ingest import _parse_md_frontmatter
 
     candidates = []
@@ -260,8 +259,11 @@ def _note_state(
         text = _note_text(note)
         if relpath in unmerged and _has_conflict_block(text):
             return "conflicted", relpath
-        _, body = _parse_md_frontmatter(text)
-        return "body", compute_content_sha256(body)
+        from artmind.note_view import note_view
+
+        meta, body = _parse_md_frontmatter(text)
+        domain = meta.get("_domain") if isinstance(meta.get("_domain"), str) else None
+        return "body", note_view(body, note, domain).content_sha256
     if candidates:
         return "deleted", candidates[0]
     return "unknown", None
