@@ -242,7 +242,7 @@ def test_html_is_converted_in_process_not_by_the_docling_cli(ingest_env, monkeyp
     monkeypatch.setattr(ing, "run_command", lambda *a, **k: pytest.fail("the docling CLI must not run for html"))
     seen = {}
 
-    def fake_convert(path, md_file):
+    def fake_convert(path, md_file, **kwargs):
         seen["path"] = path
         md_file.write_text("Hello.\n", encoding="utf-8")
         return {}

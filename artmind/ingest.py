@@ -1418,13 +1418,15 @@ def _convert_docx_in_process(dest_path: Path, md_file: Path, record: dict) -> tu
     return 0, "", ""
 
 
-def _convert_html_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
+def _convert_html_in_process(
+    dest_path: Path, md_file: Path, record: dict, *, images: bool = True,
+) -> tuple[int, str, str]:
     """`html_convert.convert_html` with `run_command`'s return shape, so a
     failure is reported as a failed docling run."""
     from artmind.html_convert import convert_html
 
     try:
-        record.update(convert_html(dest_path, md_file) or {})
+        record.update(convert_html(dest_path, md_file, images=images) or {})
     except Exception as exc:
         return 1, "", f"{type(exc).__name__}: {exc}"
     record["page_check"] = "skipped"
@@ -1643,6 +1645,7 @@ def _docling_input_named(dest_path: Path, key: str):
 
 def _convert_binary_via_docling(
     dest_path: Path, image_model: str, *, key: str, reuse_image_descriptions: bool = False,
+    describe_images: bool = True,
 ) -> tuple[str | None, dict]:
     """Run docling on `dest_path` (already copied into `documents/originals/`),
     describe any extracted images, and return the resulting markdown body.
@@ -1693,7 +1696,9 @@ def _convert_binary_via_docling(
     elif suffix == ".docx":
         returncode, stdout, stderr = _convert_docx_in_process(dest_path, md_file, record)
     elif suffix in HTML_SUFFIXES:
-        returncode, stdout, stderr = _convert_html_in_process(dest_path, md_file, record)
+        returncode, stdout, stderr = _convert_html_in_process(
+            dest_path, md_file, record, images=describe_images,
+        )
     elif suffix in AUDIO_SUFFIXES:
         returncode, stdout, stderr = _convert_audio_in_process(dest_path, md_file, record)
     else:
@@ -2357,9 +2362,12 @@ def _ingest_binary_derived(
     # forking a second document. Overwritten by the conversion record below.
     key = registered_path.stem
     _claim_binary_key(key, source_sha256, source, orig_registry_path)
+    from artmind.schema_validate import domain_describe_note_images
+
     body, err = _convert_binary_via_docling(
         dest_path, image_model, key=key,
         reuse_image_descriptions=bool(file_result.get("reextract")),
+        describe_images=domain_describe_note_images(effective_domain),
     )
     if body is None:
         file_result.update(err)
@@ -2669,7 +2677,12 @@ def _ingest_binary_to_note(
             return _done("skipped", error=f"{source.name}: {why}; ingest it again")
     else:
         _claim_binary_key(key, plan.source_sha256, source, orig_registry_path)
-        raw, err = _convert_binary_via_docling(dest_path, image_model, key=key)
+        from artmind.schema_validate import domain_describe_note_images
+
+        raw, err = _convert_binary_via_docling(
+            dest_path, image_model, key=key,
+            describe_images=domain_describe_note_images(effective_domain),
+        )
         if raw is None:
             file_result.update(err)
             return file_result
