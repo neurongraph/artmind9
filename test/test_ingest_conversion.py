@@ -193,10 +193,10 @@ def test_a_reextract_from_the_stored_markdown_keeps_the_conversion_record(ingest
     assert sidecar["conversion"]["page_check"] == "off"
 
 
-# ── audio: transcribed in-process, never through the docling CLI ──────────────
+# ── audio: transcribed by hex (audio_convert), never through the docling CLI ──
 
 
-def test_audio_is_transcribed_in_process_not_by_the_docling_cli(ingest_env, monkeypatch):
+def test_audio_is_transcribed_by_audio_convert_not_by_the_docling_cli(ingest_env, monkeypatch):
     vault, source = ingest_env
     memo = source.with_name("memo.m4a")
     memo.write_bytes(b"not real audio")
@@ -205,17 +205,17 @@ def test_audio_is_transcribed_in_process_not_by_the_docling_cli(ingest_env, monk
 
     def fake_convert(path, md_file, env=None):
         seen["path"] = path
-        md_file.write_text("[00:00:00] Spoken words.\n", encoding="utf-8")
-        return {"asr_model": "large", "segments": 1, "flagged": []}
+        md_file.write_text("Spoken words.\n", encoding="utf-8")
+        return {"asr_engine": "hex", "sentences": 1, "flagged": []}
 
     monkeypatch.setattr("artmind.audio_convert.convert_audio", fake_convert)
 
     body, info = ing._convert_binary_via_docling(memo, "model", key="memo")
 
     assert seen["path"] == memo
-    assert body == "[00:00:00] Spoken words.\n"
+    assert body == "Spoken words.\n"
     record = info["conversion"]
-    assert record["asr_model"] == "large" and record["page_check"] == "skipped"
+    assert record["asr_engine"] == "hex" and record["page_check"] == "skipped"
 
 
 def test_a_failed_transcription_fails_the_conversion(ingest_env, monkeypatch):
@@ -224,11 +224,18 @@ def test_a_failed_transcription_fails_the_conversion(ingest_env, monkeypatch):
     memo.write_bytes(b"x")
 
     def boom(*a, **k):
-        raise RuntimeError("ffmpeg not found")
+        raise TranscriptionError("audio transcription needs the hex CLI: brew install --cask anomalyco/tap/hex")
+
+    from artmind.audio_convert import TranscriptionError
 
     monkeypatch.setattr("artmind.audio_convert.convert_audio", boom)
     body, info = ing._convert_binary_via_docling(memo, "model", key="memo")
     assert body is None and info["status"] == "failed"
+    # The reason, with its fix, reaches the file result (and so job-status / the plugin).
+    assert info["error"] == (
+        "Audio transcription failed: audio transcription needs the hex CLI: "
+        "brew install --cask anomalyco/tap/hex"
+    )
 
 
 # ── html: converted in-process, never through the docling CLI ─────────────────

@@ -73,9 +73,9 @@
         "fix": null
       },
       {
-        "name": "ffmpeg (audio transcription)",
+        "name": "hex (audio transcription)",
         "status": "ok",
-        "detail": "found: ffmpeg",
+        "detail": "found: hex",
         "fix": null
       },
       {

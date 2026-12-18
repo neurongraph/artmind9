@@ -2,8 +2,7 @@
 import the query/serve/CLI code, and document-ingest commands must fail with a
 friendly hint rather than a bare ModuleNotFoundError.
 
-The extra bundles langchain-text-splitters + openpyxl (docling, with audio
-transcription, is core). These tests simulate the extra's absence with
+The extra bundles langchain-text-splitters + openpyxl (docling is core). These tests simulate the extra's absence with
 `sys.modules[name] = None` (which makes `import name` raise ImportError) in a
 fresh subprocess, and lock the pyproject boundary so the libs can't silently
 drift back into core `[project.dependencies]`.
@@ -103,14 +102,19 @@ def test_ingest_libs_are_in_the_ingest_extra_not_core(pyproject):
         assert lib not in core, f"{lib} must NOT be a core dependency"
 
 
-def test_docling_with_audio_is_core(pyproject):
-    """Audio transcription is part of core artmind: docling ships with its
-    `audio` extra (Whisper; MLX on Apple Silicon), at a version that has the
-    MLX Whisper presets."""
+def test_docling_is_core_without_its_audio_extra(pyproject):
+    """Document conversion is core artmind; audio is transcribed by the external hex
+    CLI, so docling comes without its `audio`/`asr` extras (Whisper, MLX, numba)."""
     specs = [s for s in pyproject["project"]["dependencies"] if s.startswith("docling")]
     assert specs, "docling must be a core dependency"
-    assert "[audio]" in specs[0] and ">=2.156" in specs[0]
+    assert "[" not in specs[0] and ">=2.156" in specs[0]
     assert "docling" not in _names(pyproject["project"]["optional-dependencies"]["ingest"])
+
+
+def test_no_local_whisper_in_core(pyproject):
+    core = _names(pyproject["project"]["dependencies"])
+    for lib in ("mlx-whisper", "openai-whisper", "mlx", "whisper-s2t-reborn"):
+        assert lib not in core, f"{lib} must not be a core dependency (hex transcribes audio)"
 
 
 def test_query_libs_stay_in_core(pyproject):

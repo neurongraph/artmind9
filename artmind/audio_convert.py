@@ -1,244 +1,230 @@
-"""An audio recording converted to a markdown transcript.
+"""An audio recording converted to a plain markdown transcript by the hex CLI.
 
-`convert_audio` runs docling's ASR pipeline in-process (Whisper; the MLX
-build on Apple Silicon) and writes the transcript beside the other converted
-markdown. The audio never leaves the machine here; only the transcript text
-goes to the extraction provider, like any other document.
+`convert_audio` runs `hex transcribe <file> --json` (https://github.com/anomalyco/hex,
+docs/cli.md) and writes the transcript beside the other converted markdown. hex
+transcribes on the device: the audio never leaves the machine, only the transcript text
+goes to the extraction provider, like any other document. hex decodes the audio itself
+(no ffmpeg) and starts its own engine when the Hex app is not running.
 
 Transcript layout
-    Segments are joined into paragraphs, each opening with the time it starts
-    at, so a chunk can be traced back to a moment in the recording::
-
-        [00:00:00] First paragraph of speech ...
-
-        [00:01:12] Next paragraph, after a pause ...
-
-    A new paragraph starts after a pause of `PAUSE_S` or more, or when the
-    paragraph has run `MAX_PARAGRAPH_S`. A speaker label, when the model gives
-    one (`TrackSource.voice`), is written `**name:**` where the speaker changes.
+    Plain text, hex's words unchanged: no timestamps, no speaker labels. hex gives one
+    line; it is split into sentences and written in blank-line paragraphs of
+    `PARAGRAPH_SENTENCES`, so chunking and preprocess `per_paragraph` have breaks.
 
 Quality
-    Whisper's usual failures are checked and recorded, never hidden:
-    each window is decoded without the previous window's text as context
-    (`condition_on_previous_text=False`, the main cause of repetition loops);
-    consecutive identical segments that still occur are collapsed and
-    counted; `conversion.flagged` names a transcript that is empty, has long
-    stretches with no speech, or is mostly repetition.
+    Consecutive identical sentences (Whisper's repetition loop) are collapsed and
+    counted; `conversion.flagged` names a transcript with no speech or one that is
+    mostly repetition.
 
 Settings (environment / `config.env`)
-    `ARTMIND_ASR_MODEL`     Whisper size: tiny, base, small, medium, large
-                            (default), turbo. `large` is the most accurate.
-    `ARTMIND_ASR_LANGUAGE`  ISO code (`en`); unset lets Whisper detect it.
+    `ARTMIND_ASR_MODEL`      a hex model id (`hex model list`); unset uses the model
+                             selected in Hex. The legacy name `turbo` maps to
+                             `whisper_large_v3_turbo`.
+    `ARTMIND_ASR_LANGUAGE`   ISO code (`en`); unset asks hex to detect it.
+    `ARTMIND_HEX_BIN`        the hex binary, when it is not on PATH.
+    `ARTMIND_ASR_TIMEOUT_S`  seconds one recording may take (default 1800).
 
-Needs docling with its audio extra (a core dependency); imported on call.
+Stdlib only: the one subprocess is `run_hex`.
 """
 
-import platform
+import json
+import os
 import re
-import sys
-from dataclasses import dataclass
+import shutil
+import subprocess
 from pathlib import Path
 
 from loguru import logger
 
 AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac"})
-DEFAULT_MODEL = "large"
-# Bump when the transcript layout or the decoding settings change (goes to
-# conversion.json). 2: no conditioning on previous text.
-ASR_VERSION = 2
-
-PAUSE_S = 2.5
-MAX_PARAGRAPH_S = 75.0
-LONG_GAP_S = 60.0
+# Bump when the transcript layout or the engine changes (goes to conversion.json).
+# 2: Whisper without conditioning on previous text. 3: hex, plain text.
+ASR_VERSION = 3
+HEX_REPLY_VERSION = 6
+PARAGRAPH_SENTENCES = 5
+DEFAULT_TIMEOUT_S = 1800
 _REPEAT_FLAG_SHARE = 0.2
+INSTALL_HINT = "brew install --cask anomalyco/tap/hex (or set ARTMIND_HEX_BIN)"
+MAC_APP_BINARY = Path("/Applications/Hex.app/Contents/MacOS/hex")
+# Legacy Whisper size names (the docling engine's) and their hex model ids; a name
+# mapped to None has no hex counterpart known to artmind.
+LEGACY_MODELS = {
+    "turbo": "whisper_large_v3_turbo",
+    "tiny": None, "base": None, "small": None, "medium": None, "large": None,
+}
+
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
 
 
-@dataclass(frozen=True)
-class Segment:
-    start: float
-    end: float
-    text: str
-    speaker: str | None = None
+class TranscriptionError(RuntimeError):
+    """A recording could not be transcribed; the message says why and how to fix it."""
 
 
 def is_audio(path: Path) -> bool:
     return Path(path).suffix.lower() in AUDIO_SUFFIXES
 
 
-def _stamp(seconds: float) -> str:
-    s = int(max(seconds, 0))
-    return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
-
-
 def _norm(text: str) -> str:
     return re.sub(r"\W+", " ", text).strip().lower()
 
 
-def collapse_repeats(segments: list[Segment]) -> tuple[list[Segment], int]:
-    """Segments with a run of identical consecutive ones reduced to the first
+def split_sentences(text: str) -> list[str]:
+    return [s for s in (p.strip() for p in _SENTENCE_END_RE.split(text.strip())) if s]
+
+
+def collapse_repeats(sentences: list[str]) -> tuple[list[str], int]:
+    """`sentences` with each run of identical consecutive ones reduced to the first
     (Whisper's repetition loop), and how many were dropped."""
-    kept: list[Segment] = []
+    kept: list[str] = []
     dropped = 0
-    for seg in segments:
-        if kept and _norm(seg.text) and _norm(seg.text) == _norm(kept[-1].text):
+    for sentence in sentences:
+        if kept and _norm(sentence) and _norm(sentence) == _norm(kept[-1]):
             dropped += 1
             continue
-        kept.append(seg)
+        kept.append(sentence)
     return kept, dropped
 
 
-def render_transcript(segments: list[Segment]) -> str:
-    """The markdown body for `segments` (in time order): timestamped paragraphs."""
-    paragraphs: list[list[Segment]] = []
-    for seg in segments:
-        prev = paragraphs[-1][-1] if paragraphs else None
-        if (
-            prev is None
-            or seg.start - prev.end >= PAUSE_S
-            or seg.start - paragraphs[-1][0].start >= MAX_PARAGRAPH_S
-        ):
-            paragraphs.append([seg])
-        else:
-            paragraphs[-1].append(seg)
-    blocks = []
-    for para in paragraphs:
-        parts: list[str] = []
-        speaker = None
-        for seg in para:
-            text = seg.text.strip()
-            if seg.speaker and seg.speaker != speaker:
-                text = f"**{seg.speaker}:** {text}"
-            speaker = seg.speaker or speaker
-            parts.append(text)
-        blocks.append(f"[{_stamp(para[0].start)}] " + " ".join(parts))
-    return "\n\n".join(blocks) + ("\n" if blocks else "")
+def layout(sentences: list[str], per_paragraph: int = PARAGRAPH_SENTENCES) -> str:
+    """The markdown body: blank-line paragraphs of `per_paragraph` sentences."""
+    paragraphs = [" ".join(sentences[i:i + per_paragraph]) for i in range(0, len(sentences), per_paragraph)]
+    return "\n\n".join(paragraphs) + ("\n" if paragraphs else "")
 
 
-def quality_flags(segments: list[Segment], dropped_repeats: int) -> list[str]:
+def quality_flags(sentences: list[str], dropped_repeats: int) -> list[str]:
     """Plain-words problems with the transcript; empty when it looks sound."""
-    if not segments:
+    if not sentences:
         return ["no speech recognised"]
-    flags = []
-    total = len(segments) + dropped_repeats
+    total = len(sentences) + dropped_repeats
     if dropped_repeats and dropped_repeats / total >= _REPEAT_FLAG_SHARE:
-        flags.append(f"{dropped_repeats} of {total} segments were repeats (possible hallucination loop)")
-    gaps = [b.start - a.end for a, b in zip(segments, segments[1:]) if b.start - a.end >= LONG_GAP_S]
-    if gaps:
-        flags.append(f"{len(gaps)} stretch(es) of {int(LONG_GAP_S)}s or more with no speech")
-    return flags
+        return [f"{dropped_repeats} of {total} sentences were repeats (possible hallucination loop)"]
+    return []
 
 
-def asr_settings(env: dict) -> tuple[str, str | None]:
-    """`(model, language)` from the environment, the model validated."""
-    from docling.datamodel.asr_model_specs import WHISPER_ASR_PRESETS
-
-    model = (env.get("ARTMIND_ASR_MODEL") or DEFAULT_MODEL).strip().lower()
-    if model not in WHISPER_ASR_PRESETS:
-        raise ValueError(
-            f"ARTMIND_ASR_MODEL={model!r} is not one of {', '.join(WHISPER_ASR_PRESETS)}"
-        )
+def asr_settings(env) -> tuple[str | None, str | None]:
+    """`(hex model id or None, language or None)`; None means hex's selected model / detect."""
+    raw = (env.get("ARTMIND_ASR_MODEL") or "").strip()
+    model: str | None = raw or None
+    if raw.lower() in LEGACY_MODELS:
+        model = LEGACY_MODELS[raw.lower()]
+        if model is None:
+            raise TranscriptionError(
+                f"ARTMIND_ASR_MODEL={raw} names a Whisper size hex has no id for here; unset it to "
+                "use the model selected in Hex, or set a hex model id (`hex model list`)"
+            )
     return model, (env.get("ARTMIND_ASR_LANGUAGE") or "").strip() or None
 
 
-def _apple_silicon() -> bool:
-    return sys.platform == "darwin" and platform.machine() == "arm64"
-
-
-def asr_options(model: str, language: str | None):
-    """docling's ASR options for Whisper `model`: the MLX build on Apple
-    Silicon, docling's default engine elsewhere."""
-    from docling.datamodel.asr_model_specs import WHISPER_ASR_PRESETS
-    from docling.datamodel.pipeline_options_asr_model import InferenceAsrFramework
-
-    preset = WHISPER_ASR_PRESETS[model]
-    options = preset.to_options(InferenceAsrFramework.MLX_WHISPER) if _apple_silicon() else preset.to_options()
-    # Each 30 s window is decoded on its own, not fed the previous window's
-    # text: with that context Whisper falls into a loop on a short phrase
-    # ("So." to the end of the recording) and drops everything after it, and
-    # docling's single temperature leaves it no fallback. On a dozen journal
-    # recordings this removed every loop (large and turbo) at no loss of
-    # speech; punctuation and capitals are a little less consistent.
-    options = options.model_copy(update={"condition_on_previous_text": False})
-    if language:
-        options = options.model_copy(update={"language": language})
-    cached = _cached_model_path(options.repo_id)
-    if cached:
-        options = options.model_copy(update={"repo_id": cached})
-    return options
-
-
-def _cached_model_path(repo_id: str) -> str | None:
-    """The local snapshot of `repo_id` when it is already downloaded, else None.
-    Loading by repo id asks the Hugging Face hub to revalidate on every run,
-    which can hang for minutes on a flaky network (an unreachable IPv6 address)
-    even though the weights are on disk; a local path never touches the network."""
+def timeout_s(env) -> int:
+    raw = (env.get("ARTMIND_ASR_TIMEOUT_S") or "").strip()
+    if not raw:
+        return DEFAULT_TIMEOUT_S
     try:
-        from huggingface_hub import snapshot_download
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        raise TranscriptionError(f"ARTMIND_ASR_TIMEOUT_S={raw!r} is not a positive number of seconds")
+    return value
 
-        return snapshot_download(repo_id, local_files_only=True)
-    except Exception:
+
+def hex_binary(env=None) -> str | None:
+    """The hex CLI: `ARTMIND_HEX_BIN`, else `hex` on PATH, else the macOS app's binary."""
+    env = os.environ if env is None else env
+    own = (env.get("ARTMIND_HEX_BIN") or "").strip()
+    if own:
+        return own if Path(own).is_file() else None
+    found = shutil.which("hex")
+    if found:
+        return found
+    return str(MAC_APP_BINARY) if MAC_APP_BINARY.is_file() else None
+
+
+def run_hex(argv: list[str], timeout: float) -> tuple[int, str, str]:
+    """Run hex; never reads stdin (so it never prompts to download a model)."""
+    done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
+    return done.returncode, done.stdout, done.stderr
+
+
+_versions: dict[str, str | None] = {}
+
+
+def hex_version(binary: str) -> str | None:
+    """`3.9.0` from `hex --version`, None when it cannot be read; cached per binary."""
+    if binary not in _versions:
+        try:
+            code, out, _ = run_hex([binary, "--version"], 30)
+        except (OSError, subprocess.SubprocessError):
+            code, out = 1, ""
+        m = re.search(r"\d+(?:\.\d+)+", out) if code == 0 else None
+        _versions[binary] = m.group(0) if m else None
+    return _versions[binary]
+
+
+_CODE_HINTS = {
+    "unknown-model": "check ARTMIND_ASR_MODEL (`hex model list`)",
+    "invalid-value": "check ARTMIND_ASR_LANGUAGE",
+}
+
+
+def _transcribe(binary: str, source: Path, model: str | None, language: str | None, timeout: int) -> str | None:
+    """hex's transcript text, None when it heard no speech. Raises `TranscriptionError`."""
+    argv = [binary, "transcribe", str(source), "--json", "--language", language or "auto"]
+    if model:
+        argv += ["--model", model]
+    try:
+        code, out, err = run_hex(argv, timeout)
+    except subprocess.TimeoutExpired:
+        raise TranscriptionError(f"hex took longer than {timeout}s (ARTMIND_ASR_TIMEOUT_S)") from None
+    except OSError as exc:
+        raise TranscriptionError(f"could not run hex: {exc}") from None
+    try:
+        reply = json.loads(out)
+    except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
+        detail = (err or out or "").strip() or f"exit {code}"
+        raise TranscriptionError(f"hex gave no reply (exit {code}): {detail[:500]}")
+    if reply.get("version") != HEX_REPLY_VERSION:
+        raise TranscriptionError(
+            f"hex replied in format version {reply.get('version')}, artmind reads {HEX_REPLY_VERSION}: "
+            "upgrade hex or artmind")
+    if reply.get("status") == "transcript":
+        return str(reply.get("text") or "")
+    hex_code = reply.get("code") or "error"
+    if hex_code == "no-speech":
         return None
+    message = f"hex {hex_code}: {reply.get('message') or 'no detail'}"
+    hint = _CODE_HINTS.get(hex_code)
+    raise TranscriptionError(f"{message}; {hint}" if hint else message)
 
 
-_converters: dict[tuple[str, str | None], object] = {}
 
-
-def _converter(model: str, language: str | None):
-    key = (model, language)
-    if key not in _converters:
-        from docling.datamodel.base_models import InputFormat
-        from docling.datamodel.pipeline_options import AsrPipelineOptions
-        from docling.document_converter import AudioFormatOption, DocumentConverter
-        from docling.pipeline.asr_pipeline import AsrPipeline
-
-        pipeline_options = AsrPipelineOptions()
-        pipeline_options.asr_options = asr_options(model, language)
-        _converters[key] = DocumentConverter(
-            allowed_formats=[InputFormat.AUDIO],
-            format_options={
-                InputFormat.AUDIO: AudioFormatOption(pipeline_cls=AsrPipeline, pipeline_options=pipeline_options)
-            },
-        )
-    return _converters[key]
-
-
-def segments_of(document) -> list[Segment]:
-    """The timed segments of a docling document, in time order."""
-    segments = []
-    for item in document.texts:
-        text = (item.text or "").strip()
-        track = next((p for p in (item.source or []) if getattr(p, "start_time", None) is not None), None)
-        if not text or track is None:
-            continue
-        end = track.end_time if track.end_time is not None else track.start_time
-        segments.append(Segment(float(track.start_time), float(end), text, track.voice))
-    return sorted(segments, key=lambda s: s.start)
-
-
-def convert_audio(source: Path, md_file: Path, env: dict | None = None) -> dict:
-    """Transcribe `source` into `md_file`; returns the record for
-    `conversion.json` (model, language, segment counts, quality flags).
-    Raises on a failed transcription."""
-    import os
-
-    model, language = asr_settings(env if env is not None else os.environ)
-    logger.info("Transcribing {} with Whisper {}{}", source.name, model, f" ({language})" if language else "")
-    result = _converter(model, language).convert(source)
-    status = getattr(result.status, "value", str(result.status))
-    if status not in ("success", "partial_success"):
-        raise RuntimeError(f"transcription {status}: {'; '.join(str(e) for e in result.errors) or 'no detail'}")
-    segments, dropped = collapse_repeats(segments_of(result.document))
-    duration = segments[-1].end if segments else None
-    flags = quality_flags(segments, dropped)
+def convert_audio(source: Path, md_file: Path, env=None) -> dict:
+    """Transcribe `source` into `md_file`; returns the record for `conversion.json`
+    (engine, model, language, sentence counts, quality flags). Raises
+    `TranscriptionError` on a failed transcription; `md_file` is then not written."""
+    env = os.environ if env is None else env
+    model, language = asr_settings(env)
+    timeout = timeout_s(env)
+    binary = hex_binary(env)
+    if binary is None:
+        raise TranscriptionError(f"audio transcription needs the hex CLI: {INSTALL_HINT}")
+    logger.info("Transcribing {} with hex{}{}", source.name, f" {model}" if model else "",
+                f" ({language})" if language else "")
+    text = _transcribe(binary, source, model, language, timeout)
+    sentences, dropped = collapse_repeats(split_sentences(text or ""))
+    flags = quality_flags(sentences, dropped)
     for flag in flags:
         logger.warning("{}: {}", source.name, flag)
-    md_file.write_text(render_transcript(segments), encoding="utf-8")
+    md_file.write_text(layout(sentences), encoding="utf-8")
     return {
         "asr_version": ASR_VERSION,
-        "asr_model": model,
+        "asr_engine": "hex",
+        "hex_version": hex_version(binary),
+        "asr_model": model or "hex default",
         "asr_language": language or "auto",
-        "segments": len(segments),
+        "sentences": len(sentences),
         "repeats_dropped": dropped,
-        "duration_s": round(duration) if duration else None,
         "flagged": flags,
     }

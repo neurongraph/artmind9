@@ -187,6 +187,35 @@ def _refuse_llm_call(model, prompt):
     )
 
 
+import artmind.audio_convert as _audio_convert  # noqa: E402
+
+REAL_RUN_HEX = _audio_convert.run_hex
+REAL_HEX_BINARY = _audio_convert.hex_binary
+
+
+def _refuse_hex(argv, timeout):
+    raise AssertionError(
+        "a test reached the real hex CLI (artmind.audio_convert.run_hex): stub run_hex in the "
+        "test itself, or mark it slow_hex"
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_live_hex(request, monkeypatch):
+    """The hex CLI transcribes audio on this machine's model; a hermetic test must never
+    run it, and must not depend on whether this machine has it: no hex is found
+    (`hex_binary` is None) and `run_hex` refuses, unless the test stubs them.
+    `slow_hex` tests opt out (`just dev-test-hex`). `REAL_RUN_HEX` is the real seam."""
+    if request.node.get_closest_marker("slow_hex"):
+        yield
+        return
+    import artmind.audio_convert as ac
+
+    monkeypatch.setattr(ac, "run_hex", _refuse_hex)
+    monkeypatch.setattr(ac, "hex_binary", lambda env=None: None)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _no_live_llm(monkeypatch):
     """Third instance of the hazard ``_no_live_neo4j`` guards, for the LLM.

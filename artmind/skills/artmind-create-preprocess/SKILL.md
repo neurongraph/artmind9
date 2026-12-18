@@ -5,7 +5,7 @@ description: Creates and edits preprocess recipes for artmind -- saved steps (de
 
 # artmind Preprocess Recipe Creator
 
-A **recipe** prepares the text a converter produced (a Whisper transcript, a docling
+A **recipe** prepares the text a converter produced (an audio transcript from hex, a docling
 conversion) before artmind versions, chunks and extracts it. It lives with the domain's
 files (`<ARTMIND_HOME>/domains/preprocess/<name>/`, committed with the vault) and a domain
 schema binds it per source type. The converter's own output is kept beside the prepared

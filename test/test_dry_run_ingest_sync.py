@@ -241,3 +241,24 @@ def test_uncached_note_images_are_counted_and_cached_ones_are_not(pvault, monkey
     assert entry["llm_calls"] == 4 + 1, "one chunk (three steps + a summary) + one uncached image"
     kinds = {c["kind"]: c["count"] for c in out["effect"]["changes"]}
     assert kinds["image_description"] == 1
+
+
+def test_audio_without_hex_is_warned_about(pvault, monkeypatch):
+    import artmind.audio_convert as ac
+
+    _write(pvault, "notes/memo.m4a", b"invented audio bytes")
+    monkeypatch.setattr(ac, "hex_binary", lambda env=None: None)
+    out = _dry(pvault)
+    assert out["warnings"] == [
+        "1 audio file(s) need the hex CLI to be transcribed and it was not found: " + ac.INSTALL_HINT]
+
+    monkeypatch.setattr(ac, "hex_binary", lambda env=None: "/opt/bin/hex")
+    assert _dry(pvault)["warnings"] == []
+
+
+def test_no_audio_no_hex_warning(pvault, monkeypatch):
+    import artmind.audio_convert as ac
+
+    _write(pvault, "notes/plain.md", "Plain.\n")
+    monkeypatch.setattr(ac, "hex_binary", lambda env=None: None)
+    assert _dry(pvault)["warnings"] == []

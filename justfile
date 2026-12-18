@@ -91,18 +91,22 @@ dev-stop-daemons: (_free-port SERVE_PORT "artmind serve" "0") (_free-port CHAT_U
     echo "artmind daemons stopped"
     exit 0
 
-# run all tests except the slow ones that run the real docling
+# run all tests except the slow ones that run the real docling or the real hex
 dev-test:
-    uv run --group dev pytest test/ -v -m "not slow_docling"
+    uv run --group dev pytest test/ -v -m "not slow_docling and not slow_hex"
 
 # the hermetic suite, with every query the tests build also EXPLAINed on <vault>'s Neo4j (parse + plan,
 # never run: the vault's data is not read or written); a Cypher syntax error fails the test that built it
 dev-test-cypher vault:
-    ARTMIND_TEST_CYPHER_VAULT="{{vault}}" uv run --group dev pytest test/ -q -m "not slow_docling"
+    ARTMIND_TEST_CYPHER_VAULT="{{vault}}" uv run --group dev pytest test/ -q -m "not slow_docling and not slow_hex"
 
 # real-docling regression tests (slow): converts the pptx/pdf fixtures in test/data/docs
 dev-test-docling:
     env -u ANTHROPIC_BASE_URL uv run --group dev pytest test/ -v -m slow_docling
+
+# real-hex audio transcription tests (slow; macOS with hex installed): invented speech made with `say`
+dev-test-hex:
+    uv run --group dev pytest test/ -v -m slow_hex
 
 # the knowledge catalogue and answer assets for a domain, in-process (needs Neo4j; inside a vault)
 dev-catalogue domain:

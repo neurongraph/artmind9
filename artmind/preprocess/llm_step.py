@@ -28,7 +28,8 @@ _NUMBER_RE = re.compile(r"\d+(?:[.,:]\d+)*")
 _CAPITALISED_RE = re.compile(r"\b[A-Z][\w'’-]*")
 _WORD_RE = re.compile(r"[\w'’-]+")
 # Transcript scaffolding the checks look past: a paragraph's `[HH:MM:SS]` stamp and a
-# `**speaker:**` label (audio_convert writes both). A summary rightly drops them.
+# `**speaker:**` label (transcripts made before hex carry both; hex's are plain text).
+# A summary rightly drops them.
 _SCAFFOLD_RE = re.compile(r"\[\d{2,}:\d{2}:\d{2}\]|\*\*[^*\n]{1,40}:\*\*")
 # Words spoken or capitalised only by position, never names: fillers, plus the common
 # words the names step already ignores (`name_correction.COMMON_WORDS`).
