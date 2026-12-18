@@ -72,11 +72,12 @@ def test_a_changed_image_changes_the_hash(note):
     assert nv.note_view("![[pic.png]]\n", note, "general").content_sha256 != before
 
 
-def test_a_deleted_image_changes_the_hash_and_the_embed_stays(note):
+def test_a_deleted_image_leaves_the_plain_hash_and_the_embed_stays(note):
     before = nv.note_view("![[pic.png]]\n", note, "general").content_sha256
     (note.parent / "pic.png").unlink()
     view = nv.note_view("![[pic.png]]\n", note, "general")
     assert view.content_sha256 != before
+    assert view.content_sha256 == compute_content_sha256("![[pic.png]]\n"), "unresolved embeds never enter the hash"
     assert view.extraction_body() == "![[pic.png]]\n"
     assert view.describe()[1]["unresolved"] == 1
 
@@ -87,20 +88,32 @@ def test_a_failed_description_is_reported_and_keeps_the_embed(note, monkeypatch)
     assert body == "![[pic.png]]\n" and stats["failed"] == 1
 
 
-def test_switch_off_or_no_model_is_the_plain_note(note, monkeypatch):
+def test_switch_off_is_the_plain_note(note, monkeypatch):
     monkeypatch.setattr(nv, "_switch_on", lambda domain: False)
     view = nv.note_view("![[pic.png]]\n", note, "general")
     assert view.content_sha256 == compute_content_sha256("![[pic.png]]\n") and view.images == ()
-    monkeypatch.setattr(nv, "_switch_on", lambda domain: True)
+
+
+def test_no_model_gives_the_same_hash_and_reports_every_image_failed(note, monkeypatch):
+    with_model = nv.note_view("![[pic.png]]\n", note, "general")
     monkeypatch.delenv("ARTMIND_IMAGE_MODEL")
-    assert nv.note_view("![[pic.png]]\n", note, "general").images == ()
+    monkeypatch.setattr(nv, "_model", lambda: None)
+    view = nv.note_view("![[pic.png]]\n", note, "general")
+    assert view.content_sha256 == with_model.content_sha256
+    assert view.images == with_model.images and view.uncached == view.images
+    assert view.extraction_body() == "![[pic.png]]\n"
+    called = []
+    monkeypatch.setattr(ing, "_describe_image", lambda image, model: called.append(1) or "x")
+    body, stats = view.describe()
+    assert body == "![[pic.png]]\n" and called == []
+    assert stats["failed"] == 1 and stats["failed_shas"] == list(view.images)
 
 
 def test_a_deleted_image_counts_embeds_and_unresolved_and_returns_the_plain_body(note):
     (note.parent / "pic.png").unlink()
     view = nv.note_view("![[pic.png]]\n", note, "general")
     assert view.images == () and view.resolved == {"pic.png": None}
-    assert view.content_sha256 != compute_content_sha256("![[pic.png]]\n")
+    assert view.content_sha256 == compute_content_sha256("![[pic.png]]\n")
     body, stats = view.describe()
     assert body == "![[pic.png]]\n"
     assert stats == {"embeds": 1, "described": 0, "cached": 0, "failed": 0, "unresolved": 1}
@@ -128,3 +141,11 @@ def test_a_twice_embedded_image_is_described_once_and_failures_name_their_sha(no
     monkeypatch.setattr(ing, "_describe_image", lambda image, model: None)
     _, stats = nv.note_view("![[g.png]]\n", note, "general").describe()
     assert stats["failed"] == 1 and len(stats["failed_shas"]) == 1
+
+
+def test_an_image_deleted_between_plan_and_describe_counts_as_failed(note, monkeypatch):
+    view = nv.note_view("![[pic.png]]\n", note, "general")
+    (note.parent / "pic.png").unlink()
+    body, stats = view.describe()
+    assert body == "![[pic.png]]\n" and stats["failed"] == 1
+    assert view.extraction_body() == "![[pic.png]]\n"

@@ -6,14 +6,20 @@ its extraction reads. `extraction_body()` uses cached descriptions only and neve
 `extract_kg`, the chunk-cache check, `vault resolve` and `docs reindex` all see the body
 `_ingest_vault_native` chunked. `describe()` is the one place a note's images are described
 (through `image_descriptions`). Off when the domain's schema says `describe_note_images: false` or
-no `ARTMIND_IMAGE_MODEL` is configured: the note is then exactly its body."""
+the vault is unknown: the note is then exactly its body. The version hash never depends on the
+configured model, so every machine computes the same one; with no `ARTMIND_IMAGE_MODEL` nothing is
+described (every image counts as failed, so the note is retried once a model exists)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
+from loguru import logger
+
 from artmind import image_descriptions, note_images
+
+_warned_no_model = False
 
 
 def _vault_root() -> Path | None:
@@ -44,27 +50,42 @@ class NoteView:
     content_sha256: str
 
     def _sha_of(self) -> dict:
-        return {p: image_descriptions.image_sha(p) for p in self.resolved.values() if p is not None}
+        out = {}
+        for p in self.resolved.values():
+            if p is None:
+                continue
+            try:
+                out[p] = image_descriptions.image_sha(p)
+            except OSError:
+                pass  # deleted since the plan: never described
+        return out
 
     def extraction_body(self) -> str:
-        if not self.images:
+        if not self.images or self.model is None:
             return self.body
         shas = self._sha_of()
         return note_images.indexed_body(
-            self.body, self.resolved, lambda p: image_descriptions.lookup(shas[p], self.model))
+            self.body, self.resolved, lambda p: image_descriptions.lookup(shas[p], self.model) if p in shas else None)
 
     def describe(self) -> tuple[str, dict]:
         """`(body with descriptions, stats)`; calls the image model for uncached images."""
-        embeds = len(note_images.find_embeds(self.body)) if self.model else 0
+        embeds = len(note_images.find_embeds(self.body)) if (self.resolved or self.images) else 0
         unresolved = sum(1 for p in self.resolved.values() if p is None)
         stats = {"embeds": embeds, "described": 0, "cached": 0, "failed": 0, "unresolved": unresolved}
         if not self.images:
+            return self.body, stats
+        if self.model is None:
+            stats["failed"] = len(self.images)
+            stats["failed_shas"] = sorted(self.images)
             return self.body, stats
         shas = self._sha_of()
         failed: set[str] = set()
 
         def one(path: Path) -> str | None:
-            sha = shas[path]
+            sha = shas.get(path)
+            if sha is None:
+                stats["failed"] += 1
+                return None
             if sha not in self.uncached:
                 stats["cached"] += 1
                 return image_descriptions.lookup(sha, self.model)
@@ -82,14 +103,31 @@ class NoteView:
         return body, stats
 
 
+def _warn_no_model(model: str | None, images: int) -> None:
+    global _warned_no_model
+    if model is None and images and not _warned_no_model:
+        _warned_no_model = True
+        logger.warning(
+            "{} image(s) embedded in notes are not described: ARTMIND_IMAGE_MODEL is not set", images,
+        )
+
+
 def note_view(body: str, note_path: Path, domain: str | None) -> NoteView:
     root = _vault_root()
-    model = _model()
-    if root is None or model is None or not _switch_on(domain):
+    if root is None or not _switch_on(domain):
         return NoteView(body, None, {}, (), (), note_images.content_sha256(body, []))
+    model = _model()
     resolved = note_images.resolve_all(body, Path(note_path), root)
-    shas = sorted({image_descriptions.image_sha(p) for p in resolved.values() if p is not None})
-    # A missing file still changes the hash: its target is part of the note's image set.
-    marks = shas + [f"missing:{t}" for t, p in sorted(resolved.items()) if p is None]
-    uncached = tuple(s for s in shas if image_descriptions.lookup(s, model) is None)
-    return NoteView(body, model, resolved, tuple(shas), uncached, note_images.content_sha256(body, marks))
+    shas = set()
+    for p in resolved.values():
+        if p is None:
+            continue
+        try:
+            shas.add(image_descriptions.image_sha(p))
+        except OSError:
+            pass
+    shas = sorted(shas)
+    _warn_no_model(model, len(shas))
+    # Only resolved images enter the hash; an unresolved embed is counted, never hashed.
+    uncached = tuple(s for s in shas if model is None or image_descriptions.lookup(s, model) is None)
+    return NoteView(body, model, resolved, tuple(shas), uncached, note_images.content_sha256(body, shas))
