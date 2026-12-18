@@ -142,7 +142,7 @@ def images(tmp_path):
     paths = []
     for n in range(6):
         p = tmp_path / f"image_{n:06d}.png"
-        p.write_bytes(b"x")
+        p.write_bytes(f"x{n}".encode())
         paths.append(p)
     return paths
 
@@ -237,5 +237,6 @@ def test_stored_descriptions_skip_the_model_only_when_reuse_is_on(images, monkey
     assert [result[i] for i in images] == ["stored"] * 3 + ["fresh"] * 3
 
     called.clear()
-    ing._describe_images(images, "m", reuse_stored=False)
+    # another model: the content cache (image_descriptions) answers the same model, so it must differ
+    ing._describe_images(images, "m2", reuse_stored=False)
     assert sorted(called) == sorted(images)

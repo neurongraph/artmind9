@@ -440,7 +440,8 @@ def test_image_descriptions_are_reused_only_when_asked(ingest_env, monkeypatch):
     reused, _ = ing._convert_binary_via_docling(
         _paper(), "m", key="paper", reuse_image_descriptions=True,
     )
-    fresh, _ = ing._convert_binary_via_docling(_paper(), "m", key="paper")
+    # another model: the content cache (image_descriptions) answers the same model
+    fresh, _ = ing._convert_binary_via_docling(_paper(), "m2", key="paper")
 
     assert described == [image, image], "no model call when the stored description is reused"
     assert first == fresh == "Intro.\n\nA red square."

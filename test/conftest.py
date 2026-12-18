@@ -571,3 +571,12 @@ def pytest_terminal_summary(terminalreporter):
     if os.environ.get(rec.EXPLAIN_VAULT_ENV):
         bad = sum(1 for e in rec._explained.values() if e)
         terminalreporter.write_line(f"cypher explain check: {len(rec._explained)} distinct queries, {bad} rejected")
+
+
+@pytest.fixture(autouse=True)
+def _image_description_cache(tmp_path, monkeypatch):
+    """The image description cache (artmind/image_descriptions.py) per test, never the real data dir."""
+    import artmind.image_descriptions as idesc
+
+    folder = tmp_path / "_image_descriptions"
+    monkeypatch.setattr(idesc, "cache_dir", lambda: folder)

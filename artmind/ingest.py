@@ -903,7 +903,9 @@ def _describe_images(
     def describe_one(idx: int, image: Path) -> str | None:
         logger.info("Image [{}/{}]: {}", idx, total, image.name)
         try:
-            description = _describe_image(image, image_model)
+            from artmind import image_descriptions
+
+            description = image_descriptions.describe(image, image_model)
             if description:
                 image.with_name(image.name + "_desc.md").write_text(description, encoding="utf-8")
             return description
