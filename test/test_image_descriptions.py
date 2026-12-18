@@ -82,3 +82,23 @@ def test_the_cache_lives_under_the_data_dir(tmp_path, monkeypatch):
     stored = json.loads(entry.read_text())
     assert stored["description"] == "d" and stored["model"] == "m"
     assert stored["prompt_version"] == idesc.IMAGE_PROMPT_VERSION and stored["described_at"]
+
+
+def test_image_sha_is_memoised_and_reread_when_the_file_changes(tmp_path, monkeypatch):
+    import os
+
+    from PIL import Image
+
+    p = tmp_path / "a.png"
+    Image.new("RGB", (3, 3), "red").save(p)
+    from pathlib import Path
+
+    reads = []
+    real = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda self: reads.append(self) or real(self))
+    first = idesc.image_sha(p)
+    assert idesc.image_sha(p) == first and len(reads) == 1, "memoised"
+    Image.new("RGB", (3, 3), "blue").save(p)
+    st = p.stat()
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000))
+    assert idesc.image_sha(p) != first

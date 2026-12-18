@@ -578,5 +578,8 @@ def _image_description_cache(tmp_path, monkeypatch):
     """The image description cache (artmind/image_descriptions.py) per test, never the real data dir."""
     import artmind.image_descriptions as idesc
 
+    from artmind import note_images
+
+    note_images._reset_index()
     folder = tmp_path / "_image_descriptions"
     monkeypatch.setattr(idesc, "cache_dir", lambda: folder)

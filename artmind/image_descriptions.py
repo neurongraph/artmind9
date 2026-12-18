@@ -30,8 +30,19 @@ def cache_dir() -> Path:
     return _default_cache_dir()
 
 
+_SHA_MEMO: dict[tuple, str] = {}
+
+
 def image_sha(image: Path) -> str:
-    return hashlib.sha256(Path(image).read_bytes()).hexdigest()
+    """sha256 of the image's bytes, memoised by (resolved path, mtime, size)."""
+    path = Path(image)
+    st = path.stat()
+    key = (str(path.resolve()), st.st_mtime_ns, st.st_size)
+    sha = _SHA_MEMO.get(key)
+    if sha is None:
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        _SHA_MEMO[key] = sha
+    return sha
 
 
 def lookup(sha: str, model: str) -> str | None:

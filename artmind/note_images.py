@@ -10,9 +10,10 @@ description, one `describe` call per image file; an embed with no description st
 
 from __future__ import annotations
 
-import glob
 import hashlib
+import os
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -63,13 +64,34 @@ def _inside(path: Path, vault_root: Path) -> bool:
     return not any(part in _SKIP_DIRS for part in rel.parts)
 
 
+#: One basename index per vault root: `{root: (built_at, {name: [paths]})}`, rebuilt after 30 s.
+_INDEX_TTL_S = 30.0
+_INDEX: dict[str, tuple[float, dict[str, list[Path]]]] = {}
+
+
+def _reset_index() -> None:
+    _INDEX.clear()
+
+
+def _basename_index(vault_root: Path) -> dict[str, list[Path]]:
+    key = str(vault_root)
+    now = time.monotonic()
+    cached = _INDEX.get(key)
+    if cached is not None and now - cached[0] < _INDEX_TTL_S:
+        return cached[1]
+    index: dict[str, list[Path]] = {}
+    for folder, dirs, files in os.walk(vault_root):
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")]
+        for name in files:
+            index.setdefault(name, []).append(Path(folder) / name)
+    _INDEX[key] = (now, index)
+    return index
+
+
 def _by_basename(name: str, vault_root: Path) -> list[Path]:
     if not name:
         return []
-    return [
-        p for p in vault_root.rglob(glob.escape(name))
-        if p.is_file() and _inside(p, vault_root)
-    ]
+    return [p for p in _basename_index(Path(vault_root)).get(name, []) if p.is_file() and _inside(p, vault_root)]
 
 
 def resolve(target: str, note_path: Path, vault_root: Path) -> Path | None:

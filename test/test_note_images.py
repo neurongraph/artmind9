@@ -114,3 +114,23 @@ def test_a_basename_with_glob_characters_is_matched_literally(vault):
     (vault / "assets" / "p1.png").write_bytes(b"Q")
     note = vault / "notes" / "note.md"
     assert ni.resolve("p[1].png", note, vault) == vault / "assets" / "p[1].png"
+
+
+def test_the_basename_index_prunes_hidden_and_app_folders_and_refreshes_on_reset(tmp_path):
+    from PIL import Image
+
+    from artmind import note_images as ni
+
+    root = tmp_path / "v"
+    for d in (".git", ".artmind", "deep/er"):
+        (root / d).mkdir(parents=True)
+    for d in (".git", ".artmind"):
+        Image.new("RGB", (2, 2)).save(root / d / "hid.png")
+    Image.new("RGB", (2, 2)).save(root / "deep/er" / "a.png")
+    ni._reset_index()
+    assert ni._by_basename("hid.png", root) == []
+    assert len(ni._by_basename("a.png", root)) == 1
+    Image.new("RGB", (2, 2)).save(root / "late.png")
+    assert ni._by_basename("late.png", root) == [], "the index is cached"
+    ni._reset_index()
+    assert len(ni._by_basename("late.png", root)) == 1
