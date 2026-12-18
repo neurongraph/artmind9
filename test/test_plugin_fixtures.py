@@ -192,6 +192,13 @@ def vault(tmp_path, monkeypatch):
         vault_doctor, "check_ffmpeg",
         lambda: vault_doctor.Check("ffmpeg (audio transcription)", vault_doctor.OK, "found: ffmpeg"),
     )
+    # And the docling-models check, which reads this machine's Hugging Face cache.
+    monkeypatch.setattr(
+        vault_doctor, "check_docling_models",
+        lambda: vault_doctor.Check("docling models (pdf)", vault_doctor.OK,
+                                   "cached: docling-project/docling-layout-heron, docling-project/docling-models "
+                                   "(pdf conversion runs offline)"),
+    )
     monkeypatch.setenv("ARTMIND_KG_NEO4J_URI", "neo4j://127.0.0.1:7687")
     monkeypatch.setenv("ARTMIND_KG_NEO4J_DATABASE", "neo4j")
     for key, value in {

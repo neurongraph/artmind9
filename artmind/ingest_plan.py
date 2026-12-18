@@ -112,11 +112,20 @@ def plan_file(
 
     if ingest._is_binary_source(f):
         eff = set_domain or domain or "general"
-        kind = "image" if f.suffix.lower() in ingest.IMAGE_EXTENSIONS else "binary"
+        kind = "image" if f.suffix.lower() in ingest.STANDALONE_IMAGE_SUFFIXES else "binary"
         plan = ingest.plan_binary(f, eff)
         schema = load_schema(eff)
         if plan.unchanged and not reextract:
             return _entry(f, root, kind, "unchanged", eff)
+        redescribe = (kind == "image" and reextract and plan.source_unchanged
+                      and plan.registered_path.exists()
+                      and ingest._stored_converter(plan.registered_path) != "image-model")
+        if redescribe:
+            # A standalone image docling converted is converted again on
+            # --reextract (`ingest._ingest_binary_derived`): one description, then
+            # its one chunk.
+            return _entry(f, root, kind, "content", eff, reason="reextract",
+                          chunks=1, llm_calls=llm_calls(1, schema=schema) + 1)
         if plan.source_unchanged and plan.registered_path.exists():
             # Re-extracted from the markdown already stored (`--reextract`, or a
             # domain change): its chunks are known.

@@ -377,8 +377,11 @@ long silences).
 **Optional: LibreOffice.** docling (not artmind) shells out to a headless
 `soffice` while converting Office files, to rasterize what it cannot read
 natively: DrawingML shapes and SmartArt, and EMF/WMF/VML pictures, in `.docx`;
-EMF/WMF pictures in `.pptx` and `.xlsx`; and legacy `.doc`/`.ppt`/`.xls`. You will
-see `soffice` processes start during `ingest`. pdf conversion never uses it.
+EMF/WMF pictures in `.pptx` and `.xlsx`. artmind itself runs it to convert a legacy
+Word `.doc` to `.docx` (a scratch copy under `logs/`; the `.doc` is never changed), which
+then converts like any `.docx`: without LibreOffice a `.doc` fails with a message naming
+the fix. `.ppt` and `.xls` are not ingested. You will see `soffice` processes start
+during `ingest`. pdf conversion never uses it.
 
 Without it ingestion still works, but those images are skipped: docling logs one
 "Found DrawingML elements… no DOCX to PDF converters" warning, and a diagram or
@@ -401,6 +404,32 @@ it ships with. Without it, RapidOCR falls back to torch and downloads `.pth`
 weights from `modelscope.cn` on first use; a timed-out download leaves a file
 that fails its checksum, so every later conversion downloads it again. torch
 itself stays: docling's layout and table models and Whisper need it.
+
+**Images.** A standalone image (`.png .jpg .jpeg .gif .webp`) is never run through
+docling: its body is one description by `ARTMIND_IMAGE_MODEL`, which reads the words in
+the picture itself (no OCR). A failed description fails the file. Images inside a pdf,
+pptx, docx or `.doc` are exported by docling and described the same way, in place. docling's
+whole-page renders of a pdf are not described. Images in markdown notes and html pages are
+not described yet (spec `docs/superpowers/specs/2026-12-17-image-conversion-study.md`,
+known gaps).
+
+**docling's models load offline once cached.** pdf conversion loads docling's layout
+(`docling-layout-heron`) and table (`docling-models`) models from the Hugging Face hub,
+which otherwise asks huggingface.co whether the cache is current on every conversion
+(about 600 s each on a network where that request hangs). Once both are in
+`~/.cache/huggingface/hub/` at the revision docling asks for, artmind runs docling with
+`HF_HUB_OFFLINE=1`; the first conversion on a fresh machine downloads them as before.
+`ARTMIND_DOCLING_OFFLINE=auto|on|off` in `config.env` (default `auto`): `on` always
+offline, `off` never. `artmind vault doctor` reports whether they are cached.
+
+**A network with broken IPv6.** Where IPv6 has a default route but never answers,
+every new HTTPS connection to a dual-stack host (the LLM gateway, huggingface.co) waits
+about 75 s for the IPv6 connect to time out first, once per process. Set
+`ARTMIND_PREFER_IPV4=1` in `~/.artmind/config.env` to try IPv4 addresses first for every
+host (IPv6 stays as a fallback), or a comma-separated list of hosts
+(`ARTMIND_PREFER_IPV4=gateway.example.com,huggingface.co`) for those hosts and their
+subdomains only. Off by default. Check with
+`curl -6 -s -o /dev/null -m 15 -w '%{time_connect}\n' https://huggingface.co/`.
 
 **Page check after conversion.** docling can lose text from a pdf or pptx page
 without failing. Every conversion therefore compares each page with the file's own

@@ -494,6 +494,13 @@ def _builtin_text2sql(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _docling_models_online(monkeypatch):
+    """A docling run's environment must not depend on this machine's Hugging Face cache
+    (artmind/docling_models.py): offline mode off unless a test asks for it."""
+    monkeypatch.setenv("ARTMIND_DOCLING_OFFLINE", "off")
+
+
+@pytest.fixture(autouse=True)
 def _cypher_explain_check(monkeypatch):
     """Opt-in (`ARTMIND_TEST_CYPHER_VAULT=<vault>`, `just dev-test-cypher <vault>`): every query a test
     hands to a fake session (the recorders, `_NullSession`, a `MagicMock` session's `run`) is also

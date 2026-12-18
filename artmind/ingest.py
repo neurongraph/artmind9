@@ -82,6 +82,17 @@ IMAGE_EXTENSIONS = {
     ".gif",
 }
 
+# A standalone image is described by the image model (`ARTMIND_IMAGE_MODEL`),
+# never converted by docling: docling reads an image as a one-page scanned pdf
+# (layout model + OCR), and the description of its page render never reached
+# the body (spec docs/superpowers/specs/2026-12-17-image-conversion-study.md).
+STANDALONE_IMAGE_SUFFIXES = frozenset(IMAGE_EXTENSIONS) | frozenset({".webp"})
+
+# Legacy Word (.doc) is converted to .docx by LibreOffice (`soffice`), then
+# takes the .docx path. Without LibreOffice the file fails with a message
+# naming the fix.
+LEGACY_WORD_SUFFIXES = frozenset({".doc"})
+
 
 # What artmind can actually ingest. `ingest_file` routes every non-`.md` file
 # to docling, so without this an Obsidian vault's `.canvas` files (JSON) are
@@ -96,7 +107,7 @@ IMAGE_EXTENSIONS = {
 # missing from a hand-maintained copy of this list.
 from artmind.html_convert import HTML_SUFFIXES  # noqa: E402  (docling loads on call)
 
-DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"}) | HTML_SUFFIXES
+DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"}) | HTML_SUFFIXES | LEGACY_WORD_SUFFIXES
 from artmind.audio_convert import AUDIO_SUFFIXES  # noqa: E402  (stdlib-only module; docling loads on call)
 from artmind.vault import RELATIVE, vault_ref
 
@@ -105,7 +116,7 @@ SUPPORTED_SUFFIXES = (
     | DOCLING_SUFFIXES                  # document conversion
     | AUDIO_SUFFIXES                    # Whisper transcription (audio_convert)
     | frozenset(STRUCTURED_EXTENSIONS)  # the structured store
-    | frozenset(IMAGE_EXTENSIONS)       # images, when a folder of them is mapped
+    | STANDALONE_IMAGE_SUFFIXES         # images, described by the image model
 )
 
 # Directory names never walked, at any depth. `_Inbox` is a drafting area:
@@ -913,6 +924,23 @@ def _describe_images(
     return results
 
 
+#: docling's whole-page renders (`page_000001_<hash>.png`), written whenever the
+#: JSON is exported in referenced mode. The body never links them, so a
+#: description of one was made and thrown away: one wasted image call per pdf
+#: page. Page repair renders its own pages (`page_repair.render_page`).
+_PAGE_RENDER = re.compile(r"^page_\d+_[0-9a-f]+\.")
+
+
+def _describable_artifacts(artifacts_dir: Path) -> list[Path]:
+    """The images docling exported that the body can link: picture crops and
+    embedded images, never page renders."""
+    images = sorted(
+        f for f in artifacts_dir.iterdir()
+        if f.suffix.lower() in IMAGE_EXTENSIONS and not _PAGE_RENDER.match(f.name)
+    )
+    return images
+
+
 def _replace_image_ref(md_content: str, image_name: str, description: str) -> str:
     pattern = re.compile(r"!\[[^\]]*\]\([^)]*" + re.escape(image_name) + r"[^)]*\)")
     return pattern.sub(lambda _: description, md_content)
@@ -1384,6 +1412,91 @@ def _convert_html_in_process(dest_path: Path, md_file: Path, record: dict) -> tu
     return 0, "", ""
 
 
+#: Bumped when the body a standalone image becomes changes shape.
+IMAGE_CONVERT_VERSION = 1
+
+
+def _convert_image_direct(
+    dest_path: Path, md_file: Path, image_model: str, *, key: str, record: dict,
+    reuse_stored: bool = False,
+) -> tuple[str | None, dict]:
+    """A standalone image's body: its description by the image model, one call.
+
+    No docling, no OCR: the model reads the words in the picture itself
+    (`_DESCRIBE_PROMPTS` asks for every visible word, and a table as a markdown
+    table). The image is copied into the document's artifacts folder so the
+    description is stored beside it (`<image>_desc.md`) and reused on a
+    re-conversion like any other image. A failed description fails the file;
+    there is no OCR fallback."""
+    from artmind.docling_render import normalise_tables, strip_table_padding
+
+    record.update(
+        converter="image-model", image_convert_version=IMAGE_CONVERT_VERSION,
+        model=image_model, page_check="skipped", why="an image has no text layer",
+    )
+    logger.info("Describing image with the image model: {}", dest_path.name)
+    t0 = time.monotonic()
+    artifacts = _artifacts_dir(key)
+    artifacts.mkdir(parents=True, exist_ok=True)
+    image = artifacts / f"image{dest_path.suffix.lower()}"
+    if not image.exists() or image.read_bytes() != dest_path.read_bytes():
+        shutil.copyfile(dest_path, image)
+        image.with_name(image.name + "_desc.md").unlink(missing_ok=True)
+    description = _describe_images([image], image_model, reuse_stored=reuse_stored).get(image)
+    if not description or not description.strip():
+        logger.error("No description produced for image: {}", dest_path.name)
+        return None, {"status": "failed", "error": "Image description failed"}
+    body = normalise_tables(strip_table_padding(description.strip())) + "\n"
+    md_file.parent.mkdir(parents=True, exist_ok=True)
+    md_file.write_text(body, encoding="utf-8")
+    logger.info("Image described in {:.1f}s: {}", time.monotonic() - t0, dest_path.name)
+    return body, {"conversion": record}
+
+
+def _soffice() -> str | None:
+    """LibreOffice's command, looked up as docling and `vault doctor` do:
+    `DOCLING_LIBREOFFICE_CMD`, then PATH, then the macOS app."""
+    from artmind.vault_doctor import _MACOS_SOFFICE
+
+    return (
+        os.environ.get("DOCLING_LIBREOFFICE_CMD")
+        or shutil.which("soffice") or shutil.which("libreoffice")
+        or (_MACOS_SOFFICE if os.path.isfile(_MACOS_SOFFICE) else None)
+    )
+
+
+def _convert_doc_via_libreoffice(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
+    """A legacy Word .doc: LibreOffice converts it to .docx in a scratch
+    folder under `LOGS_DIR`, which then takes the .docx path
+    (`_convert_docx_in_process`: tracked changes, comments, tables). The .doc
+    itself is never changed."""
+    soffice = _soffice()
+    if not soffice:
+        return 1, "", (
+            "a .doc needs LibreOffice to convert: brew install --cask libreoffice "
+            "(or set DOCLING_LIBREOFFICE_CMD)"
+        )
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=LOGS_DIR) as work:
+        work_dir = Path(work)
+        # Its own profile, so a running LibreOffice (or a stale lock) does not
+        # make the headless conversion exit without writing anything.
+        profile = (work_dir / "profile").as_uri()
+        code, out, err = run_command(
+            [soffice, f"-env:UserInstallation={profile}", "--headless",
+             "--convert-to", "docx", "--outdir", str(work_dir), str(dest_path)],
+            timeout=300,
+        )
+        docx = work_dir / f"{dest_path.stem}.docx"
+        if code != 0 or not docx.exists():
+            return 1, out, err or f"LibreOffice did not convert {dest_path.name}"
+        code, out, err = _convert_docx_in_process(docx, md_file, record)
+    record["converted_from"] = "doc"
+    record["converter"] = "libreoffice+docx"
+    record["why"] = "a .doc has no pages"
+    return code, out, err
+
+
 def _convert_audio_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
     """`audio_convert.convert_audio` with `run_command`'s return shape; what it
     did (model, segments, quality flags) goes into `record`."""
@@ -1546,18 +1659,36 @@ def _convert_binary_via_docling(
     json_file = MARKDOWNS_DIR / f"{key}.json"
     record: dict = {"render_version": RENDER_VERSION}
 
+    suffix = dest_path.suffix.lower()
+    if suffix in STANDALONE_IMAGE_SUFFIXES:
+        return _convert_image_direct(
+            dest_path, md_file, image_model, key=key, record=record,
+            reuse_stored=reuse_image_descriptions,
+        )
+
     logger.info("Converting to markdown via docling: {}", dest_filename)
     t0 = time.monotonic()
-    if dest_path.suffix.lower() == ".docx":
+    if suffix in LEGACY_WORD_SUFFIXES:
+        returncode, stdout, stderr = _convert_doc_via_libreoffice(dest_path, md_file, record)
+    elif suffix == ".docx":
         returncode, stdout, stderr = _convert_docx_in_process(dest_path, md_file, record)
-    elif dest_path.suffix.lower() in HTML_SUFFIXES:
+    elif suffix in HTML_SUFFIXES:
         returncode, stdout, stderr = _convert_html_in_process(dest_path, md_file, record)
-    elif dest_path.suffix.lower() in AUDIO_SUFFIXES:
+    elif suffix in AUDIO_SUFFIXES:
         returncode, stdout, stderr = _convert_audio_in_process(dest_path, md_file, record)
     else:
         json_file.unlink(missing_ok=True)  # a stale one is not this conversion's
+        from artmind import docling_models
+
+        offline = docling_models.offline_env(load_env())
+        record["models_offline"] = bool(offline)
         with _docling_input_named(dest_path, key) as docling_input:
-            returncode, stdout, stderr = run_command(_docling_command(docling_input), cwd=PROJECT_ROOT)
+            if offline:
+                returncode, stdout, stderr = run_command(
+                    _docling_command(docling_input), cwd=PROJECT_ROOT, extra_env=offline,
+                )
+            else:
+                returncode, stdout, stderr = run_command(_docling_command(docling_input), cwd=PROJECT_ROOT)
     elapsed = time.monotonic() - t0
     if returncode != 0:
         combined = (stderr or "") + (stdout or "")
@@ -1577,7 +1708,7 @@ def _convert_binary_via_docling(
         logger.error("Expected markdown not created: {}", md_file)
         return None, {"status": "failed", "error": "Markdown file not created"}
 
-    if dest_path.suffix.lower() not in {".docx"} | HTML_SUFFIXES | AUDIO_SUFFIXES:
+    if suffix not in {".docx"} | LEGACY_WORD_SUFFIXES | HTML_SUFFIXES | AUDIO_SUFFIXES:
         _render_from_docling_json(dest_path, md_file, json_file, record)
     md_size_kb = md_file.stat().st_size / 1024
     logger.info(
@@ -1591,9 +1722,7 @@ def _convert_binary_via_docling(
         md_file.write_text(md_content, encoding="utf-8")
     artifacts_dir = _artifacts_dir(key)
     if artifacts_dir.exists():
-        images = sorted(
-            f for f in artifacts_dir.iterdir() if f.suffix.lower() in IMAGE_EXTENSIONS
-        )
+        images = _describable_artifacts(artifacts_dir)
         if images:
             logger.info("Found {} image(s) to describe in artifacts", len(images))
             descriptions = _describe_images(
@@ -2163,8 +2292,17 @@ def _ingest_binary_derived(
     # accepted tracked changes and tidy tables. A domain change alone re-uses
     # the stored markdown, whatever the source type.
     reconvert_docx = plan.source_unchanged and reextract and source.suffix.lower() == ".docx"
-    if reconvert_docx:
-        logger.info("{}: re-extraction of a .docx converts it again", source.name)
+    # A standalone image converted by docling (OCR text, before the image
+    # model path) is converted again on --reextract, so its body becomes the
+    # image model's description; one converted by the image model reuses its
+    # stored body like any other binary.
+    reconvert_image = (
+        plan.source_unchanged and reextract
+        and source.suffix.lower() in STANDALONE_IMAGE_SUFFIXES
+        and _stored_converter(registered_path) != "image-model"
+    )
+    if reconvert_docx or reconvert_image:
+        logger.info("{}: re-extraction of a {} converts it again", source.name, source.suffix.lower())
         file_result["reextract"] = True
     elif plan.source_unchanged and (reextract or plan.domain_changed) and registered_path.exists():
         reextracted = _reextract_converted_binary(
@@ -2577,6 +2715,17 @@ def _retire_replaced_document(plan: "BinaryPlan", domain: str) -> str | None:
                        "run `artmind docs retire` for it", doc_id, e)
         return None
     return doc_id
+
+
+def _stored_converter(registered_path: Path) -> str | None:
+    """The `converter` the last conversion of this document recorded in its
+    conversion sidecar, None when there is none (docling, or never converted)."""
+    try:
+        stored = json.loads((_chunks_dir(registered_path.stem) / CONVERSION_SIDECAR).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    conversion = stored.get("conversion") if isinstance(stored, dict) else None
+    return conversion.get("converter") if isinstance(conversion, dict) else None
 
 
 def _reextract_converted_binary(

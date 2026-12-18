@@ -200,6 +200,28 @@ def check_libreoffice() -> Check:
                  fix="brew install --cask libreoffice  (or set DOCLING_LIBREOFFICE_CMD)")
 
 
+def check_docling_models() -> Check:
+    """Are docling's pdf layout and table models in the local Hugging Face cache?
+    Then pdf conversion runs offline (`artmind.docling_models`); otherwise the
+    first conversion downloads them and each one asks the hub first. Never
+    downloads, never touches the network."""
+    name = "docling models (pdf)"
+    try:
+        from artmind import docling_models
+
+        models = docling_models.pipeline_models()
+        if not models:
+            return Check(name, WARN, "docling is not installed or its model names are unreadable; "
+                         "pdf conversion asks the Hugging Face hub on every run")
+        if docling_models.models_cached():
+            return Check(name, OK, "cached: " + ", ".join(r for r, _ in models) + " (pdf conversion runs offline)")
+        return Check(name, WARN, "not all cached: " + ", ".join(r for r, _ in models)
+                     + "; the first pdf conversion downloads them, and until then each one asks the hub",
+                     fix="convert one pdf with network access (artmind ingest sync <file.pdf>)")
+    except Exception as exc:  # noqa: BLE001 - a doctor row never fails the run
+        return Check(name, WARN, f"could not check: {exc}")
+
+
 def check_ffmpeg() -> Check:
     """Whisper (mlx-whisper, openai-whisper) decodes audio by running `ffmpeg`, so
     a recording (.m4a, .mp3, ...) cannot be transcribed without it. A warning, not
@@ -366,6 +388,7 @@ def run(vault_dir: Path) -> dict:
         check_deprecated_push(vault_dir),
         check_other_sync(vault_dir),
         check_libreoffice(),
+        check_docling_models(),
         check_ffmpeg(),
         check_vocabulary(),
         check_narrator(vault_dir),

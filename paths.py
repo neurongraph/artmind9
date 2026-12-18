@@ -154,6 +154,14 @@ CONFIG_ENV_VALUES: "dict[str, str]" = {
     k: v for k, v in os.environ.items() if k not in _REAL_ENV_KEYS
 }
 
+# `ARTMIND_PREFER_IPV4` (artmind/net_prefs.py): applied once the config files
+# are in os.environ, so every artmind process (CLI, worker, serve, web UIs)
+# takes it from config.env. Off unless set.
+if os.environ.get("ARTMIND_PREFER_IPV4"):
+    from artmind.net_prefs import apply as _apply_ipv4_preference
+
+    _apply_ipv4_preference()
+
 
 def config_keys_marker(exclude: "Iterable[str]" = ()) -> "dict[str, str]":
     """The variable telling an artmind child which inherited keys are config-file

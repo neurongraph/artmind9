@@ -22,7 +22,7 @@ What decides the path for a file is **what the file is to you**:
 
 | | Path 1: note | Path 2: binary as the record | Path 3: binary to note |
 |---|---|---|---|
-| Source | `.md` in a mapped folder | pdf, pptx, docx, html, image, audio in a mapped folder | same file types, in a mapped folder whose binding says `output: note` |
+| Source | `.md` in a mapped folder | pdf, pptx, docx, doc, html, image, audio in a mapped folder | same file types, in a mapped folder whose binding says `output: note` |
 | What becomes the document | the note itself | converted (and optionally repaired) text in `.artmind` | a new note artmind writes into the vault |
 | Who may edit the text | you | nobody (re-derived from the source) | you, after artmind writes it |
 | Recipe allowed to | (no recipe) | repair only: names, broken lines, page furniture | clean up and restructure |
@@ -52,8 +52,9 @@ keeps no derived copy of it.
 
 ## Path 2: a binary that is the record
 
-The binary is converted (docling for pdf, pptx, docx, html and images; docling's Whisper for
-audio). Unbound, the converted text is the document as it is. Bound to a recipe in the
+The binary is converted (docling for pdf, pptx, docx and html; LibreOffice then the docx path
+for a legacy `.doc`; the image model, never docling, for a standalone image; docling's
+Whisper for audio). Unbound, the converted text is the document as it is. Bound to a recipe in the
 domain schema (`preprocess: {pdf: contract-cleanup}`), the recipe repairs it first, and the
 converter's own output is kept as `raw.md`.
 

@@ -67,6 +67,12 @@
         "fix": null
       },
       {
+        "name": "docling models (pdf)",
+        "status": "ok",
+        "detail": "cached: docling-project/docling-layout-heron, docling-project/docling-models (pdf conversion runs offline)",
+        "fix": null
+      },
+      {
         "name": "ffmpeg (audio transcription)",
         "status": "ok",
         "detail": "found: ffmpeg",

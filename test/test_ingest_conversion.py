@@ -91,7 +91,9 @@ def test_the_body_is_rendered_from_the_json_with_tidy_tables(ingest_env, monkeyp
 
     assert "| Name | Value |\n| - | - |\n| alpha | one |" in body
     assert "docling's own markdown" not in body
-    assert err["conversion"] == {"render_version": docling_render.RENDER_VERSION, "page_check": "off"}
+    assert err["conversion"] == {
+        "render_version": docling_render.RENDER_VERSION, "page_check": "off", "models_offline": False,
+    }
     assert not (ing.MARKDOWNS_DIR / "deck.json").exists()
 
 
