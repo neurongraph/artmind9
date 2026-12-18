@@ -120,3 +120,19 @@ def test_extraction_reads_the_same_spliced_body(nvault):
 
     body = ing._note_extraction_body(note, "general")
     assert ing._chunk_cache_matches(Path(r["chunks_dir"]), body, 6000)
+
+
+def test_sync_reports_image_counts(nvault, monkeypatch):
+    from click.testing import CliRunner
+
+    from artmind.cli import cli
+
+    vault, _ = nvault
+    (vault / ".artmind" / "vault.yaml").write_text('ingest:\n  mappings:\n    - path: "notes/*.md"\n      domain: general\n')
+    monkeypatch.setattr("artmind.cli._get_available_domains", lambda: ["general"])
+    _note(vault, "n.md", "![[pic.png]]\n\n![[gone.png]]\n")
+
+    out = CliRunner().invoke(cli, ["ingest", "sync", str(vault), "--compact"])
+    assert out.exit_code == 0, out.output
+    payload = json.loads(out.stdout)
+    assert payload["images"] == {"embeds": 2, "described": 1, "cached": 0, "failed": 0, "unresolved": 1}
