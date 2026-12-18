@@ -868,3 +868,26 @@ def test_restore_refuses_when_another_file_holds_the_recording_path(env, monkeyp
     with pytest.raises(archive.ArchiveCollision):
         archive.restore_from_archive("doc-3")
     assert not note.exists()  # nothing restored
+
+
+def test_restore_registers_a_note_with_the_image_aware_hash(env, monkeypatch):
+    import paths
+    from PIL import Image
+
+    vault, archive_root, kg_dir, originals = env
+    monkeypatch.setattr(paths, "ARTMIND_VAULT_DIR", vault)
+    monkeypatch.setenv("ARTMIND_IMAGE_MODEL", "vision")
+    monkeypatch.setattr("artmind.note_view._switch_on", lambda domain: True)
+    (vault / "notes").mkdir(exist_ok=True)
+    Image.new("RGB", (4, 4), "red").save(vault / "notes" / "pic.png")
+    _seed_bundle(archive_root, "doc-1", body="![[pic.png]]\n")
+    monkeypatch.setattr(archive, "_document_info", lambda doc_id: {})
+    monkeypatch.setattr("artmind.ingest.commit_to_graph", lambda *a, **k: True)
+    monkeypatch.setattr("artmind.lifecycle.retire_document", lambda doc_id, domain=None: {})
+    seen = {}
+    monkeypatch.setattr("artmind.ingest._register_document",
+                        lambda domain, path, id, content_sha256=None: seen.update(sha=content_sha256))
+    archive.restore_from_archive("doc-1")
+    from artmind.document_identity import compute_content_sha256
+
+    assert seen["sha"] and seen["sha"] != compute_content_sha256("![[pic.png]]\n")

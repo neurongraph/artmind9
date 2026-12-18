@@ -41,7 +41,7 @@ def test_an_html_page_becomes_markdown_with_its_headings_lists_and_tables(tmp_pa
     # every table is its own block
     assert "\n\n| Name | Value |" in body and "| alpha | one |\n\n" in body
     assert "var x" not in body
-    assert record == {}
+    assert record == {"images_loaded": 0}
 
 
 def test_a_page_that_is_not_utf8_still_converts(tmp_path):

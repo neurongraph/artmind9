@@ -101,11 +101,16 @@ def plan_file(
         eff = plan.effective_domain
         extra = {"artmind_id": plan.resolution.artmind_id}
         if plan.tier == "content":
-            chunks = len(ingest._split_markdown(plan.body, chunk_size))
+            view = plan.view
+            images = len(view.uncached) if view is not None else 0
+            chunks = len(ingest._split_markdown(view.extraction_body() if view else plan.body, chunk_size))
             body_changed = plan.version.tier == "content"
-            reason = "new" if plan.is_new else "changed" if body_changed else "domain_change" if plan.domain_changed else "reextract"
+            reason = ("new" if plan.is_new else "changed" if body_changed
+                      else "domain_change" if plan.domain_changed
+                      else "images_retry" if plan.images_retry else "reextract")
             return _entry(f, root, "note", "content", eff, reason=reason, chunks=chunks,
-                          llm_calls=llm_calls(chunks, schema=load_schema(eff)), **extra)
+                          llm_calls=llm_calls(chunks, schema=load_schema(eff)) + images,
+                          **({"images": images} if images else {}), **extra)
         moved = plan.resolution.verdict != "reingest"
         tier = "metadata" if plan.stamp or moved else "unchanged"
         return _entry(f, root, "note", tier, eff, **extra)
@@ -184,13 +189,17 @@ def effect_for(plan: dict, *, model: str, stage_only: bool, reextract: bool):
     content = by_tier["content"]
     tables = [p for p in content if p["kind"] == "table"]
     documents = [p for p in content if p["kind"] != "table"]
-    redone = [p for p in documents if p["reason"] in ("reextract", "domain_change")]
+    redone = [p for p in documents if p["reason"] in ("reextract", "domain_change", "images_retry")]
     fresh = [p for p in documents if p not in redone]
     calls = sum(p["llm_calls"] for p in content)
     changes = []
     for kind, group in (("document_ingest", fresh), ("document_reextract", redone), ("table_change", tables)):
         if group:
             changes.append(Change(kind, len(group), [p["path"] for p in group]))
+    images = sum(p.get("images", 0) for p in content)
+    if images:
+        changes.append(Change("image_description", images,
+                              [p["path"] for p in content if p.get("images")]))
     estimated = any(p["estimated"] for p in content)
     domains = sorted({p["domain"] for p in content if p["domain"]})
     prepared = sum(p.get("preprocess_calls", 0) for p in content)
@@ -199,7 +208,8 @@ def effect_for(plan: dict, *, model: str, stage_only: bool, reextract: bool):
         f"{len(by_tier['metadata'])} metadata-only, {len(by_tier['unchanged'])} unchanged; "
         f"about {calls} LLM call(s){' (estimated)' if estimated else ''}"
         f"{'; staged only, no graph write' if stage_only else ''}"
-        f"{f'; {prepared} preprocess call(s) send converted text to the configured provider' if prepared else ''}."
+        f"{f'; {prepared} preprocess call(s) send converted text to the configured provider' if prepared else ''}"
+        f"{f'; {images} image description(s) send images to the image model' if images else ''}."
     )
     return Effect(
         summary=summary,

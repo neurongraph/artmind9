@@ -215,7 +215,7 @@ def test_images_on_describes_image_files_once_each_cached(tmp_path, llm, images)
 def test_html_is_described_from_its_text_and_never_calls_the_image_model(tmp_path, llm, images, monkeypatch):
     called = {}
 
-    def fake_html(source, md):
+    def fake_html(source, md, **kwargs):
         called["html"] = source.name
         md.write_text("Supplier terms page ![logo](x_artifacts/logo.png)")
         (md.parent / f"{md.stem}_artifacts").mkdir()

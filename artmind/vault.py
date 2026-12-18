@@ -401,7 +401,7 @@ def note_scratch_dir(vault_dir: Path | str | None) -> Path | None:
 # the vault; everything below is the short list of exceptions, and each is a
 # secret, a churning binary, or machine-local state.
 GITIGNORE_BLOCK = """\
-# ── artmind (v7) ──────────────────────────────────────────────────────────────
+# ── artmind (v8) ──────────────────────────────────────────────────────────────
 # .artmind/ belongs to artmind and is versioned with your vault, so a clone
 # reproduces the graph without paying for extraction again. These are the
 # exceptions, and each is a secret, a churning binary, or machine-local state.
@@ -438,6 +438,9 @@ GITIGNORE_BLOCK = """\
 .artmind/data/embedding_cache.sqlite
 .artmind/data/embedding_cache.sqlite-shm
 .artmind/data/embedding_cache.sqlite-wal
+# Image descriptions (artmind/image_descriptions.py), keyed by image content:
+# private, machine-local, rebuildable by describing again.
+.artmind/data/image_descriptions/
 
 # Snapshots: large, opaque, and already a complete copy of what git versions.
 # By extension rather than path, so one dropped anywhere stays out of both git

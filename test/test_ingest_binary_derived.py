@@ -440,7 +440,8 @@ def test_image_descriptions_are_reused_only_when_asked(ingest_env, monkeypatch):
     reused, _ = ing._convert_binary_via_docling(
         _paper(), "m", key="paper", reuse_image_descriptions=True,
     )
-    fresh, _ = ing._convert_binary_via_docling(_paper(), "m", key="paper")
+    # another model: the content cache (image_descriptions) answers the same model
+    fresh, _ = ing._convert_binary_via_docling(_paper(), "m2", key="paper")
 
     assert described == [image, image], "no model call when the stored description is reused"
     assert first == fresh == "Intro.\n\nA red square."
@@ -472,7 +473,7 @@ def test_reextract_of_an_unchanged_docx_converts_it_again_reusing_image_descript
 
     r2 = ing.ingest_file(source, "gemma4:e4b", "general", chunk_size=6000, reextract=True)
 
-    assert seen == [{"key": _derived(source).stem, "reuse_image_descriptions": True}]
+    assert seen == [{"key": _derived(source).stem, "reuse_image_descriptions": True, "describe_images": True}]
     assert r2["status"] == "ok" and r2["reextract"] is True
     assert r2["artmind_id"] == r1["artmind_id"]
     assert r2["version"] == r1["version"] + 1
@@ -503,7 +504,7 @@ def test_an_ordinary_conversion_does_not_reuse_image_descriptions(ingest_env, mo
 
     ing.ingest_file(source, "gemma4:e4b", "general", chunk_size=6000)
 
-    assert seen == [{"key": _derived(source).stem, "reuse_image_descriptions": False}]
+    assert seen == [{"key": _derived(source).stem, "reuse_image_descriptions": False, "describe_images": True}]
 
 
 def test_a_table_inside_an_image_description_is_laid_out_as_a_table(ingest_env, monkeypatch):

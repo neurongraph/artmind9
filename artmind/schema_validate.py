@@ -116,6 +116,23 @@ def domain_graph_extraction(domain: str) -> bool:
     return graph_extraction_enabled(schema if isinstance(schema, dict) else {})
 
 
+def describe_note_images(schema: dict | None) -> bool:
+    """False only for a schema that says `describe_note_images: false`: images embedded in its
+    notes and html pages are then left as written (spec 2026-12-18 §3). The one reader of the key."""
+    return (schema or {}).get("describe_note_images", True) is not False
+
+
+def domain_describe_note_images(domain: str) -> bool:
+    """`describe_note_images` for `domain`'s own schema file. A dotted child does not inherit it;
+    a missing or unreadable schema describes."""
+    path = Path(DOMAIN_SCHEMAS_DIR) / f"{domain}_schema.yaml"
+    try:
+        schema = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return True
+    return describe_note_images(schema if isinstance(schema, dict) else {})
+
+
 _NARRATOR_KEYS = ("entity_class", "guidance")
 
 
@@ -376,6 +393,9 @@ def _validate_schema_checks(schema: dict, meta: dict, schema_name: str = "") -> 
 
     if "graph_extraction" in schema and not isinstance(schema["graph_extraction"], bool):
         errors.append(f"{label}.graph_extraction: must be true or false, not {schema['graph_extraction']!r}")
+    if "describe_note_images" in schema and not isinstance(schema["describe_note_images"], bool):
+        errors.append(f"{label}.describe_note_images: must be true or false, "
+                      f"not {schema['describe_note_images']!r}")
     if "extraction" in schema:
         mode = schema["extraction"]
         if mode == "open":

@@ -205,7 +205,7 @@ def _convert(source: Path, out_dir: Path, *, images: bool) -> Path:
     if suffix in HTML_SUFFIXES:
         from artmind.html_convert import convert_html
 
-        convert_html(source, md)   # never fetches or exports an image
+        convert_html(source, md, images=False)   # never fetches or exports an image
         return md
     return _docling_cli(source, out_dir, images=images)
 

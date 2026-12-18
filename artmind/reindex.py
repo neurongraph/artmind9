@@ -29,7 +29,7 @@ from pathlib import Path
 from loguru import logger
 
 from artmind.db import _get_db
-from artmind.document_identity import canonical_path, compute_content_sha256, document_key, is_plain_folder_name
+from artmind.document_identity import canonical_path, document_key, is_plain_folder_name
 from paths import ARTMIND_VAULT_DIR, MARKDOWNS_DIR
 
 _ACCEPTED_LIMITATION_NOTE = (
@@ -82,6 +82,8 @@ def reindex() -> dict:
     now = datetime.now().isoformat()
 
     conn = _get_db()
+    from artmind.note_view import note_view
+
     try:
         conn.execute("DELETE FROM documents WHERE artmind_id IS NOT NULL")
         for path in (*_iter_vault_markdown(ARTMIND_VAULT_DIR), *_iter_converted_markdown(ARTMIND_VAULT_DIR)):
@@ -102,7 +104,7 @@ def reindex() -> dict:
             domain = domain if isinstance(domain, str) else ""
             safe_domain = domain if is_plain_folder_name(domain) else None
             staged = staged_document(safe_domain, [path.stem, document_key(canonical_path(path))], artmind_id)
-            content_sha256 = ingest_baseline(staged, meta)["_content_sha256"] or compute_content_sha256(body)
+            content_sha256 = ingest_baseline(staged, meta)["_content_sha256"] or note_view(body, path, safe_domain).content_sha256
             conn.execute(
                 """
                 INSERT INTO documents (artmind_id, domain, path, content_sha256, last_ingested_at)

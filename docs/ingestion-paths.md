@@ -48,7 +48,8 @@ A markdown file in a mapped folder is ingested from the file itself.
 
 Identity is `_artmind_id`, so renaming or moving the note keeps its history. Editing the body
 makes a new version. No recipe ever runs on a note: it is your file under git, and artmind
-keeps no derived copy of it.
+keeps no derived copy of it. Images embedded in the note are described into the indexed text,
+and the note itself is never rewritten.
 
 ## Path 2: a binary that is the record
 

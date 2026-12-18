@@ -37,7 +37,7 @@ from loguru import logger
 
 from artmind import vault_git
 from artmind.db import _get_db
-from artmind.document_identity import canonical_path, compute_content_sha256, resolve_canonical_path
+from artmind.document_identity import canonical_path, resolve_canonical_path
 from artmind.graph_query import neo4j_session, read_session
 from artmind.lifecycle import resolve_document_id
 from paths import ARTMIND_ARCHIVE_DIR, ARTMIND_VAULT_DIR, KG_DIR, ORIGINALS_DIR
@@ -610,9 +610,11 @@ def restore_from_archive(
 
         _, restored_body = _pmf(target_path.read_text(encoding="utf-8"))
         from artmind.ingest import _register_document
+        from artmind.note_view import note_view
 
         _register_document(
-            domain, target_path, restore_id, content_sha256=compute_content_sha256(restored_body)
+            domain, target_path, restore_id,
+            content_sha256=note_view(restored_body, target_path, domain).content_sha256,
         )
 
     logger.info(

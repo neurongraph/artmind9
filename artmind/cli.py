@@ -1300,6 +1300,7 @@ def ingest_sync(
     deferred_domains: set[str] = set()
     committed_domains: set[str] = set()  # committed with their own incremental rebuild
     proposed_by_domain: dict[str, int] = {}  # linking domains this run staged names for
+    image_totals: dict[str, int] = {}  # counts only, from notes with embedded images
     for f in files:
         try:
             if is_structured_source(f):
@@ -1335,6 +1336,9 @@ def ingest_sync(
                 f, image_model, _mapped_domain(f) or domain, chunk_size=chunk_size,
                 set_domain=set_domain, fork=fork, adopt=adopt, reextract=reextract,
             )
+            for k, v in (result.get("images") or {}).items():
+                if isinstance(v, int):
+                    image_totals[k] = image_totals.get(k, 0) + v
             if result.get("status") == "ok":
                 # artmind never commits (spec 2026-09-26, D1): the frontmatter
                 # write stays on disk for Obsidian Git to commit.
@@ -1408,6 +1412,7 @@ def ingest_sync(
         "projection_rebuilt": sorted(deferred_domains), "effect": effect.to_json(),
         "warnings": promote_warnings,
         **({"vocabulary": vocabulary_report} if vocabulary_report else {}),
+        **({"images": image_totals} if image_totals.get("embeds") else {}),
         **({"next": vocabulary_next} if vocabulary_next else {}),
     }, compact)
 

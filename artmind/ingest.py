@@ -457,8 +457,13 @@ def _build_file_result_from_db(document_name: str, domain: str | None) -> dict |
             staged = found[1] if found else {}
             if found:
                 result["baseline_folder"] = str(found[0])
-            decision = decide_version(body, ingest_baseline(staged, meta))
+            from artmind.note_view import note_view
+
+            view = note_view(body, registered_path, meta.get("_domain") or domain)
+            decision = decide_version(body, ingest_baseline(staged, meta), view.content_sha256)
             version = decision.version
+            if _is_vault_native_markdown(registered_path):
+                result["sha256"] = _note_extraction_sha(registered_path, view, view.extraction_body())
             # Which source this is a version of. A note's is itself, where it
             # is now. A conversion's is its binary -- never the derived
             # markdown the registry points at: what its own conversion
@@ -903,7 +908,9 @@ def _describe_images(
     def describe_one(idx: int, image: Path) -> str | None:
         logger.info("Image [{}/{}]: {}", idx, total, image.name)
         try:
-            description = _describe_image(image, image_model)
+            from artmind import image_descriptions
+
+            description = image_descriptions.describe(image, image_model)
             if description:
                 image.with_name(image.name + "_desc.md").write_text(description, encoding="utf-8")
             return description
@@ -1109,6 +1116,8 @@ class NotePlan:
     baseline: dict
     version: VersionDecision
     reextract: bool = False
+    view: "object | None" = None  # note_view.NoteView of `body`
+    images_retry: bool = False  # the last extraction left images undescribed (`images_failed`)
 
     @property
     def tier(self) -> str:
@@ -1118,7 +1127,7 @@ class NotePlan:
         the body is unchanged but the schema it is read under may not be.
         Neither bumps the version -- `version` is still `decide_version`'s,
         which only counts a changed body."""
-        return "content" if self.domain_changed or self.reextract else self.version.tier
+        return "content" if self.domain_changed or self.reextract or self.images_retry else self.version.tier
 
     @property
     def is_new(self) -> bool:
@@ -1199,6 +1208,9 @@ def plan_vault_native(
         if found:
             staged_folder, staged = found
     baseline = ingest_baseline(staged, existing_meta)
+    from artmind.note_view import note_view
+
+    view = note_view(body, source, effective_domain)
     return NotePlan(
         existing_meta=existing_meta,
         body=body,
@@ -1210,8 +1222,10 @@ def plan_vault_native(
         staged_folder=staged_folder,
         staged=staged,
         baseline=baseline,
-        version=decide_version(body, baseline),
+        version=decide_version(body, baseline, view.content_sha256),
         reextract=reextract,
+        view=view,
+        images_retry=bool((staged or {}).get("images_failed")) and view.model is not None,
     )
 
 
@@ -1272,6 +1286,16 @@ def _ingest_vault_native(
     version_decision = plan.version
     tier = plan.tier
     body = plan.body
+    if (
+        tier == "content" and plan.images_retry and plan.version.tier != "content"
+        and not plan.domain_changed and not plan.reextract and plan.view is not None
+    ):
+        # Content only because the last run left images undescribed: ask again (one call per
+        # image, cached on success), and extract again only if one of them now has a description.
+        _, retry_stats = plan.view.describe()
+        still_failed = set(retry_stats.get("failed_shas", []))
+        if set((plan.staged or {}).get("images_failed") or []) <= still_failed:
+            tier = "metadata_only"
 
     ingested_at = datetime.now(_datetime.timezone.utc).isoformat()
 
@@ -1355,6 +1379,16 @@ def _ingest_vault_native(
         )
         return file_result
 
+    if plan.view is not None and plan.view.images:
+        body, image_stats = plan.view.describe()
+        failed = image_stats.pop("failed_shas", [])
+        file_result["images"] = image_stats
+        if failed:
+            file_result["provenance"]["images_failed"] = failed
+        # The chunk cache and its status rows are keyed by this: it must move with the images.
+        file_result["sha256"] = _note_extraction_sha(source, plan.view, body)
+    elif plan.view is not None and plan.view.resolved:
+        file_result["images"] = plan.view.describe()[1]
     chunks = _split_markdown(body, chunk_size)
     chunks_dir = _chunks_dir(_chunks_key(effective_domain, source, resolution.artmind_id))
     _persist_chunks(chunks, chunks_dir, body=body)
@@ -1398,13 +1432,15 @@ def _convert_docx_in_process(dest_path: Path, md_file: Path, record: dict) -> tu
     return 0, "", ""
 
 
-def _convert_html_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
+def _convert_html_in_process(
+    dest_path: Path, md_file: Path, record: dict, *, images: bool = True,
+) -> tuple[int, str, str]:
     """`html_convert.convert_html` with `run_command`'s return shape, so a
     failure is reported as a failed docling run."""
     from artmind.html_convert import convert_html
 
     try:
-        record.update(convert_html(dest_path, md_file) or {})
+        record.update(convert_html(dest_path, md_file, images=images) or {})
     except Exception as exc:
         return 1, "", f"{type(exc).__name__}: {exc}"
     record["page_check"] = "skipped"
@@ -1623,6 +1659,7 @@ def _docling_input_named(dest_path: Path, key: str):
 
 def _convert_binary_via_docling(
     dest_path: Path, image_model: str, *, key: str, reuse_image_descriptions: bool = False,
+    describe_images: bool = True,
 ) -> tuple[str | None, dict]:
     """Run docling on `dest_path` (already copied into `documents/originals/`),
     describe any extracted images, and return the resulting markdown body.
@@ -1673,7 +1710,9 @@ def _convert_binary_via_docling(
     elif suffix == ".docx":
         returncode, stdout, stderr = _convert_docx_in_process(dest_path, md_file, record)
     elif suffix in HTML_SUFFIXES:
-        returncode, stdout, stderr = _convert_html_in_process(dest_path, md_file, record)
+        returncode, stdout, stderr = _convert_html_in_process(
+            dest_path, md_file, record, images=describe_images,
+        )
     elif suffix in AUDIO_SUFFIXES:
         returncode, stdout, stderr = _convert_audio_in_process(dest_path, md_file, record)
     else:
@@ -2337,9 +2376,12 @@ def _ingest_binary_derived(
     # forking a second document. Overwritten by the conversion record below.
     key = registered_path.stem
     _claim_binary_key(key, source_sha256, source, orig_registry_path)
+    from artmind.schema_validate import domain_describe_note_images
+
     body, err = _convert_binary_via_docling(
         dest_path, image_model, key=key,
         reuse_image_descriptions=bool(file_result.get("reextract")),
+        describe_images=domain_describe_note_images(effective_domain),
     )
     if body is None:
         file_result.update(err)
@@ -2649,7 +2691,12 @@ def _ingest_binary_to_note(
             return _done("skipped", error=f"{source.name}: {why}; ingest it again")
     else:
         _claim_binary_key(key, plan.source_sha256, source, orig_registry_path)
-        raw, err = _convert_binary_via_docling(dest_path, image_model, key=key)
+        from artmind.schema_validate import domain_describe_note_images
+
+        raw, err = _convert_binary_via_docling(
+            dest_path, image_model, key=key,
+            describe_images=domain_describe_note_images(effective_domain),
+        )
         if raw is None:
             file_result.update(err)
             return file_result
@@ -3001,6 +3048,28 @@ def _persist_chunks(chunks: list[dict], chunks_dir: Path, body: str | None = Non
     (chunks_dir / "chunks_meta.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+
+def _note_extraction_sha(source: Path, view, body: str) -> str:
+    """The key of `extract_kg`'s chunk cache and `kg_chunk_status` rows for a vault note. A note with
+    no resolved image: its file hash. Otherwise the file hash, the view's hash (the images) and the
+    extraction body's hash, so a changed or newly described image starts a fresh extraction."""
+    file_sha = _compute_sha256(source)
+    if view is None or not view.images:
+        return file_sha
+    body_sha = sha256(body.encode("utf-8")).hexdigest()
+    return sha256(f"{file_sha}:{view.content_sha256}:{body_sha}".encode("utf-8")).hexdigest()
+
+
+def _note_extraction_body(md_file: Path, domain: str | None) -> str:
+    """The body extraction reads for `md_file`: a vault note's body with its embedded images'
+    cached descriptions spliced in (`note_view`), else the plain body. Never calls a model."""
+    _, body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
+    if not _is_vault_native_markdown(md_file):
+        return body
+    from artmind.note_view import note_view
+
+    return note_view(body, md_file, domain).extraction_body()
 
 
 def _chunk_cache_matches(chunks_dir: Path, body: str, chunk_size: int) -> bool:
@@ -3993,7 +4062,7 @@ def ingest_to_kg(
         if not md_file.exists():
             logger.error("Markdown not found: {}", md_file)
             return False
-        _, body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
+        body = _note_extraction_body(md_file, domain)
         chunks = _split_markdown(body, chunk_size)
         chunks_dir = _chunks_dir(_chunks_key(domain, registered_path, file_result.get("artmind_id") or ""))
         _persist_chunks(chunks, chunks_dir, body=body)
@@ -4916,7 +4985,7 @@ def extract_kg(
 
     current_body = None
     if md_file.exists():
-        _, current_body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
+        current_body = _note_extraction_body(md_file, domain)
         size = chunk_size or int(load_env().get("ARTMIND_KG_CHUNK_SIZE", "6000"))
         if not _chunk_cache_matches(chunks_dir, current_body, size):
             logger.warning(

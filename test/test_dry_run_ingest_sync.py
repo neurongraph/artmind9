@@ -218,3 +218,26 @@ def test_a_chunks_only_domain_estimates_summaries_only(pvault, monkeypatch):
     assert ingest_plan.llm_calls(4, schema={"graph_extraction": False}) == 5
     assert ingest_plan.llm_calls(4, schema={"document_context": False}) == 12 + 5
     assert ingest_plan.llm_calls(4, schema={}) == 12 + 5 + 1
+
+
+def test_uncached_note_images_are_counted_and_cached_ones_are_not(pvault, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setenv("ARTMIND_IMAGE_MODEL", "vision")
+    monkeypatch.setattr("artmind.note_view._switch_on", lambda domain: True)
+    monkeypatch.setattr(ing, "_describe_image", lambda *a: pytest.fail("a dry run makes no call"))
+    (pvault / "notes").mkdir(exist_ok=True)
+    Image.new("RGB", (4, 4), "red").save(pvault / "notes" / "a.png")
+    Image.new("RGB", (4, 4), "blue").save(pvault / "notes" / "b.png")
+    _write(pvault, "notes/pics.md", "![[a.png]] ![[b.png]] ![[a.png]]\n")
+    from artmind import image_descriptions as idesc
+
+    idesc._store(idesc.image_sha(pvault / "notes" / "b.png"), "vision", "cached")
+
+    out = _dry(pvault)
+
+    entry = _by_path(out)["notes/pics.md"]
+    assert entry["images"] == 1
+    assert entry["llm_calls"] == 4 + 1, "one chunk (three steps + a summary) + one uncached image"
+    kinds = {c["kind"]: c["count"] for c in out["effect"]["changes"]}
+    assert kinds["image_description"] == 1
