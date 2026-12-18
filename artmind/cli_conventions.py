@@ -360,6 +360,7 @@ EFFECT_KINDS = frozenset({
     "validity_closed", "validity_reopened", "data_migration",
     "objects_reclassified", "entity_rekey", "same_as_groups", "sameas_proposals_closed", "curation_records",
     "preprocess_save", "preprocess_delete", "name_correction", "name_rejection", "document_reprepare",
+    "image_description",
     "vocabulary_entry", "vocabulary_proposal", "staged_observation", "staged_document",
     "same_as_link", "same_as_unlink", "same_as_proposal", "benchmark_run",
     "carry_over_documents", "carry_over_config", "carry_over_schemas", "carry_over_tables",
