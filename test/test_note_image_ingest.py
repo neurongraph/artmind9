@@ -157,3 +157,28 @@ def test_the_extraction_key_moves_with_the_images_and_matches_the_retry_path(nva
     assert r2["sha256"] != r1["sha256"]
     rebuilt = ing._build_file_result_from_db("n.md", "general")
     assert rebuilt["sha256"] == r2["sha256"]
+
+
+def test_a_permanently_failing_image_is_not_re_extracted_on_every_sync(nvault, monkeypatch):
+    vault, calls = nvault
+    monkeypatch.setattr(ing, "_describe_image", lambda image, model: calls.append(image.name) or None)
+    note = _note(vault, "n.md", "![[pic.png]]\n")
+    r1 = ing.ingest_file(note, "vision", "general")
+    assert r1["provenance"]["images_failed"]
+    stage_as_extracted(ing.KG_DIR, r1)
+    calls.clear()
+    r2 = ing.ingest_file(note, "vision", "general")
+    assert r2["tier"] == "metadata_only" and calls == ["pic.png"]
+    folder = next(ing.KG_DIR.glob("general/*/document.json"))
+    assert json.loads(folder.read_text()).get("images_failed"), "still recorded for the next try"
+
+
+def test_no_model_means_no_images_retry(nvault, monkeypatch):
+    vault, calls = nvault
+    monkeypatch.setattr(ing, "_describe_image", lambda image, model: None)
+    note = _note(vault, "n.md", "![[pic.png]]\n")
+    stage_as_extracted(ing.KG_DIR, ing.ingest_file(note, "vision", "general"))
+    monkeypatch.delenv("ARTMIND_IMAGE_MODEL")
+    monkeypatch.setattr("artmind.note_view._model", lambda: None)
+    plan = ing.plan_vault_native(note, domain="general", set_domain=None, fork=False, adopt=False)
+    assert plan.images_retry is False and plan.tier == "metadata_only"

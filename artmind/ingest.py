@@ -1225,7 +1225,7 @@ def plan_vault_native(
         version=decide_version(body, baseline, view.content_sha256),
         reextract=reextract,
         view=view,
-        images_retry=bool((staged or {}).get("images_failed")),
+        images_retry=bool((staged or {}).get("images_failed")) and view.model is not None,
     )
 
 
@@ -1286,6 +1286,16 @@ def _ingest_vault_native(
     version_decision = plan.version
     tier = plan.tier
     body = plan.body
+    if (
+        tier == "content" and plan.images_retry and plan.version.tier != "content"
+        and not plan.domain_changed and not plan.reextract and plan.view is not None
+    ):
+        # Content only because the last run left images undescribed: ask again (one call per
+        # image, cached on success), and extract again only if one of them now has a description.
+        _, retry_stats = plan.view.describe()
+        still_failed = set(retry_stats.get("failed_shas", []))
+        if set((plan.staged or {}).get("images_failed") or []) <= still_failed:
+            tier = "metadata_only"
 
     ingested_at = datetime.now(_datetime.timezone.utc).isoformat()
 
