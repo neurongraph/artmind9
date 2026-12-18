@@ -1093,3 +1093,29 @@ def test_a_note_with_an_image_is_matched_by_its_image_aware_hash(repo, monkeypat
 
     [unit] = vr.resolve(repo)["resolved"]
     assert unit["side"] == "theirs" and "merged note" in unit["rule"]
+
+
+def test_a_chunk_folder_stamped_with_the_spliced_body_follows_a_note_with_an_image(note_dir, monkeypatch):
+    """The stamp is the extraction body's hash (descriptions spliced in), not the plain body's."""
+    import paths
+    from PIL import Image
+
+    from artmind import image_descriptions as idesc
+
+    monkeypatch.setattr(paths, "ARTMIND_VAULT_DIR", note_dir)
+    monkeypatch.setenv("ARTMIND_IMAGE_MODEL", "vision")
+    monkeypatch.setattr("artmind.note_view._switch_on", lambda domain: True)
+    (note_dir / "notes").mkdir(exist_ok=True)
+    image = note_dir / "notes" / "pic.png"
+    Image.new("RGB", (4, 4), "red").save(image)
+    idesc._store(idesc.image_sha(image), "vision", "A red square.")
+    plain = "# Doc\n\n![[pic.png]]\n"
+    (note_dir / NOTE).write_text(_note(plain))
+    from artmind import note_view as nv
+
+    spliced = nv.note_view(plain, note_dir / NOTE, None).extraction_body()
+    assert "[!image]" in spliced
+    right, wrong = _chunk_files(spliced, 1), _chunk_files(plain, 2)
+    for ours, theirs in ((right, wrong), (wrong, right)):
+        side, _ = _decide_chunks(note_dir, ours, theirs)
+        assert {"ours": ours, "theirs": theirs}[side] is right

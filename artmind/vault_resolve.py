@@ -388,7 +388,12 @@ def _decide_chunks(vault_dir, unit, paths, sides, ids, unmerged=frozenset()) -> 
         text = _note_text(vault_dir / notes[0])
         if notes[0] in unmerged and _has_conflict_block(text):
             return None, f"its note {notes[0]} is still conflicted -- resolve the note, then re-run `vault resolve`"
-        body_sha = compute_content_sha256(_parse_md_frontmatter(text)[1])
+        from artmind.note_view import note_view
+
+        meta, note_body = _parse_md_frontmatter(text)
+        domain = meta.get("_domain") if isinstance(meta.get("_domain"), str) else None
+        # The stamp is of the body the chunks were cut from: the one with descriptions spliced in.
+        body_sha = compute_content_sha256(note_view(note_body, vault_dir / notes[0], domain).extraction_body())
         matching = [
             s for s, files in sides.items()
             if (_json(files.get(f"{unit}/chunks_meta.json")) or {}).get(CHUNK_CACHE_BODY_KEY) == body_sha
