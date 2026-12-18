@@ -706,6 +706,16 @@ as a note beside the binary, and that note is what gets ingested; the binary its
 a document. Re-runs never overwrite a note the user edited: the new text appears as
 `_Inbox/<note> (regenerated).md` to merge by hand. See `docs/ingestion-paths.md`.
 
+### Images in notes
+
+- A vault note's embedded images (`![[x.png]]`, `![alt](x.png)`) are described and their descriptions
+  join the note's indexed text. The note file is not changed.
+- `ingest sync` JSON has an `images` block with counts of embeds, described and failed images. An
+  image that fails keeps its embed; the next sync retries it.
+- A dry run (`ingest sync --dryRun`) counts images that still need a description (`image_description`).
+- To turn this off for one domain, set `describe_note_images: false` in its schema.
+- For html pages whose images changed, run `ingest sync --reextract` on the page.
+
 ### M. How much did extraction drop? / Is extraction losing facts?
 
 - `artmind extraction drops --domain <d>` — per reason, its count and share of items. A reason in

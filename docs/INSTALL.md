@@ -409,9 +409,19 @@ itself stays: docling's layout and table models and Whisper need it.
 docling: its body is one description by `ARTMIND_IMAGE_MODEL`, which reads the words in
 the picture itself (no OCR). A failed description fails the file. Images inside a pdf,
 pptx, docx or `.doc` are exported by docling and described the same way, in place. docling's
-whole-page renders of a pdf are not described. Images in markdown notes and html pages are
-not described yet (spec `docs/superpowers/specs/2026-12-17-image-conversion-study.md`,
-known gaps).
+whole-page renders of a pdf are not described (spec `docs/superpowers/specs/2026-12-17-image-conversion-study.md`).
+
+**Images in notes and html pages.** An image embedded in a vault note (`![[x.png]]` or
+`![alt](x.png)`) is described by the same image model and the description is spliced into the
+text the note is extracted from as an image callout. The note file itself is never rewritten.
+Each picture is described once, and its description is cached by its content under
+`.artmind/data/image_descriptions/` (private, gitignored, rebuilt by describing again). An
+embed resolves next to the note, then from the vault root, then by a unique file name, and never
+outside the vault or inside a hidden folder. An html page loads local images only from its own
+folder or below, plus `data:` images; remote images are never fetched. index-lite never loads html
+images. A schema with `describe_note_images: false` turns this off for its domain. Without an
+image model, notes are ingested as plain text. A failed image keeps its embed and is retried by the
+next sync.
 
 **docling's models load offline once cached.** pdf conversion loads docling's layout
 (`docling-layout-heron`) and table (`docling-models`) models from the Hugging Face hub,

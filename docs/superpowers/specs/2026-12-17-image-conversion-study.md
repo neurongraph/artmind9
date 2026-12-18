@@ -195,10 +195,11 @@ For html: describe only an `<img src>` that resolves to a local file next to the
 
 ## Known gaps
 
-- **Images embedded in markdown notes are not described.** `![[x.png]]` / `![](x.png)` stay
-  as link text in the body. Item 5 above.
-- **Images in html are not described.** An `<img>` becomes its alt text plus `<!-- image -->`.
-  Local and `data:` images are item 5.
+- ~~**Images embedded in markdown notes are not described.**~~ Built 2026-12-18 (spec
+  `2026-12-18-note-and-html-images-design.md`).
+- ~~**Images in html are not described.**~~ Built 2026-12-18 (spec
+  `2026-12-18-note-and-html-images-design.md`): local images at or below the page's folder and
+  `data:` images are described; remote ones are not fetched (see below).
 - **Remote images are never fetched or described:** an `<img src="https://…">` in html, a
   remote image link in a note, an image a docx links to by URL. Ingesting a local file makes no
   network request for its content (html_convert, `fetch_images` off). This is deliberate:
