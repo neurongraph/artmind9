@@ -462,6 +462,8 @@ def _build_file_result_from_db(document_name: str, domain: str | None) -> dict |
             view = note_view(body, registered_path, meta.get("_domain") or domain)
             decision = decide_version(body, ingest_baseline(staged, meta), view.content_sha256)
             version = decision.version
+            if _is_vault_native_markdown(registered_path):
+                result["sha256"] = _note_extraction_sha(registered_path, view, view.extraction_body())
             # Which source this is a version of. A note's is itself, where it
             # is now. A conversion's is its binary -- never the derived
             # markdown the registry points at: what its own conversion
@@ -1373,6 +1375,8 @@ def _ingest_vault_native(
         file_result["images"] = image_stats
         if failed:
             file_result["provenance"]["images_failed"] = failed
+        # The chunk cache and its status rows are keyed by this: it must move with the images.
+        file_result["sha256"] = _note_extraction_sha(source, plan.view, body)
     elif plan.view is not None and plan.view.resolved:
         file_result["images"] = plan.view.describe()[1]
     chunks = _split_markdown(body, chunk_size)
@@ -3034,6 +3038,17 @@ def _persist_chunks(chunks: list[dict], chunks_dir: Path, body: str | None = Non
     (chunks_dir / "chunks_meta.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+
+def _note_extraction_sha(source: Path, view, body: str) -> str:
+    """The key of `extract_kg`'s chunk cache and `kg_chunk_status` rows for a vault note. A note with
+    no resolved image: its file hash. Otherwise the file hash, the view's hash (the images) and the
+    extraction body's hash, so a changed or newly described image starts a fresh extraction."""
+    file_sha = _compute_sha256(source)
+    if view is None or not view.images:
+        return file_sha
+    body_sha = sha256(body.encode("utf-8")).hexdigest()
+    return sha256(f"{file_sha}:{view.content_sha256}:{body_sha}".encode("utf-8")).hexdigest()
 
 
 def _note_extraction_body(md_file: Path, domain: str | None) -> str:

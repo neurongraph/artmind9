@@ -136,3 +136,24 @@ def test_sync_reports_image_counts(nvault, monkeypatch):
     assert out.exit_code == 0, out.output
     payload = json.loads(out.stdout)
     assert payload["images"] == {"embeds": 2, "described": 1, "cached": 0, "failed": 0, "unresolved": 1}
+
+
+def test_the_extraction_key_moves_with_the_images_and_matches_the_retry_path(nvault):
+    """`extract_kg` keys its chunk cache by `file_result["sha256"]`: same note bytes with a changed
+    image must not resume the old cache; a note with no image keeps its file hash; `retry-job`
+    rebuilds the same key."""
+    from PIL import Image
+
+    vault, _ = nvault
+    plain = _note(vault, "plain.md", "Just text.\n")
+    assert ing.ingest_file(plain, "vision", "general")["sha256"] == ing._compute_sha256(plain)
+
+    note = _note(vault, "n.md", "![[pic.png]]\n")
+    r1 = ing.ingest_file(note, "vision", "general")
+    assert r1["sha256"] != ing._compute_sha256(note)
+    stage_as_extracted(ing.KG_DIR, r1)
+    Image.new("RGB", (5, 5), "blue").save(vault / "notes" / "pic.png")
+    r2 = ing.ingest_file(note, "vision", "general")
+    assert r2["sha256"] != r1["sha256"]
+    rebuilt = ing._build_file_result_from_db("n.md", "general")
+    assert rebuilt["sha256"] == r2["sha256"]
