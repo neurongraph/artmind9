@@ -457,7 +457,10 @@ def _build_file_result_from_db(document_name: str, domain: str | None) -> dict |
             staged = found[1] if found else {}
             if found:
                 result["baseline_folder"] = str(found[0])
-            decision = decide_version(body, ingest_baseline(staged, meta))
+            from artmind.note_view import note_view
+
+            view = note_view(body, registered_path, meta.get("_domain") or domain)
+            decision = decide_version(body, ingest_baseline(staged, meta), view.content_sha256)
             version = decision.version
             # Which source this is a version of. A note's is itself, where it
             # is now. A conversion's is its binary -- never the derived
@@ -1111,6 +1114,8 @@ class NotePlan:
     baseline: dict
     version: VersionDecision
     reextract: bool = False
+    view: "object | None" = None  # note_view.NoteView of `body`
+    images_retry: bool = False  # the last extraction left images undescribed (`images_failed`)
 
     @property
     def tier(self) -> str:
@@ -1120,7 +1125,7 @@ class NotePlan:
         the body is unchanged but the schema it is read under may not be.
         Neither bumps the version -- `version` is still `decide_version`'s,
         which only counts a changed body."""
-        return "content" if self.domain_changed or self.reextract else self.version.tier
+        return "content" if self.domain_changed or self.reextract or self.images_retry else self.version.tier
 
     @property
     def is_new(self) -> bool:
@@ -1201,6 +1206,9 @@ def plan_vault_native(
         if found:
             staged_folder, staged = found
     baseline = ingest_baseline(staged, existing_meta)
+    from artmind.note_view import note_view
+
+    view = note_view(body, source, effective_domain)
     return NotePlan(
         existing_meta=existing_meta,
         body=body,
@@ -1212,8 +1220,10 @@ def plan_vault_native(
         staged_folder=staged_folder,
         staged=staged,
         baseline=baseline,
-        version=decide_version(body, baseline),
+        version=decide_version(body, baseline, view.content_sha256),
         reextract=reextract,
+        view=view,
+        images_retry=bool((staged or {}).get("images_failed")),
     )
 
 
@@ -1357,6 +1367,14 @@ def _ingest_vault_native(
         )
         return file_result
 
+    if plan.view is not None and plan.view.images:
+        body, image_stats = plan.view.describe()
+        failed = image_stats.pop("failed_shas", [])
+        file_result["images"] = image_stats
+        if failed:
+            file_result["provenance"]["images_failed"] = failed
+    elif plan.view is not None and plan.view.resolved:
+        file_result["images"] = plan.view.describe()[1]
     chunks = _split_markdown(body, chunk_size)
     chunks_dir = _chunks_dir(_chunks_key(effective_domain, source, resolution.artmind_id))
     _persist_chunks(chunks, chunks_dir, body=body)
@@ -3005,6 +3023,17 @@ def _persist_chunks(chunks: list[dict], chunks_dir: Path, body: str | None = Non
     )
 
 
+def _note_extraction_body(md_file: Path, domain: str | None) -> str:
+    """The body extraction reads for `md_file`: a vault note's body with its embedded images'
+    cached descriptions spliced in (`note_view`), else the plain body. Never calls a model."""
+    _, body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
+    if not _is_vault_native_markdown(md_file):
+        return body
+    from artmind.note_view import note_view
+
+    return note_view(body, md_file, domain).extraction_body()
+
+
 def _chunk_cache_matches(chunks_dir: Path, body: str, chunk_size: int) -> bool:
     """Whether the chunk cache in `chunks_dir` was split from `body`.
 
@@ -3995,7 +4024,7 @@ def ingest_to_kg(
         if not md_file.exists():
             logger.error("Markdown not found: {}", md_file)
             return False
-        _, body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
+        body = _note_extraction_body(md_file, domain)
         chunks = _split_markdown(body, chunk_size)
         chunks_dir = _chunks_dir(_chunks_key(domain, registered_path, file_result.get("artmind_id") or ""))
         _persist_chunks(chunks, chunks_dir, body=body)
@@ -4918,7 +4947,7 @@ def extract_kg(
 
     current_body = None
     if md_file.exists():
-        _, current_body = _parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
+        current_body = _note_extraction_body(md_file, domain)
         size = chunk_size or int(load_env().get("ARTMIND_KG_CHUNK_SIZE", "6000"))
         if not _chunk_cache_matches(chunks_dir, current_body, size):
             logger.warning(

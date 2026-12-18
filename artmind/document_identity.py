@@ -309,7 +309,7 @@ def needs_stamp(existing_meta: dict, artmind_id: str, domain: str) -> bool:
     return existing_meta.get("_artmind_id") != artmind_id or existing_meta.get("_domain") != domain
 
 
-def decide_version(body: str, existing_meta: dict) -> VersionDecision:
+def decide_version(body: str, existing_meta: dict, content_sha256: str | None = None) -> VersionDecision:
     """Compare the incoming body against the baseline the last ingest left
     -- `existing_meta` is `ingest_baseline(document.json, frontmatter)`, in
     frontmatter vocabulary (`_content_sha256`, `_version`). No registry or
@@ -320,8 +320,11 @@ def decide_version(body: str, existing_meta: dict) -> VersionDecision:
     A baseline with a version but no hash (a staged extraction from before
     R6, whose note no longer says) is a content change continuing that
     version, never a restart at 1.
+
+    `content_sha256`, when given, is the note's own hash (`note_view`: body plus embedded
+    images); else the body's.
     """
-    content_sha256 = compute_content_sha256(body)
+    content_sha256 = content_sha256 or compute_content_sha256(body)
     prior_sha = existing_meta.get("_content_sha256")
     prior_version = existing_meta.get("_version")
 
