@@ -1270,14 +1270,15 @@ def ingest_sync(
         {p["domain"] for p in plan["files"] if p["tier"] != "unchanged" and p.get("domain")}, dry_run=dry_run)
     if dry_run:
         by_tier = {t: [p for p in plan["files"] if p["tier"] == t] for t in ingest_plan.TIERS}
+        dry_warnings = [_narrator_message(m) for m in narrator_missing] + ingest_plan.audio_warnings(plan)
         _echo_json(with_effect({
             "files": len(files),
             "tiers": {t: len(v) for t, v in by_tier.items()},
             "plan": plan["files"],
             "errors": plan["errors"],
             "stage_only": stage_only,
-            **({"warnings": [_narrator_message(m) for m in narrator_missing],
-                "next": narrator_missing[0]["command"]} if narrator_missing else {}),
+            **({"warnings": dry_warnings} if dry_warnings else {}),
+            **({"next": narrator_missing[0]["command"]} if narrator_missing else {}),
         }, effect, dry_run=True), compact)
         return
 

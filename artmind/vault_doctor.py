@@ -222,16 +222,19 @@ def check_docling_models() -> Check:
         return Check(name, WARN, f"could not check: {exc}")
 
 
-def check_ffmpeg() -> Check:
-    """Whisper (mlx-whisper, openai-whisper) decodes audio by running `ffmpeg`, so
-    a recording (.m4a, .mp3, ...) cannot be transcribed without it. A warning, not
-    a failure: only audio ingestion needs it."""
-    name = "ffmpeg (audio transcription)"
-    found = shutil.which("ffmpeg")
+def check_hex() -> Check:
+    """Audio recordings (.m4a, .mp3, .wav, ...) are transcribed by the hex CLI
+    (`audio_convert`), so they cannot be ingested without it. A warning, not a failure:
+    only audio ingestion needs it."""
+    from artmind import audio_convert
+
+    name = "hex (audio transcription)"
+    found = audio_convert.hex_binary()
     if found:
-        return Check(name, OK, f"found: {found}")
+        version = audio_convert.hex_version(found)
+        return Check(name, OK, f"found: {found}" + (f" (hex {version})" if version else ""))
     return Check(name, WARN, "not found: audio files (.m4a, .mp3, .wav, ...) cannot be transcribed",
-                 fix="brew install ffmpeg")
+                 fix="brew install --cask anomalyco/tap/hex (or set ARTMIND_HEX_BIN)")
 
 
 def check_pull_rebase(vault_dir: Path) -> Check:
@@ -389,7 +392,7 @@ def run(vault_dir: Path) -> dict:
         check_other_sync(vault_dir),
         check_libreoffice(),
         check_docling_models(),
-        check_ffmpeg(),
+        check_hex(),
         check_vocabulary(),
         check_narrator(vault_dir),
     ]

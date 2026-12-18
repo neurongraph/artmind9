@@ -164,6 +164,16 @@ unpadded, a cell merged across columns written once, empty rows and columns drop
 table as its own block; a pptx slide's speaker notes follow it under `**Speaker notes:**`.
 This only reaches a document when it is converted again.
 
+**An audio recording that failed or came out empty.** Audio (`.m4a .mp3 .wav .aac .ogg .flac`)
+is transcribed by the hex CLI on the device. A failed file's error says why: `Audio
+transcription failed: audio transcription needs the hex CLI: brew install --cask
+anomalyco/tap/hex`, or hex's own message (a model not downloaded names `hex model install
+<id>`; a bad `ARTMIND_ASR_MODEL` / `ARTMIND_ASR_LANGUAGE` names the setting). `artmind vault
+doctor` has a `hex (audio transcription)` row. A recording with no speech is ingested with an
+empty body and `conversion.flagged: ["no speech recognised"]`. The transcript is plain text
+(no timestamps); recordings transcribed before hex keep their timestamped text, and
+`--reextract` never transcribes again.
+
 **A converted pdf or pptx whose pages lost text.** docling can drop text without any
 error (a table cell's last line, say). After converting a pdf or pptx, artmind compares each
 page with the file's own text and flags a page that lacks it. `job-status` then shows

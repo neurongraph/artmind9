@@ -108,13 +108,13 @@ LEGACY_WORD_SUFFIXES = frozenset({".doc"})
 from artmind.html_convert import HTML_SUFFIXES  # noqa: E402  (docling loads on call)
 
 DOCLING_SUFFIXES = frozenset({".pdf", ".pptx", ".docx"}) | HTML_SUFFIXES | LEGACY_WORD_SUFFIXES
-from artmind.audio_convert import AUDIO_SUFFIXES  # noqa: E402  (stdlib-only module; docling loads on call)
+from artmind.audio_convert import AUDIO_SUFFIXES  # noqa: E402  (stdlib-only module; hex runs on call)
 from artmind.vault import RELATIVE, vault_ref
 
 SUPPORTED_SUFFIXES = (
     frozenset({".md"})                  # vault-native markdown
     | DOCLING_SUFFIXES                  # document conversion
-    | AUDIO_SUFFIXES                    # Whisper transcription (audio_convert)
+    | AUDIO_SUFFIXES                    # hex transcription (audio_convert)
     | frozenset(STRUCTURED_EXTENSIONS)  # the structured store
     | STANDALONE_IMAGE_SUFFIXES         # images, described by the image model
 )
@@ -1535,13 +1535,18 @@ def _convert_doc_via_libreoffice(dest_path: Path, md_file: Path, record: dict) -
 
 def _convert_audio_in_process(dest_path: Path, md_file: Path, record: dict) -> tuple[int, str, str]:
     """`audio_convert.convert_audio` with `run_command`'s return shape; what it
-    did (model, segments, quality flags) goes into `record`."""
-    from artmind.audio_convert import convert_audio
+    did (engine, model, sentence counts, quality flags) goes into `record`. A failure's
+    reason goes into `record["error"]`, which the caller puts in the file result."""
+    from artmind.audio_convert import TranscriptionError, convert_audio
 
     try:
         record.update(convert_audio(dest_path, md_file, env=load_env()))
+    except TranscriptionError as exc:
+        record["error"] = str(exc)
+        return 1, "", str(exc)
     except Exception as exc:
-        return 1, "", f"{type(exc).__name__}: {exc}"
+        record["error"] = f"{type(exc).__name__}: {exc}"
+        return 1, "", record["error"]
     record["page_check"] = "skipped"
     record["why"] = "audio has no pages"
     return 0, "", ""
@@ -1666,7 +1671,7 @@ def _convert_binary_via_docling(
 
     A .docx is converted in-process by `docx_convert` (tracked changes
     accepted, Word comments inline, tables tidied), an .html/.htm page by
-    `html_convert`, audio by `audio_convert`; every other format runs the
+    `html_convert`, audio by `audio_convert` (the hex CLI); every other format runs the
     docling CLI.
 
     `reuse_image_descriptions` takes an image's description from the
@@ -1737,6 +1742,9 @@ def _convert_binary_via_docling(
                 dest_filename,
             )
             return None, {"status": "skipped", "error": "Oversized image: docling size limit exceeded"}
+        if suffix in AUDIO_SUFFIXES:
+            logger.error("Transcription failed for {} in {:.1f}s: {}", dest_filename, elapsed, stderr or stdout)
+            return None, {"status": "failed", "error": f"Audio transcription failed: {record.get('error') or stderr}"}
         logger.error(
             "Docling failed for {} in {:.1f}s: {}",
             dest_filename, elapsed, stderr or stdout,

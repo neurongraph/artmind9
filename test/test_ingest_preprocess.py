@@ -263,3 +263,26 @@ def test_job_file_row_carries_the_summary(tmp_path, monkeypatch):
     assert "preprocess" not in files["b.pdf"]
     active = {f["filename"]: f for f in jobs._fetch_active_jobs()[0]["files"]}
     assert active["a.m4a"]["preprocess"] == summary
+
+
+def test_reextract_of_a_whisper_transcript_never_runs_hex(tmp_path, monkeypatch, graph, llm):
+    """A recording converted before hex (a stamped v2 transcript and its record) is
+    re-extracted from that stored body: hex never runs, the body and record stay."""
+    import artmind.audio_convert as ac
+
+    _, source = _setup(tmp_path, monkeypatch, bound=False)
+    v2_record = {"asr_version": 2, "asr_model": "turbo", "segments": 2, "flagged": []}
+
+    def whisper_era(dest_path, image_model, **kwargs):
+        return TRANSCRIPT, {"conversion": dict(v2_record)}
+
+    monkeypatch.setattr(ing, "_convert_binary_via_docling", whisper_era)
+    r1 = ing.ingest_file(source, "img", "journal", chunk_size=6000)
+    stage_as_extracted(ing.KG_DIR, r1, domain="journal")
+
+    monkeypatch.setattr(ing, "_convert_binary_via_docling", lambda *a, **k: pytest.fail("no conversion"))
+    monkeypatch.setattr(ac, "run_hex", lambda *a, **k: pytest.fail("hex must not run on --reextract"))
+    r2 = ing.ingest_file(source, "img", "journal", chunk_size=6000, reextract=True)
+    assert r2["reextract"] is True and r2["version"] == r1["version"]
+    assert _body(r2) == TRANSCRIPT
+    assert json.loads((_chunks(r2) / "conversion.json").read_text())["conversion"] == v2_record

@@ -339,15 +339,15 @@ container on its own port and never touches yours.
 
 Document ingestion (`artmind ingest sync`/`async`/`extract-kg`) needs a heavy ML
 stack: `docling` alone brings torch and transformers, well over a GB. `docling`
-(with its `audio` extra: Whisper, and `mlx-whisper` on Apple Silicon) is part of
-**core**, because document conversion and audio transcription are core artmind.
+is part of **core**, because document conversion is core artmind. Audio is
+transcribed by the external `hex` app (below), not by a Python package.
 The chunking and xlsx libraries stay in the **optional `[ingest]` extra**.
 artmind isn't published on PyPI, so install it from git (or from a checkout with
 `uv tool install .`):
 
 | Install | Command | Gets you |
 |---|---|---|
-| **Core** | `uv tool install git+https://github.com/neurongraph/artmind9` | query, `serve`, `chat-ui`, `admin-ui`, SQL querying (`db *`, `query text2sql`), docling conversion, audio transcription |
+| **Core** | `uv tool install git+https://github.com/neurongraph/artmind9` | query, `serve`, `chat-ui`, `admin-ui`, SQL querying (`db *`, `query text2sql`), docling conversion, audio transcription (with `hex` installed) |
 | **Full** | `uv tool install 'artmind9[ingest] @ git+https://github.com/neurongraph/artmind9'` | core **plus** document ingestion (chunking, xlsx) |
 
 `just dev-install` installs the full variant, so a dev machine has everything.
@@ -359,20 +359,47 @@ extra. Neither git install includes the Obsidian plugin, which is a build
 output (see the prerequisites).
 
 **Audio transcription.** `.wav .mp3 .m4a .aac .ogg .flac` files are transcribed
-locally by Whisper through docling (`artmind/audio_convert.py`); the audio never
-leaves the machine, only the transcript text goes to the extraction provider
-like any other document. The default model is `large` (most accurate; on Apple
-Silicon the 8-bit MLX build, about 1.6 GB, downloaded from Hugging Face on first
-use and then loaded from the local cache). Needs `ffmpeg` on `PATH`
-(`brew install ffmpeg`; `artmind vault doctor` warns when it is missing).
-The transcript is markdown paragraphs that each open with the time they start
-at, `[00:01:12] ...`. Settings in `config.env`: `ARTMIND_ASR_MODEL`
-(`tiny|base|small|medium|large|turbo`) and `ARTMIND_ASR_LANGUAGE` (an ISO code;
-unset lets Whisper detect it). Each 30-second window is decoded without the previous
-window's text as context (`condition_on_previous_text=False`): with it, Whisper can
-repeat a short phrase to the end of a recording and drop the rest. Whisper's usual
-failures are recorded in `conversion.json` (`flagged`: no speech, repetition loops,
-long silences).
+by the [hex](https://github.com/anomalyco/hex) CLI (`artmind/audio_convert.py` runs
+`hex transcribe <file> --json`). hex transcribes on the device: after its first model
+download nothing leaves the machine, and only the transcript text goes to the
+extraction provider like any other document. hex decodes the audio itself (no
+`ffmpeg`), and starts its own engine when the Hex app is not running. Install it on
+the machine that ingests audio (macOS arm64; hex also ships for Linux and Windows,
+not yet tried with artmind; there is no Intel Mac build):
+
+```bash
+brew install --cask anomalyco/tap/hex
+```
+
+The cask links the CLI into your `PATH`. Without Homebrew, install Hex.app and either
+link `/Applications/Hex.app/Contents/MacOS/hex` onto your `PATH` or leave it there:
+artmind finds the app's binary itself. Set `ARTMIND_HEX_BIN` for any other location.
+Open Hex once and download a speech model (or run `hex model install <id>`); artmind
+never downloads one, and a missing model fails the file with hex's own fix.
+`artmind vault doctor` reports whether hex is found (a warning, never a failure), and
+`ingest sync --dryRun` warns when it plans to transcribe audio without it.
+
+The transcript is plain text, with no timestamps or speaker labels, in blank-line
+paragraphs of five sentences. Settings in `config.env`:
+
+- `ARTMIND_ASR_MODEL`: a hex model id (`hex model list`). Unset uses the model
+  selected in Hex. The old Whisper name `turbo` maps to `whisper_large_v3_turbo`; the
+  other old names (`tiny ... large`) are refused.
+- `ARTMIND_ASR_LANGUAGE`: an ISO code. Unset lets hex detect the language.
+- `ARTMIND_ASR_TIMEOUT_S`: how long one recording may take, default 1800.
+
+Hex's own Vocabulary list (names it should know) applies to these transcripts too.
+Repeated sentences (Whisper's repetition loop) are collapsed. `conversion.json`
+records the engine, hex version, model and language, and `flagged` names a recording
+with no speech or one that is mostly repetition.
+
+Recordings transcribed before hex (by Whisper through docling, `asr_version` 2) keep
+their stored, timestamped transcripts. `--reextract` reuses them and never runs hex. To
+transcribe one again with hex, delete its stored markdown (the `.md` under
+`.artmind/data/documents/markdowns/` named for the recording) and run `ingest sync` on
+it. The Whisper weights that docling downloaded to the Hugging Face cache
+(`~/.cache/huggingface/hub/models--mlx-community--whisper-*`, `models--openai--whisper-*`)
+are no longer read; you can delete them.
 
 **Optional: LibreOffice.** docling (not artmind) shells out to a headless
 `soffice` while converting Office files, to rasterize what it cannot read
@@ -403,7 +430,7 @@ RapidOCR. artmind depends on `onnxruntime` so RapidOCR runs the `.onnx` models
 it ships with. Without it, RapidOCR falls back to torch and downloads `.pth`
 weights from `modelscope.cn` on first use; a timed-out download leaves a file
 that fails its checksum, so every later conversion downloads it again. torch
-itself stays: docling's layout and table models and Whisper need it.
+itself stays: docling's layout and table models need it.
 
 **Images.** A standalone image (`.png .jpg .jpeg .gif .webp`) is never run through
 docling: its body is one description by `ARTMIND_IMAGE_MODEL`, which reads the words in

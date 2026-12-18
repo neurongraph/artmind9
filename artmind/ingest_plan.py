@@ -180,6 +180,21 @@ def plan_sync(
     return {"files": plans, "errors": errors}
 
 
+def audio_warnings(plan: dict) -> list[str]:
+    """One warning when the plan transcribes audio (new or changed recordings) and the
+    hex CLI is not found: those files would fail. Re-extractions reuse the stored
+    transcript and need no hex."""
+    from artmind import audio_convert
+
+    paths_ = [p["path"] for p in plan["files"]
+              if p["tier"] == "content" and p["reason"] in ("new", "changed")
+              and Path(p["path"]).suffix.lower() in audio_convert.AUDIO_SUFFIXES]
+    if not paths_ or audio_convert.hex_binary() is not None:
+        return []
+    return [f"{len(paths_)} audio file(s) need the hex CLI to be transcribed and it was not found: "
+            f"{audio_convert.INSTALL_HINT}"]
+
+
 def effect_for(plan: dict, *, model: str, stage_only: bool, reextract: bool):
     """The `effect` of a sync over `plan` (`plan_sync`'s result)."""
     from artmind.cli_conventions import Change, Effect

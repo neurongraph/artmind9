@@ -185,12 +185,12 @@ def vault(tmp_path, monkeypatch):
     monkeypatch.setenv("COLUMNS", "80")
     # `vault doctor`'s LibreOffice check reads the machine; pin it so the fixture is the same everywhere.
     monkeypatch.setenv("DOCLING_LIBREOFFICE_CMD", "soffice")
-    # Likewise the ffmpeg check: a fixed path, not this machine's install location.
+    # Likewise the hex check: a fixed path, not this machine's install location.
     from artmind import vault_doctor
 
     monkeypatch.setattr(
-        vault_doctor, "check_ffmpeg",
-        lambda: vault_doctor.Check("ffmpeg (audio transcription)", vault_doctor.OK, "found: ffmpeg"),
+        vault_doctor, "check_hex",
+        lambda: vault_doctor.Check("hex (audio transcription)", vault_doctor.OK, "found: hex"),
     )
     # And the docling-models check, which reads this machine's Hugging Face cache.
     monkeypatch.setattr(

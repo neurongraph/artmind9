@@ -13,8 +13,7 @@ when every model the standard pdf pipeline loads is already cached at the
 revision docling asks for, else nothing, so a fresh machine still downloads
 them once. The repos and revisions are read from docling's own option objects,
 so an upgrade that changes them is followed, and a model it cannot name makes
-the check answer "not cached" (online, as before). `audio_convert` does the
-same for Whisper (`_cached_model_path`).
+the check answer "not cached" (online, as before).
 
 Never raises. `ARTMIND_DOCLING_OFFLINE=auto|on|off` (default `auto`): `on`
 always sets the flag (a missing model then fails the conversion), `off` never

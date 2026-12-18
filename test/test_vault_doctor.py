@@ -387,17 +387,28 @@ def test_libreoffice_found_on_path_the_macos_app_or_the_override(monkeypatch):
     assert "/opt/lo/soffice" in doc.check_libreoffice().detail
 
 
-def test_ffmpeg_missing_is_a_warning_with_the_install_fix(monkeypatch):
-    monkeypatch.setattr(doc.shutil, "which", lambda _name: None)
-    check = doc.check_ffmpeg()
+def test_hex_missing_is_a_warning_with_the_install_fix(monkeypatch):
+    from artmind import audio_convert as ac
+
+    monkeypatch.setattr(ac, "hex_binary", lambda env=None: None)
+    check = doc.check_hex()
     assert check.status == "warn"
-    assert "brew install ffmpeg" in check.fix
-    monkeypatch.setattr(doc.shutil, "which", lambda name: "/bin/ffmpeg" if name == "ffmpeg" else None)
-    assert doc.check_ffmpeg().status == "ok"
+    assert "brew install --cask anomalyco/tap/hex" in check.fix
 
 
-def test_ffmpeg_never_fails_the_doctor(repo, monkeypatch):
-    monkeypatch.setattr(doc, "check_ffmpeg", lambda: doc.Check("ffmpeg (audio transcription)", "warn", "x"))
+def test_hex_found_reports_path_and_version(monkeypatch):
+    from artmind import audio_convert as ac
+
+    monkeypatch.setattr(ac, "hex_binary", lambda env=None: "/opt/bin/hex")
+    monkeypatch.setattr(ac, "hex_version", lambda binary: "3.9.0")
+    check = doc.check_hex()
+    assert check.status == "ok" and check.detail == "found: /opt/bin/hex (hex 3.9.0)"
+    monkeypatch.setattr(ac, "hex_version", lambda binary: None)
+    assert doc.check_hex().detail == "found: /opt/bin/hex"
+
+
+def test_hex_never_fails_the_doctor(repo, monkeypatch):
+    monkeypatch.setattr(doc, "check_hex", lambda: doc.Check("hex (audio transcription)", "warn", "x"))
     assert doc.run(repo)["ok"] is True
 
 
