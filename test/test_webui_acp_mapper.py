@@ -154,3 +154,61 @@ def test_finish_carries_model_and_usage_only_when_capturing():
     assert done["cost"] is None
     assert done["_trace"] == {"model": "m1", "usage": {"input_tokens": 7, "output_tokens": 3}}
     assert "_trace" not in ACPEventMapper().finish("end_turn", 1.0, model="m1")[-1]
+
+
+# opencode runs a subagent as a child session and, unless the client opts in to
+# separate child notifications, sends the child's updates on the main stream
+# marked with this _meta key (probe 2026-12-19, spec 2026-12-19 subagent
+# activity §13). The values here are synthetic.
+def _child(update: dict, child_id: str = "ses_child", depth: int = 1) -> dict:
+    meta = {"id": child_id, "parentID": "ses_parent", "depth": depth, "title": "Vault reader"}
+    return {**update, "_meta": {"opencode/child-session": meta}}
+
+
+def test_child_session_chunks_are_not_the_parents_text():
+    mapper = ACPEventMapper()
+    assert mapper.map_update(_child(_chunk("agent_message_chunk", "child digest"))) == []
+    assert mapper.map_update(_child(_chunk("agent_thought_chunk", "child thinking"))) == []
+    assert mapper.map_update(_child(_chunk("agent_message_chunk", "nested"), depth=2)) == []
+
+
+def test_child_session_chunks_do_not_split_the_parents_open_block():
+    mapper = ACPEventMapper()
+    assert mapper.map_update(_chunk("agent_message_chunk", "Parent ")) == [
+        {"type": "text_delta", "text": "Parent "}
+    ]
+    assert mapper.map_update(_child(_chunk("agent_thought_chunk", "child thinking"))) == []
+    assert mapper.map_update(_child(_chunk("agent_message_chunk", "child digest"))) == []
+    # The parent's text block is still open: no block_done, no new block.
+    assert mapper.map_update(_chunk("agent_message_chunk", "answer")) == [
+        {"type": "text_delta", "text": "answer"}
+    ]
+    assert mapper.finish("end_turn", 1.0)[0] == {"type": "block_done", "block": "text"}
+
+
+def test_child_session_tool_calls_are_still_mapped():
+    # Traces tie a child's artmind spans to these calls (match_tool_ids), and the
+    # conversation stores them, so they must keep flowing as today.
+    mapper = ACPEventMapper()
+    [event] = mapper.map_update(_child({
+        "sessionUpdate": "tool_call",
+        "toolCallId": "ses_child:call-1",
+        "title": "Vault reader: bash",
+        "kind": "execute",
+        "rawInput": {"command": "artmind query orient"},
+    }))
+    assert event["type"] == "tool_call"
+    assert event["id"] == "ses_child:call-1"
+    [result] = mapper.map_update(_child({
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": "ses_child:call-1",
+        "status": "completed",
+        "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}],
+    }))
+    assert result == {"type": "tool_result", "tool_id": "ses_child:call-1", "content": "ok"}
+
+
+def test_unmarked_meta_does_not_drop_parent_chunks():
+    mapper = ACPEventMapper()
+    update = {**_chunk("agent_message_chunk", "Hi"), "_meta": {"other/key": {"x": 1}}}
+    assert mapper.map_update(update) == [{"type": "text_delta", "text": "Hi"}]

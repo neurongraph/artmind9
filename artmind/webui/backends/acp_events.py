@@ -7,12 +7,21 @@ markdown rendering on ``block_done``. Create one per turn.
 
 Unknown update variants (``plan``, ``current_mode_update``, future additions)
 are ignored: ACP agents may emit variants newer than this client.
+
+A subagent's (opencode child session's) text and thought chunks are dropped;
+its tool calls are mapped like the parent's. See ``CHILD_SESSION_META``.
 """
 
 import json
 from typing import Any
 
 from artmind.webui.backends.base import UIEvent, clip
+
+# opencode runs a subagent as a child session. Unless the client opts in to
+# separate child notifications (artmind does not: those would take the child's
+# tool calls out of traces and stored turns), it sends the child's updates on
+# this stream, each marked with this _meta key.
+CHILD_SESSION_META = "opencode/child-session"
 
 _CHUNK_KINDS = {
     "agent_message_chunk": ("text", "text_delta"),
@@ -43,6 +52,13 @@ def _tool_output(update: dict[str, Any], *, clipped: bool = True) -> str:
     return ""
 
 
+def child_session(update: dict[str, Any]) -> dict | None:
+    """The opencode child-session marker on an update, if it is a subagent's."""
+    meta = update.get("_meta")
+    marker = meta.get(CHILD_SESSION_META) if isinstance(meta, dict) else None
+    return marker if isinstance(marker, dict) else None
+
+
 def _usage(raw: Any) -> dict:
     """Token usage from a session/prompt result's `usage` (ACP draft: inputTokens/outputTokens), if any."""
     if not isinstance(raw, dict):
@@ -69,6 +85,11 @@ class ACPEventMapper:
 
     def map_update(self, update: dict[str, Any]) -> list[UIEvent]:
         kind = update.get("sessionUpdate")
+        if kind in _CHUNK_KINDS and child_session(update) is not None:
+            # A subagent's own text and thinking: never the parent's answer.
+            # Dropped before the block bookkeeping, so it neither opens nor
+            # closes the parent's block. Its tool calls still map below.
+            return []
         if kind in _CHUNK_KINDS:
             block, event_type = _CHUNK_KINDS[kind]
             events = [] if self._open_block == block else self._flush_block()

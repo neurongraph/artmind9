@@ -1,6 +1,6 @@
 """Scripted fake ACP agent for tests: ndjson JSON-RPC 2.0 over stdio.
 
-Usage: python fake_acp_agent.py [happy|permission|crash|cancel]
+Usage: python fake_acp_agent.py [happy|permission|crash|cancel|subagent|late]
 
 Answers initialize/session-new, then replays a canned ``session/update``
 sequence per scenario when prompted. Mirrors the wire behavior of
@@ -98,6 +98,33 @@ def run_permission(msg, lines):
     respond(msg["id"], {"stopReason": "end_turn"})
 
 
+def child(update: dict) -> dict:
+    """Mark an update the way opencode marks a child (subagent) session's."""
+    meta = {"id": "ses_child", "parentID": SESSION_ID, "depth": 1, "title": "Vault reader"}
+    return {**update, "_meta": {"opencode/child-session": meta}}
+
+
+def run_subagent(msg, lines):
+    notify(chunk("agent_message_chunk", "Asking the reader. "))
+    notify(child(chunk("agent_thought_chunk", "child thinking")))
+    notify(child(chunk("agent_message_chunk", "child digest")))
+    notify(child({"sessionUpdate": "tool_call", "toolCallId": "ses_child:call-1",
+                  "title": "Vault reader: bash", "kind": "execute",
+                  "rawInput": {"command": "artmind query orient"}}))
+    notify(child({"sessionUpdate": "tool_call_update", "toolCallId": "ses_child:call-1",
+                  "status": "completed",
+                  "content": [{"type": "content", "content": {"type": "text", "text": "ok"}}]}))
+    notify(chunk("agent_message_chunk", "Final answer."))
+    respond(msg["id"], {"stopReason": "end_turn"})
+
+
+def run_late(msg, lines):
+    """Ends the turn, then sends one more update, as a child finishing late would."""
+    notify(chunk("agent_message_chunk", f"turn {msg['id']}"))
+    respond(msg["id"], {"stopReason": "end_turn"})
+    notify(chunk("agent_message_chunk", " late"))
+
+
 def run_crash(msg, lines):
     notify(chunk("agent_message_chunk", "partial"))
     sys.exit(1)
@@ -117,6 +144,8 @@ SCENARIOS = {
     "permission": run_permission,
     "crash": run_crash,
     "cancel": run_cancel,
+    "subagent": run_subagent,
+    "late": run_late,
 }
 
 

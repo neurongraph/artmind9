@@ -64,6 +64,7 @@ class ACPBackend:
         self._write_lock = asyncio.Lock()
         self._session_id: str | None = None
         self._mapper: ACPEventMapper | None = None
+        self._prompt_future: asyncio.Future | None = None  # the open session/prompt
         self._first_prompt_sent = False
         self._reported_model: str | None = None
 
@@ -117,7 +118,7 @@ class ACPBackend:
         if self._prompt_preamble and not self._first_prompt_sent:
             prompt = f"{self._preamble_text}\n\n{prompt}"
         self._first_prompt_sent = True
-        self._mapper = ACPEventMapper(capture=self._trace_context is not None)
+        mapper = self._mapper = ACPEventMapper(capture=self._trace_context is not None)
         started_at = time.monotonic()
         future = await self._send_request(
             "session/prompt",
@@ -126,10 +127,10 @@ class ACPBackend:
                 "prompt": [{"type": "text", "text": prompt}],
             },
         )
-        self._turn_task = asyncio.create_task(self._finish_turn(future, started_at))
+        self._turn_task = asyncio.create_task(self._finish_turn(future, started_at, mapper))
 
-    async def _finish_turn(self, future: asyncio.Future, started_at: float) -> None:
-        mapper = self._mapper
+    async def _finish_turn(self, future: asyncio.Future, started_at: float,
+                           mapper: ACPEventMapper) -> None:
         usage = None
         try:
             result = await future
@@ -267,6 +268,9 @@ class ACPBackend:
         message_id = self._next_id
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[message_id] = future
+        if method == "session/prompt":
+            # Set before the write: the response can be read while it drains.
+            self._prompt_future = future
         try:
             await self._write(
                 {"jsonrpc": "2.0", "id": message_id, "method": method, "params": params}
@@ -338,6 +342,14 @@ class ACPBackend:
             future = self._pending.pop(message.get("id"), None)
             if future is None or future.done():
                 return
+            if future is self._prompt_future:
+                # The turn ends here, as the response is read, not when
+                # _finish_turn next runs: the read loop would otherwise map an
+                # update that follows the response (a child session finishing
+                # late) into this turn, or, once _TURN_END is queued, into the
+                # next one. Such an update belongs to no turn and is dropped.
+                self._prompt_future = None
+                self._mapper = None
             if "error" in message:
                 err = message["error"] or {}
                 future.set_exception(

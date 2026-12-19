@@ -112,6 +112,42 @@ async def test_interrupt_sends_cancel_and_turn_ends_cleanly(tmp_path):
     assert events[-1]["type"] == "turn_done"
 
 
+async def test_subagent_chunks_never_reach_the_answer(tmp_path):
+    backend = _backend("subagent", tmp_path)
+    await backend.connect()
+    try:
+        await backend.query("hi")
+        events = await asyncio.wait_for(_collect(backend), 10)
+    finally:
+        await backend.disconnect()
+
+    text = "".join(e["text"] for e in events if e["type"] == "text_delta")
+    thinking = "".join(e["text"] for e in events if e["type"] == "thinking_delta")
+    assert text == "Asking the reader. Final answer."
+    assert thinking == ""
+    assert [e["type"] for e in events if e["type"].startswith("tool")] == ["tool_call", "tool_result"]
+
+
+async def test_an_update_after_the_turn_ended_is_not_read_by_the_next_turn(tmp_path):
+    backend = _backend("late", tmp_path)
+    await backend.connect()
+    try:
+        await backend.query("one")
+        first = await asyncio.wait_for(_collect(backend), 10)
+        await asyncio.sleep(0.2)  # let the late update arrive
+        await backend.query("two")
+        second = await asyncio.wait_for(_collect(backend), 10)
+    finally:
+        await backend.disconnect()
+
+    def text(events):
+        return "".join(e["text"] for e in events if e["type"] == "text_delta")
+
+    assert "late" not in text(first)
+    assert "late" not in text(second), "the previous turn's late update leaked into this one"
+    assert text(second).startswith("turn ")
+
+
 async def test_disconnect_kills_the_agent_process(tmp_path):
     backend = _backend("happy", tmp_path)
     await backend.connect()
