@@ -244,13 +244,17 @@ def _run_files(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, m
             records[stat.rel] = old
     limit = sample_chars()
     last_checkpoint = time.monotonic()
+    read_total, n = sum(1 for s in now if _describable(s.rel, root)), 0
     with convert.temp_dir() as tmp:
-        for n, stat in enumerate(now, 1):
+        for stat in now:
             started, hits = time.monotonic(), describer.cache_hits
             rec = _describe_file(root, stat, found.shas.get(stat.rel), describer, tmp, limit, result,
                                  old=side.files.get(stat.rel))
             records[stat.rel] = rec
-            _progress(root, n, len(now), stat.rel, _step_of(stat.rel, root, rec, describer.cache_hits > hits), started)
+            if _describable(stat.rel, root):   # name-only kinds are never read: no line for them
+                n += 1
+                _progress(root, n, read_total, stat.rel, _step_of(stat.rel, root, rec, describer.cache_hits > hits),
+                          started)
             if time.monotonic() - last_checkpoint >= CHECKPOINT_S:
                 _write_files_index(root, vault, sc.Sidecar(root.name, root.mode, None, dict(sorted(records.items())),
                                                            {}, dict(side.harvest)))

@@ -169,3 +169,12 @@ def test_status_counts_failed_rows(tmp_path, monkeypatch):
     run_root(_root(docs), vault, describer=_desc())
 
     assert commands.status_of([_root(docs)], vault)[0]["failed"] == 1
+
+
+def test_progress_lists_only_files_that_are_read(tmp_path, capsys):
+    docs = _docs(tmp_path, a_txt="invented")
+    (docs / "clip.mp4").write_bytes(b"video")
+    run_root(_root(docs), _vault(tmp_path), describer=_desc())
+
+    lines = [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("index-lite:")]
+    assert len(lines) == 1 and "docs 1/1 a.txt" in lines[0]
