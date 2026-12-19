@@ -428,12 +428,13 @@ function handleEvent(ev) {
 
 // ── streaming transport ──────────────────────────────────────────────
 async function streamTurn(prompt) {
-  abortController = new AbortController();
+  const controller = new AbortController();
+  abortController = controller;
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ conversation_id: conversationId, prompt, backend }),
-    signal: abortController.signal,
+    signal: controller.signal,
   });
   if (!response.ok) {
     const err = new Error(`HTTP ${response.status}`);
@@ -461,14 +462,22 @@ async function streamTurn(prompt) {
       handleEvent(event);
     }
   }
-  return { sawTurnDone, sawError };
+  return { sawTurnDone, sawError, aborted: controller.signal.aborted };
 }
 
 async function recoverIncompleteTurn(id, prompt) {
   try {
+    if (id !== conversationId) return;
     const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
     if (!response.ok) return;
-    chatHooks.recoverIncompleteTurn(id, prompt, await response.json());
+    const data = await response.json();
+    const latest = data.turns?.[data.turns.length - 1];
+    if (
+      id !== conversationId ||
+      latest?.status !== "done" ||
+      latest?.user_text !== prompt
+    ) return;
+    chatHooks.recoverIncompleteTurn(id, prompt, data);
   } catch (_) {
     // Recovery is best-effort: a failed lookup must not replace the live output.
   }
@@ -495,8 +504,10 @@ async function send() {
   chatHooks.onTurnStart(sentConversationId, prompt);
   setStreaming(true);
   try {
-    const { sawTurnDone, sawError } = await streamTurn(prompt);
-    if (!sawTurnDone && !sawError) await recoverIncompleteTurn(sentConversationId, prompt);
+    const { sawTurnDone, sawError, aborted } = await streamTurn(prompt);
+    if (!sawTurnDone && !sawError && !aborted && conversationId === sentConversationId) {
+      await recoverIncompleteTurn(sentConversationId, prompt);
+    }
   } catch (err) {
     if (err.name !== "AbortError") {
       console.error(err);
@@ -597,3 +608,15 @@ composerEl.addEventListener("submit", (e) => {
 window.addEventListener("pagehide", () => {
   fetch(`/api/session/${conversationId}`, { method: "DELETE", keepalive: true }).catch(() => {});
 });
+
+// A dependency-free Node transport harness opts in to these internals. Browsers
+// never define this marker, so it does not expose an application API.
+if (globalThis.__ARTMIND_APP_TEST__) {
+  Object.assign(globalThis.__ARTMIND_APP_TEST__, {
+    send,
+    abortTurn: () => abortController?.abort(),
+    setConversationId: (id) => { conversationId = id; },
+    setPrompt: (prompt) => { promptEl.value = prompt; },
+    chatHooks,
+  });
+}

@@ -185,32 +185,12 @@ def test_completed_turn_is_available_from_the_conversation_api():
     assert turns[-1]["blocks"] == [{"type": "text", "md": "Hi"}]
 
 
-def test_incomplete_stream_recovery_uses_the_conversation_renderer_boundary():
-    """The transport has one bounded lookup; conversations owns stored-turn rendering."""
+def test_incomplete_stream_recovery_node_harness_is_shipped():
+    """The browser transport cases run in Node without a frontend dependency."""
     from artmind.webui.app import WEBUI_DIR
 
-    app = (WEBUI_DIR / "static" / "app.js").read_text()
-    conversations = (WEBUI_DIR / "static" / "conversations.js").read_text()
-
-    assert "recoverIncompleteTurn(_conversationId, _prompt, _data) {}" in app
-    assert "let sawTurnDone = false;" in app
-    assert "let sawError = false;" in app
-    assert 'if (event.type === "turn_done") sawTurnDone = true;' in app
-    assert 'if (event.type === "error") sawError = true;' in app
-    assert "return { sawTurnDone, sawError };" in app
-    assert "if (!sawTurnDone && !sawError) await recoverIncompleteTurn(sentConversationId, prompt);" in app
-    assert app.count("/api/conversations/${encodeURIComponent(id)}") == 1
-    assert app.count('fetch("/api/chat"') == 1
-    assert "renderTurns(" not in app
-
-    hook = conversations[conversations.index("chatHooks.recoverIncompleteTurn"):]
-    for condition in (
-        "id !== conversationId",
-        'latest?.status !== "done"',
-        "latest?.user_text !== prompt",
-    ):
-        assert condition in hook
-    assert "resetView();\n    renderTurns(data.turns);" in hook
+    harness = WEBUI_DIR.parents[1] / "test" / "webui_app_transport.test.js"
+    assert harness.is_file()
 
 
 def test_chat_reuses_session_client():
