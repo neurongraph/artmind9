@@ -56,7 +56,7 @@ class Element {
   closest() { return null; }
 }
 
-function responseForReader(chunks, onRead) {
+function responseForReader(chunks, onRead, readError) {
   let index = 0;
   const encode = new TextEncoder();
   return {
@@ -65,6 +65,7 @@ function responseForReader(chunks, onRead) {
       getReader() {
         return {
           async read() {
+            if (readError) throw readError;
             if (onRead) await onRead(index);
             if (index >= chunks.length) return { done: true };
             return { done: false, value: encode.encode(chunks[index++]) };
@@ -75,7 +76,7 @@ function responseForReader(chunks, onRead) {
   };
 }
 
-async function transport({ chunks = [], conversation, onRead, onConversationFetch, conversationJson } = {}) {
+async function transport({ chunks = [], conversation, onRead, readError, onConversationFetch, conversationJson } = {}) {
   const calls = [];
   const elements = new Map();
   const element = (id) => {
@@ -120,7 +121,9 @@ async function transport({ chunks = [], conversation, onRead, onConversationFetc
   sandbox.fetch = async (url, options = {}) => {
     calls.push({ url, options });
     if (url === "/api/health") return { ok: true, json: async () => ({ vault: "/vault" }) };
-    if (url === "/api/chat") return responseForReader(chunks, onRead?.bind(null, sandbox.__ARTMIND_APP_TEST__));
+    if (url === "/api/chat") {
+      return responseForReader(chunks, onRead?.bind(null, sandbox.__ARTMIND_APP_TEST__), readError);
+    }
     if (url === "/api/conversations?limit=30") {
       return { ok: true, json: async () => ({ conversations: [], next_cursor: null }) };
     }
@@ -181,6 +184,19 @@ test("an aborted reader that ends cleanly does not look up the conversation", as
   await page.api.send();
 
   assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat"]);
+});
+
+test("rejected AbortError and connection reads do not recover stored turns", async () => {
+  for (const error of [
+    new DOMException("stream stopped", "AbortError"),
+    new Error("connection reset"),
+  ]) {
+    const page = await transport({ conversation: done(), readError: error });
+    await page.api.send();
+
+    assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat"]);
+    assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
+  }
 });
 
 test("a changed conversation skips recovery before issuing its GET", async () => {

@@ -83,3 +83,12 @@ The prior synthetic failure sequence can be represented entirely by test
 events: an interim federated status is not final, the final result reaches the
 same SSE response, and the browser has a bounded recovery path if it does not.
 No additional provider call, vault query, or background poll is performed.
+
+## Validation
+
+Focused offline validation ran:
+
+- `node --test test/webui_app_transport.test.js`
+- `uv run --offline --group dev pytest -q test/test_webui_app.py test/test_webui_session_resume.py test/test_conversations_api.py`
+
+These checks made no hosted-fixture call and no real-vault or provider call.
