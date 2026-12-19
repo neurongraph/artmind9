@@ -17,7 +17,8 @@ const traceListEl = document.getElementById("trace-list");
 const traceBadgeEl = document.getElementById("trace-badge");
 
 let streaming = false;
-let abortController = null;
+let abortController = null; // owned by the current turn: its chat stream and any recovery lookup
+let chatStreamOpen = false;  // the server-side turn may still be running
 let toolCount = 0;
 
 // per-turn rendering state
@@ -427,9 +428,7 @@ function handleEvent(ev) {
 }
 
 // ── streaming transport ──────────────────────────────────────────────
-async function streamTurn(prompt) {
-  const controller = new AbortController();
-  abortController = controller;
+async function streamTurn(prompt, controller) {
   const response = await fetch("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -465,21 +464,64 @@ async function streamTurn(prompt) {
   return { sawTurnDone, sawError, aborted: controller.signal.aborted };
 }
 
-async function recoverIncompleteTurn(id, prompt) {
+// A local database read: generous, but finite so a stalled lookup cannot keep
+// the turn (and with it the composer and conversation switching) open.
+const RECOVERY_TIMEOUT_MS = 10000;
+
+// Settles with `promise`, or rejects as soon as `signal` aborts, so a response
+// that ignores the abort still cannot hold the turn open.
+// The inner promise is always observed, so its own later AbortError is never an
+// unhandled rejection.
+function untilAborted(promise, signal) {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("recovery aborted", "AbortError"));
+    const settle = (finish) => (value) => {
+      signal.removeEventListener("abort", onAbort);
+      finish(value);
+    };
+    promise.then(settle(resolve), settle(reject));
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+// One lookup of the stored turn, bounded by RECOVERY_TIMEOUT_MS and cancelled by
+// Stop through the turn's controller. It never retries or polls.
+async function recoverIncompleteTurn(id, prompt, controller) {
+  if (id !== conversationId) return;
+  const { signal } = controller;
+  let timedOut = false;
+  let failed = false;
+  const timer = setTimeout(() => {
+    if (signal.aborted) return; // Stop got there first
+    timedOut = true;
+    controller.abort();
+  }, RECOVERY_TIMEOUT_MS);
   try {
-    if (id !== conversationId) return;
-    const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
-    if (!response.ok) return;
-    const data = await response.json();
+    const url = `/api/conversations/${encodeURIComponent(id)}`;
+    const response = await untilAborted(fetch(url, { signal }), signal);
+    if (signal.aborted) return;
+    if (!response.ok) {
+      failed = true;
+      return;
+    }
+    const data = await untilAborted(response.json(), signal);
     const latest = data.turns?.[data.turns.length - 1];
     if (
+      signal.aborted ||
       id !== conversationId ||
       latest?.status !== "done" ||
       latest?.user_text !== prompt
     ) return;
     chatHooks.recoverIncompleteTurn(id, prompt, data);
   } catch (_) {
-    // Recovery is best-effort: a failed lookup must not replace the live output.
+    // Best-effort: a failed lookup keeps the live output. A Stop is not a failure.
+    failed = !signal.aborted;
+  } finally {
+    clearTimeout(timer);
+    if ((timedOut || failed) && id === conversationId) {
+      showNotice("This answer may be incomplete. Reopen the conversation to load the saved answer.");
+    }
   }
 }
 
@@ -503,10 +545,19 @@ async function send() {
   addUserMessage(prompt);
   chatHooks.onTurnStart(sentConversationId, prompt);
   setStreaming(true);
+  const controller = new AbortController();
+  abortController = controller;
   try {
-    const { sawTurnDone, sawError, aborted } = await streamTurn(prompt);
+    chatStreamOpen = true;
+    let result;
+    try {
+      result = await streamTurn(prompt, controller);
+    } finally {
+      chatStreamOpen = false;
+    }
+    const { sawTurnDone, sawError, aborted } = result;
     if (!sawTurnDone && !sawError && !aborted && conversationId === sentConversationId) {
-      await recoverIncompleteTurn(sentConversationId, prompt);
+      await recoverIncompleteTurn(sentConversationId, prompt, controller);
     }
   } catch (err) {
     if (err.name !== "AbortError") {
@@ -524,13 +575,18 @@ async function send() {
     traceId = null;
     turnEl = null;
     chatHooks.onTurnEnd(sentConversationId);
+    if (abortController === controller) abortController = null;
     setStreaming(false);
     promptEl.focus();
   }
 }
 
 async function stop() {
+  const serverTurnOpen = chatStreamOpen;
   if (abortController) abortController.abort();
+  // During recovery the server turn has already finished: an interrupt would
+  // reach an idle agent, or the next turn if it arrived late.
+  if (!serverTurnOpen) return;
   try {
     await fetch(`/api/session/${conversationId}/interrupt`, { method: "POST" });
   } catch (_) { /* server may already be gone */ }
@@ -614,6 +670,8 @@ window.addEventListener("pagehide", () => {
 if (globalThis.__ARTMIND_APP_TEST__) {
   Object.assign(globalThis.__ARTMIND_APP_TEST__, {
     send,
+    stop,
+    isStreaming: () => streaming,
     abortTurn: () => abortController?.abort(),
     setConversationId: (id) => { conversationId = id; },
     setPrompt: (prompt) => { promptEl.value = prompt; },

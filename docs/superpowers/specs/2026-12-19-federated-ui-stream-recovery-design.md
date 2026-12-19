@@ -51,6 +51,28 @@ prompt just sent, the UI replaces the incomplete live rendering with the stored
 turn rendering. It does not retry after an error, does not poll, and does not
 make a second chat request.
 
+The lookup is time-bounded and cancellable. Each turn owns one
+`AbortController`, created by `send()`: its signal goes to the `/api/chat`
+request and to the recovery GET, and Stop aborts it. The recovery arms a
+`RECOVERY_TIMEOUT_MS` (10 s) deadline that aborts the same controller; the
+deadline covers reading the response body as well as the headers, and is
+cleared whenever recovery settles. Each await races the signal, so a response
+that ignores the abort still cannot hold the turn open, and the signal is checked
+again immediately before rendering: once the turn is aborted, nothing renders,
+whatever the response does later. `send()` therefore always reaches its
+`finally`, which clears `streaming` and re-enables the composer.
+
+Stop sends `/api/session/<id>/interrupt` only while the chat stream is still
+open. During recovery the server turn has already finished and released its
+claim, so an interrupt would reach an idle agent, or the user's next turn if the
+request arrived after it started.
+
+The stored turn is marked `done` only when the server's recorder saw
+`turn_done`, the same event stream the browser reads. Recovery therefore helps
+when that frame was emitted but did not reach the page (a stream cut after the
+final frame was yielded, or a buffering proxy); a turn the server itself ended
+without `turn_done` is stored as `interrupted` and is not recovered.
+
 The existing conversation renderer remains the sole renderer of stored turn
 blocks. The recovery route therefore uses the same sanitisation and provenance
 rendering as reopening a conversation, rather than parsing server-side answer
@@ -63,6 +85,10 @@ text in the transport code.
   do not claim a server result was delivered.
 - A clean stream end with no completed stored matching turn: retain the live
   interim output and show no duplicate answer.
+- A recovery lookup that times out, fails, or returns an HTTP error: retain the
+  live output and show one notice that the answer may be incomplete and that
+  reopening the conversation loads the saved answer.
+- Stop during recovery: abort the lookup, render nothing, show no notice.
 - A stale response after a new conversation or new turn: ignore it using the
   existing conversation/open sequence guards.
 
@@ -76,6 +102,12 @@ text in the transport code.
    the active conversation once and renders a matching completed final turn.
 4. Browser transport tests assert no reconciliation after a delivered
    `turn_done`, an aborted/error stream, or a stale conversation response.
+5. With injected fake timers and a fetch stub that honours `signal`: a recovery
+   GET or body that never settles is aborted at the deadline, renders nothing,
+   shows the notice and releases `streaming`; Stop during recovery aborts the
+   GET, sends no interrupt, renders nothing and shows no notice; a body that
+   resolves after Stop is not rendered; no timer outlives a turn; Stop while the
+   stream is open still sends the interrupt.
 
 ## Acceptance criteria
 

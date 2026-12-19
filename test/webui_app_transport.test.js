@@ -76,8 +76,34 @@ function responseForReader(chunks, onRead, readError) {
   };
 }
 
-async function transport({ chunks = [], conversation, onRead, readError, onConversationFetch, conversationJson } = {}) {
+// Deterministic timers: nothing fires until a test calls fireAll().
+function fakeTimers() {
+  const pending = new Map();
+  let next = 1;
+  return {
+    setTimeout(fn, ms) { const id = next++; pending.set(id, { fn, ms }); return id; },
+    clearTimeout(id) { pending.delete(id); },
+    pending: () => [...pending.values()],
+    fireAll() {
+      const due = [...pending.entries()];
+      pending.clear();
+      for (const [, timer] of due) timer.fn();
+    },
+  };
+}
+
+// A promise that never settles on its own: it rejects only when `signal` aborts.
+function untilAborted(signal) {
+  return new Promise((_, reject) => {
+    const fail = () => reject(new DOMException("aborted", "AbortError"));
+    if (signal?.aborted) fail();
+    else signal?.addEventListener("abort", fail, { once: true });
+  });
+}
+
+async function transport({ chunks = [], conversation, onRead, readError, onConversationFetch, conversationJson, recovery } = {}) {
   const calls = [];
+  const timers = fakeTimers();
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -85,6 +111,9 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
   };
   const sandbox = {
     AbortController,
+    DOMException,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
     CSS: { escape: (value) => value },
     DOMPurify: { sanitize: (value) => value },
     TextDecoder,
@@ -127,8 +156,10 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
     if (url === "/api/conversations?limit=30") {
       return { ok: true, json: async () => ({ conversations: [], next_cursor: null }) };
     }
+    if (url === "/api/session/tab-1/interrupt") return { ok: true, json: async () => ({ ok: true }) };
     if (url === "/api/conversations/tab-1") {
       onConversationFetch?.();
+      if (recovery) return recovery(options);
       return { ok: true, json: async () => conversationJson ? conversationJson() : conversation };
     }
     throw new Error(`unexpected fetch: ${url}`);
@@ -140,7 +171,7 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
   calls.length = 0;
   sandbox.__ARTMIND_APP_TEST__.setConversationId("tab-1");
   sandbox.__ARTMIND_APP_TEST__.setPrompt("silver?");
-  return { api: sandbox.__ARTMIND_APP_TEST__, calls, chat: element("chat") };
+  return { api: sandbox.__ARTMIND_APP_TEST__, calls, chat: element("chat"), timers };
 }
 
 const done = (prompt = "silver?") => ({
@@ -163,6 +194,8 @@ test("a clean incomplete stream performs one matching persisted-turn recovery", 
   assert.equal(page.chat.children[1].className, "turn");
   assert.match(renderedText(page.chat), /29 silver tokens/);
   assert.doesNotMatch(renderedText(page.chat), /partial/);
+  assert.deepEqual(page.timers.pending(), [], "the recovery deadline is cleared once recovery settles");
+  assert.equal(page.api.isStreaming(), false);
 });
 
 test("a delivered final event or stream error does not look up the conversation", async () => {
@@ -238,4 +271,136 @@ test("a conversation change while the recovery JSON is in flight does not render
 
   assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat", "/api/conversations/tab-1"]);
   assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
+});
+
+const NOTICE = /may be incomplete/;
+
+// Starts a turn whose SSE stream ends cleanly without turn_done and resolves
+// once the recovery GET has been issued (its deadline is then armed).
+async function startRecovery(options) {
+  let started;
+  const recoveryStarted = new Promise((resolve) => { started = resolve; });
+  const page = await transport({ chunks: [], onConversationFetch: () => started(), ...options });
+  const sending = page.api.send();
+  await recoveryStarted;
+  return { page, sending, recoveryCall: () => page.calls.find((call) => call.url === "/api/conversations/tab-1") };
+}
+
+test("a recovery GET that never answers is aborted at its deadline and releases the composer", async () => {
+  const { page, sending, recoveryCall } = await startRecovery({
+    recovery: (options) => untilAborted(options.signal),
+  });
+  assert.equal(page.api.isStreaming(), true);
+  assert.equal(page.timers.pending().length, 1, "one recovery deadline is armed");
+  const { ms } = page.timers.pending()[0];
+  assert.ok(Number.isFinite(ms) && ms > 0 && ms <= 30000, `the deadline is finite (${ms} ms)`);
+  page.timers.fireAll();
+  await sending;
+
+  assert.equal(recoveryCall().options.signal.aborted, true);
+  assert.equal(page.api.isStreaming(), false);
+  assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
+  assert.match(renderedText(page.chat), NOTICE, "a timed-out recovery says the answer may be incomplete");
+});
+
+test("a recovery body that stalls is aborted at its deadline", async () => {
+  const { page, sending, recoveryCall } = await startRecovery({
+    recovery: (options) => ({ ok: true, json: () => untilAborted(options.signal) }),
+  });
+  page.timers.fireAll();
+  await sending;
+
+  assert.equal(recoveryCall().options.signal.aborted, true);
+  assert.equal(page.api.isStreaming(), false);
+  assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
+  assert.match(renderedText(page.chat), NOTICE);
+});
+
+test("Stop during recovery aborts the GET, renders nothing and shows no notice", async () => {
+  const { page, sending, recoveryCall } = await startRecovery({
+    recovery: (options) => untilAborted(options.signal),
+  });
+  await page.api.stop();
+  await sending;
+
+  assert.equal(recoveryCall().options.signal.aborted, true);
+  assert.ok(
+    !page.calls.some((call) => call.url === "/api/session/tab-1/interrupt"),
+    "the server turn is over: Stop during recovery sends no interrupt that could reach the next turn",
+  );
+  assert.equal(page.api.isStreaming(), false);
+  assert.deepEqual(page.timers.pending(), []);
+  assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
+  assert.doesNotMatch(renderedText(page.chat), NOTICE);
+});
+
+test("a recovery response that arrives after Stop is not rendered", async () => {
+  let releaseJson;
+  let bodyStarted;
+  const reading = new Promise((resolve) => { bodyStarted = resolve; });
+  const { page, sending } = await startRecovery({
+    // This body ignores the abort signal, as a response that settled late would.
+    recovery: () => ({
+      ok: true,
+      json: () => new Promise((resolve) => { releaseJson = resolve; bodyStarted(); }),
+    }),
+  });
+  await reading;
+  await page.api.stop();
+  await sending; // released by Stop alone, before the body settles
+  assert.equal(page.api.isStreaming(), false);
+  releaseJson(done());
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(page.api.isStreaming(), false);
+  assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
+  assert.doesNotMatch(renderedText(page.chat), NOTICE);
+});
+
+test("a failed recovery lookup shows the incomplete-answer notice", async () => {
+  const page = await transport({ chunks: [], recovery: () => ({ ok: false, status: 500 }) });
+  await page.api.send();
+
+  assert.equal(page.api.isStreaming(), false);
+  assert.match(renderedText(page.chat), NOTICE);
+});
+
+test("a finished recovery leaves no timer that could abort the next turn", async () => {
+  const recovered = await transport({ conversation: done(), chunks: [] });
+  await recovered.api.send();
+  assert.deepEqual(recovered.timers.pending(), []);
+  recovered.api.setPrompt("silver?");
+  const second = recovered.api.send();
+  await second;
+  const recoveryCalls = recovered.calls.filter((call) => call.url === "/api/conversations/tab-1");
+  assert.equal(recoveryCalls.length, 2);
+  assert.equal(recoveryCalls[1].options.signal.aborted, false);
+  const chats = recovered.calls.filter((call) => call.url === "/api/chat");
+  assert.notEqual(chats[0].options.signal, chats[1].options.signal, "each turn owns its own controller");
+  assert.match(renderedText(recovered.chat), /29 silver tokens/);
+});
+
+test("Stop while the chat stream is open still interrupts the server turn", async () => {
+  let resumeRead;
+  let readStarted;
+  const reading = new Promise((resolve) => { readStarted = resolve; });
+  const page = await transport({
+    conversation: done(),
+    chunks: [frame({ type: "text_delta", text: "partial" })],
+    onRead: async (_api, index) => {
+      if (index === 1) {
+        readStarted();
+        await new Promise((resolve) => { resumeRead = resolve; });
+      }
+    },
+  });
+  const sending = page.api.send();
+  await reading;
+  await page.api.stop();
+  resumeRead();
+  await sending;
+
+  assert.ok(page.calls.some((call) => call.url === "/api/session/tab-1/interrupt"));
+  assert.ok(!page.calls.some((call) => call.url === "/api/conversations/tab-1"), "a stopped stream is not recovered");
+  assert.equal(page.api.isStreaming(), false);
 });
