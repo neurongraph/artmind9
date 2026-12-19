@@ -18,7 +18,10 @@ from __future__ import annotations
 
 import csv
 import io
+import os
 import shutil
+import signal
+import subprocess
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +42,12 @@ TABLE_ROWS = 5
 #: Letters a pdf's text layer must hold to be described from it without docling.
 MIN_PDF_TEXT_CHARS = 200
 
+#: docling's limits for one file: an index needs the opening pages, not the document.
+DOCLING_TIMEOUT_ENV = "ARTMIND_INDEX_DOCLING_TIMEOUT_S"
+DEFAULT_DOCLING_TIMEOUT_S = 90
+DOCLING_PAGES_ENV = "ARTMIND_INDEX_DOCLING_PAGES"
+DEFAULT_DOCLING_PAGES = 5
+
 #: describe one image file → its description, or None (the caller's cached image call).
 ImageDescriber = Callable[[Path], "str | None"]
 
@@ -49,6 +58,7 @@ class Converted:
     why: str | None = None      # why there is no text
     converted: bool = False     # a temp conversion ran
     image_calls: int = 0
+    timed_out: bool = False     # docling ran past its timeout
 
 
 def kind_of(rel: str, *, images: bool) -> str:
@@ -165,16 +175,58 @@ def _table_sample(path: Path, limit: int) -> str:
     return "\n".join(lines)[:limit]
 
 
+def docling_timeout(env: dict | None = None) -> int:
+    """Seconds one docling conversion may take (`ARTMIND_INDEX_DOCLING_TIMEOUT_S`, 10-3600)."""
+    return _int_env(DOCLING_TIMEOUT_ENV, DEFAULT_DOCLING_TIMEOUT_S, 10, 3600, env)
+
+
+def docling_pages(env: dict | None = None) -> int:
+    """Pages docling converts from the start of a pdf or pptx (`ARTMIND_INDEX_DOCLING_PAGES`, 1-200):
+    a description needs a sample, not the whole document."""
+    return _int_env(DOCLING_PAGES_ENV, DEFAULT_DOCLING_PAGES, 1, 200, env)
+
+
+def _int_env(name: str, default: int, low: int, high: int, env: dict | None) -> int:
+    raw = (env if env is not None else os.environ).get(name)
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        return default
+    return max(low, min(value, high))
+
+
+class DoclingTimeout(RuntimeError):
+    """docling ran past `docling_timeout()`; its whole process group was killed."""
+
+
+def _run_docling(argv: list[str], cwd: Path, timeout: int) -> tuple[int, str, str]:
+    """`argv` in its own process group, killed whole on timeout: `uv run` starts docling as a
+    child, so killing `uv` alone would leave docling running (and holding its memory)."""
+    env = {**os.environ, "NO_COLOR": "1", "TERM": "dumb"}
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        raise DoclingTimeout(f"docling took longer than {timeout}s") from None
+    return proc.returncode, out, err
+
+
 def _docling_cli(source: Path, out_dir: Path, *, images: bool) -> Path:
     """The docling CLI on a pdf or pptx, markdown and JSON into `out_dir`; the markdown's path.
-    With images off, docling writes placeholders and exports no image."""
+    With images off, docling writes placeholders and exports no image. Only the first
+    `docling_pages()` pages are converted, within `docling_timeout()` seconds."""
     import paths
-    from utils.functions import run_command
 
     mode = "referenced" if images else "placeholder"
-    cmd = (f'uv run docling --to md --to json --image-export-mode {mode} '
-           f'--output "{out_dir}" "{source}"')
-    code, out, err = run_command(cmd, cwd=paths.PROJECT_ROOT)
+    argv = ["uv", "run", "docling", "--to", "md", "--to", "json", "--image-export-mode", mode,
+            "--page-range", f"1-{docling_pages()}", "--output", str(out_dir), str(source)]
+    code, out, err = _run_docling(argv, paths.PROJECT_ROOT, docling_timeout())
     md = out_dir / f"{source.stem}.md"
     if code != 0 or not md.exists():
         raise RuntimeError(f"docling failed on {source.name}: {(err or out or '').strip()[-300:]}")
@@ -251,6 +303,8 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
                 text, calls = _with_image_descriptions(md, text, describe_image)
             return Converted(text[:limit] if text.strip() else None,
                              None if text.strip() else "the conversion held no text", True, calls)
+    except DoclingTimeout as exc:
+        return Converted(None, f"{exc}; listed by name (`--rebuild` tries it again)", True, timed_out=True)
     except Exception as exc:
         return Converted(None, f"could not be read: {type(exc).__name__}: {str(exc)[:200]}")
     return Converted(None, name_only_reason(rel, images=images))

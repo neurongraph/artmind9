@@ -8,6 +8,8 @@ them merely touched) and estimates one LLM call per changed, describable file.
 from __future__ import annotations
 
 import hashlib
+import sys
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -69,6 +71,24 @@ def _name_only(stat, why: str, sha: str | None = None) -> sc.FileRecord:
     return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, None, "name-only", why)
 
 
+def _progress(root: RootConfig, n: int, total: int, rel: str, step: str, started: float) -> None:
+    """One `index-lite:` line on stderr per file read, so a slow or stuck run can be told apart
+    (stdout keeps only the JSON). `step`: what the file took (`cache`, `text`, `docling`, ...)."""
+    print(f"index-lite: {root.name} {n}/{total} {rel} ({step}, {time.monotonic() - started:.1f}s)",
+          file=sys.stderr, flush=True)
+
+
+def _step_of(rel: str, root: RootConfig, record: sc.FileRecord, cached: bool) -> str:
+    if cached:
+        return "cache"
+    if record.why and "docling took longer" in record.why:
+        return "docling timeout"
+    kind = convert.kind_of(rel, images=root.images)
+    if not record.description:
+        return "name-only"
+    return "converted+llm" if kind == "convert" else f"{kind}+llm"
+
+
 def _describe_file(root: RootConfig, stat, sha: str, describer: Describer, tmp: Path, limit: int,
                    result: RootResult) -> sc.FileRecord:
     if not root.llm:
@@ -82,6 +102,8 @@ def _describe_file(root: RootConfig, stat, sha: str, describer: Describer, tmp: 
     got = convert.text_for(root.path / stat.rel, stat.rel, tmp, limit=limit, images=root.images,
                            describe_image=describer.describe_image if root.images else None)
     result.conversions += int(got.converted)
+    if got.timed_out:
+        result.warnings.append(f"{root.name}: {stat.rel}: {got.why}")
     if got.text is None:
         return _name_only(stat, got.why or "nothing to describe", sha)
     if kind == "image":
@@ -134,10 +156,12 @@ def _run_files(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, m
             records[stat.rel] = old
     limit = sample_chars()
     with convert.temp_dir() as tmp:
-        for stat in now:
+        for n, stat in enumerate(now, 1):
+            started, hits = time.monotonic(), describer.cache_hits
             sha = found.shas.get(stat.rel) or sha256_file(root.path / stat.rel)
             rec = _describe_file(root, stat, sha, describer, tmp, limit, result)
             records[stat.rel] = rec
+            _progress(root, n, len(now), stat.rel, _step_of(stat.rel, root, rec, describer.cache_hits > hits), started)
     result.described = sum(1 for r in records.values() if r.description)
     result.name_only = sum(1 for r in records.values() if not r.description)
     result.files = len(records)
@@ -269,11 +293,16 @@ def _run_project(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool,
                 sha = found.shas.get(stat.rel) or sha256_file(root.path / stat.rel)
                 records[stat.rel] = sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, None, "folder")
                 if root.llm and len(samples) < PROJECT_SAMPLE_FILES:
+                    started = time.monotonic()
                     got = convert.text_for(root.path / stat.rel, stat.rel, tmp, limit=per_file, images=root.images,
                                            describe_image=describer.describe_image if root.images else None)
                     result.conversions += int(got.converted)
+                    if got.timed_out:
+                        result.warnings.append(f"{root.name}: {stat.rel}: {got.why}")
                     if got.text:
                         samples.append((stat.rel, got.text))
+                    step = "docling timeout" if got.timed_out else ("sampled" if got.text else "no text")
+                    _progress(root, len(samples), PROJECT_SAMPLE_FILES, stat.rel, step, started)
             for rec in found.gone:
                 records.pop(rec.path, None)
             if not root.llm:
@@ -284,7 +313,10 @@ def _run_project(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool,
             if readme_path.exists():
                 _, current, _ = readme.parse_sections(readme_path.read_text(encoding="utf-8", errors="replace"))
             parts = (hashlib.sha256(repr(samples).encode()).hexdigest(), readme.block_sha(current or ""))
+            started = time.monotonic()
             block = readme_block(describer.model, readme.prompt_for(folder, current, samples), parts, describer)
+            _progress(root, changed_folders.index(folder) + 1, len(changed_folders), f"{folder}/{readme.README_NAME}",
+                      "README llm" if block is not None else "README call failed", started)
             if block is None:
                 result.warnings.append(f"{root.name}: {folder}: the README call failed; its block is unchanged")
                 continue
