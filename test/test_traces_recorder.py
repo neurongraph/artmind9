@@ -242,3 +242,17 @@ def test_error_event_without_answer_is_an_error_turn():
     turn = store.get_turn(rec.trace_id)
     assert turn["status"] == "error"
     assert len(turn["error_message"]) == 2000
+
+
+def test_subagent_events_are_not_recorded_and_tagged_tools_still_are():
+    # spec 2026-12-19 subagent activity §6.3: a child's tool calls keep their
+    # trace rows (match_tool_ids reads them); the row events add nothing.
+    rec = TraceRecorder.start(source="admin", question="q")
+    rec.observe({"type": "subagent", "id": "ses_child", "tool_id": None, "label": "Reader",
+                 "status": "running", "activity": None, "tool_uses": None})
+    rec.observe({"type": "tool_call", "id": "ses_child:c1", "name": "bash", "input": "{}",
+                 "subagent_id": "ses_child", "_trace": {"input": {"command": "artmind query orient"}}})
+    rec.observe({"type": "tool_result", "tool_id": "ses_child:c1", "content": "ok",
+                 "subagent_id": "ses_child", "_trace": {"content": "ok"}})
+    rec.finish()
+    assert [e["type"] for e in store.list_events(rec.trace_id)] == ["tool_call", "tool_result"]

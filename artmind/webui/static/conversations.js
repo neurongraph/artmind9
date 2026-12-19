@@ -294,6 +294,7 @@
     textBlock = null;
     thinkingBlock = null;
     traceId = null;
+    clearSubagents(); // a recovered or switched view drops the live strip
   }
 
   function renderThinking(block) {

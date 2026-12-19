@@ -205,3 +205,19 @@ def test_an_explicit_error_wins_over_the_missing_turn_done():
     rec.finish()
     turn = _only_turn()
     assert (turn["status"], turn["error_message"]) == ("error", "boom")
+
+
+def test_subagent_events_and_tags_change_nothing_stored():
+    # spec 2026-12-19 subagent activity §6.3: live only in v1.
+    plain, tagged = _start(cid="c1"), _start(cid="c2")
+    tool = {"type": "tool_call", "id": "t1", "name": "bash", "input": "{}"}
+    result = {"type": "tool_result", "tool_id": "t1", "content": "ok"}
+    row = {"type": "subagent", "id": "ses_child", "tool_id": None, "label": "Reader",
+           "status": "running", "activity": "execute", "tool_uses": 1}
+    _feed(plain, [tool, result, {"type": "text_delta", "text": "A"}, {"type": "turn_done", "turns": 1}])
+    _feed(tagged, [row, {**tool, "subagent_id": "ses_child"}, {**result, "subagent_id": "ses_child"},
+                   row, {"type": "text_delta", "text": "A"}, {"type": "turn_done", "turns": 1}])
+    plain.finish()
+    tagged.finish()
+    assert _only_turn("c2")["blocks"] == _only_turn("c1")["blocks"]
+    assert _only_turn("c2")["answer_text"] == "A"

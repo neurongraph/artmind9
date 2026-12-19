@@ -131,6 +131,8 @@
   </aside>
 
   <div class="composer-wrap">
+    <div id="subagent-strip" class="subagent-strip" hidden></div>
+    <div id="subagent-live" class="visually-hidden" role="status" aria-live="polite"></div>
     <form id="composer" class="composer">
       <textarea id="prompt" rows="1" placeholder="Ask the admin assistant…" aria-label="Message" autofocus>{{ prefill | default("") }}</textarea>
       <button id="send" type="submit" class="send-btn" disabled aria-label="Send">

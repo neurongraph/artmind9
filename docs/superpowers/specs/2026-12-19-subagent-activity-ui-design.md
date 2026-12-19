@@ -1,6 +1,7 @@
 # Subagent activity in the chat UIs
 
-Date: 2026-12-19. Status: **design, not built.** Revised the same day after an
+Date: 2026-12-19. Status: **built 2026-12-19** except the drawer grouping in
+§8.2 (§14). Revised the same day after an
 independent review (§12) and the P0 probes (§13). Covers both agent backends (Claude SDK and opencode
 over ACP). Follows `2026-12-19-federated-ui-stream-recovery-design.md` and
 assumes its bounded recovery and turn-owned abort controller.
@@ -249,8 +250,9 @@ away:
   goes away. If any subagent ran, one line is added at the bottom of the turn,
   for example "3 subagents · 2 done, 1 failed · 3m 12s". Recovery re-renders
   the stored turn, so that line is lost then (v1 limit; §8.3).
-- Labelled `role="status"` with `aria-live="polite"`. Only changes in the
-  running count are announced, not each tick.
+- The strip is not a live region. A visually hidden `role="status"` element
+  beside it holds only "N of M subagents running", so screen readers hear
+  changes in the count and never the ticking times.
 
 ### 8.2 Drawer
 
@@ -258,9 +260,11 @@ away:
   `subagent` event sets a `done` dot **back** to `running`. On the SDK,
   `TaskStarted` can arrive after the "launched" result has turned it green.
   When the row ends, the dot becomes `done` or `error`.
-- On ACP, child tool cards (events with `subagent_id`) go under their
-  subagent's heading ("Read vault brain01 · 6 tools"), as a collapsed group.
-  Stored turns replay them as today, ungrouped (§8.3).
+- When the turn ends, a card whose row never got a final status (Stop, a
+  dropped stream) is set to `error`, so no card is left spinning.
+- **Not built in v1:** on ACP, grouping child tool cards (events with
+  `subagent_id`) under their subagent's heading. They stay in the drawer's
+  list as today; `subagent_id` is sent so the grouping can be added later.
 
 ### 8.3 Later, not v1
 
@@ -411,3 +415,27 @@ ids. One run per backend, so the timings are examples, not limits.
    Statuses seen: `created` and `running` only. No end status arrived before
    the turn ended. With the trace and stored-turn cost in §4.2, this confirms
    keeping the flag off.
+
+## 14. Build notes (2026-12-19)
+
+Built as §5-§8 say, with these changes from an independent review of the
+code:
+
+- **SDK rows only for `Agent` calls.** The SDK also sends task messages for
+  background Bash and Monitor tasks. `EventMapper` opens a row only for a
+  `tool_use_id` it saw as an `Agent` (or `Task`) call this turn, which also
+  drops a late task message from an earlier turn.
+- **ACP link in either order.** If a child speaks before its launch call
+  reports the session id, the row opens from the marker; the launch then adds
+  its card and label to that row, keeping its status.
+- **Every subagent event keeps its row alive**, `tool_call_update` included.
+- **The summary line is written even when the turn has no text** (`ensureTurn`).
+
+Known, not changed: `ConversationRecorder` and `TraceRecorder` still treat a
+child's `tool_call`/`tool_result` as they treat the parent's, so a child tool
+call flushes the parent's text buffer and a child result resets the stored
+answer. This predates the change and matters only if the parent writes text
+while a child runs, which opencode does not do (it waits for the child).
+
+Checked live in the admin console on both backends (one federated question
+each): the strip, its counts and times, the drawer dot and the summary line.

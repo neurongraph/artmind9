@@ -14,13 +14,17 @@ from claude_agent_sdk import (
     HookMatcher,
     ResultMessage,
     StreamEvent,
+    TaskNotificationMessage,
+    TaskProgressMessage,
+    TaskStartedMessage,
+    TaskUpdatedMessage,
     TextBlock,
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
 )
 
-from artmind.webui.backends.base import TRACE_CLIP, clip
+from artmind.webui.backends.base import TRACE_CLIP, clip, subagent_event
 from artmind.webui.profiles import AgentProfile, QA_PROFILE
 from artmind.webui.tool_gate import (
     DENIED_TOOLS,
@@ -267,6 +271,12 @@ def _text_of(content: Any) -> str:
     return str(content or "")
 
 
+# TaskUpdated reports the raw `killed`; the CLI maps it to `stopped` only in
+# its task_notification. Other values not listed here are not final.
+_TASK_FINAL_STATUS = {"completed": "completed", "failed": "failed", "stopped": "stopped",
+                      "killed": "stopped"}
+
+
 class EventMapper:
     """Maps one turn's SDK messages onto UI event dicts.
 
@@ -280,8 +290,18 @@ class EventMapper:
         # key with the unclipped data; TraceRecorder strips it before SSE.
         self._capture = capture
         self._model: str | None = None
+        # Subagent rows: task_id -> the Agent call's tool_use_id (TaskUpdated
+        # carries no tool_use_id), and the rows already closed.
+        self._task_rows: dict[str, str] = {}
+        self._closed_rows: set[str] = set()
+        # Agent calls seen this turn: only their tasks are subagents (the SDK
+        # also sends task messages for background Bash and Monitor).
+        self._agent_calls: set[str] = set()
 
     def map(self, message: Any) -> list[dict[str, Any]]:
+        if isinstance(message, (TaskStartedMessage, TaskProgressMessage,
+                                TaskNotificationMessage, TaskUpdatedMessage)):
+            return self._map_task(message)
         if isinstance(message, StreamEvent):
             return self._map_stream_event(message)
         if isinstance(message, AssistantMessage):
@@ -295,6 +315,8 @@ class EventMapper:
                 events.append({"type": "error", "message": text or message.error})
             for b in message.content:
                 if isinstance(b, ToolUseBlock):
+                    if b.name in ("Agent", "Task"):
+                        self._agent_calls.add(b.id)
                     event = {"type": "tool_call", "id": b.id, "name": b.name, "input": clip(b.input)}
                     if self._capture:
                         event["_trace"] = {"input": b.input, "parent_tool_id": message.parent_tool_use_id}
@@ -323,6 +345,33 @@ class EventMapper:
                 event["_trace"] = {"usage": message.usage, "model": self._model, "result": message.result}
             return [event]
         return []
+
+    def _map_task(self, message: Any) -> list[dict[str, Any]]:
+        """A subagent's start, progress or end, as a `subagent` row event."""
+        task_id = getattr(message, "task_id", None)
+        tool_id = getattr(message, "tool_use_id", None) or self._task_rows.get(task_id)
+        if not tool_id:
+            return []  # no row to attach it to
+        if tool_id not in self._agent_calls:
+            return []  # a background Bash or Monitor task, or another turn's
+        if task_id:
+            self._task_rows[task_id] = tool_id
+        if tool_id in self._closed_rows:
+            return []  # TaskUpdated and TaskNotification both end a task
+        usage = getattr(message, "usage", None) or {}
+        tool_uses = usage.get("tool_uses") if isinstance(usage, dict) else None
+        if isinstance(message, TaskStartedMessage):
+            return [subagent_event(tool_id, tool_id=tool_id, label=message.description, status="running")]
+        if isinstance(message, TaskProgressMessage):
+            return [subagent_event(tool_id, tool_id=tool_id, status="running",
+                                   activity=message.last_tool_name, tool_uses=tool_uses)]
+        raw = message.status if isinstance(message, TaskNotificationMessage) else (
+            message.status or (message.patch or {}).get("status"))
+        status = _TASK_FINAL_STATUS.get(raw)
+        if status is None:
+            return []
+        self._closed_rows.add(tool_id)
+        return [subagent_event(tool_id, tool_id=tool_id, status=status, tool_uses=tool_uses)]
 
     def _map_stream_event(self, message: StreamEvent) -> list[dict[str, Any]]:
         if message.parent_tool_use_id:

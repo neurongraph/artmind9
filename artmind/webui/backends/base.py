@@ -4,7 +4,7 @@ A backend owns one conversation (one browser tab): it holds the agent
 process/connection, accepts one prompt at a time, and yields the neutral UI
 event dicts that ``static/app.js`` renders (``text_delta``, ``thinking_delta``,
 ``block_done``, ``tool_call``, ``tool_call_update``, ``tool_result``,
-``turn_done``, ``error``).
+``turn_done``, ``error``, ``subagent``).
 
 Dependency-free (stdlib only): both the Claude SDK path (``agent.py``) and the
 ACP path (``acp_events.py``) import from here, so the ACP path never has to
@@ -17,6 +17,24 @@ from typing import Any, AsyncIterator, Protocol
 UIEvent = dict[str, Any]
 
 TRACE_CLIP = 600
+
+
+SUBAGENT_LABEL_CHARS = 80
+
+
+def subagent_event(row_id: str, *, tool_id: str | None, label: str | None = None,
+                   status: str | None = None, activity: str | None = None,
+                   tool_uses: int | None = None) -> UIEvent:
+    """The `subagent` UI event both backends send (spec 2026-12-19 subagent
+    activity §5): one row per ``row_id``, a ``None`` field keeps the row's
+    previous value. Names and counts only: never a subagent's text, tool
+    input or title, summary or error."""
+    return {
+        "type": "subagent", "id": row_id, "tool_id": tool_id,
+        "label": label[:SUBAGENT_LABEL_CHARS] if isinstance(label, str) else None,
+        "status": status, "activity": activity,
+        "tool_uses": tool_uses if isinstance(tool_uses, int) and not isinstance(tool_uses, bool) else None,
+    }
 
 
 def clip(value: Any, limit: int = TRACE_CLIP) -> str:

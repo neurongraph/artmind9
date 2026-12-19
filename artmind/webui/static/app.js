@@ -15,6 +15,8 @@ const iconStop = sendBtn.querySelector(".icon-stop");
 const drawerEl = document.getElementById("drawer");
 const traceListEl = document.getElementById("trace-list");
 const traceBadgeEl = document.getElementById("trace-badge");
+const subagentStripEl = document.getElementById("subagent-strip");
+const subagentLiveEl = document.getElementById("subagent-live");
 
 let streaming = false;
 let abortController = null; // owned by the current turn: its chat stream and any recovery lookup
@@ -27,6 +29,150 @@ let turnEl = null;        // container for the current assistant turn
 let textBlock = null;     // {el, raw}
 let thinkingBlock = null; // {details, label, body, startedAt}
 let traceId = null;       // admin console: this turn's query-trace id
+
+// ── subagent activity (spec 2026-12-19 subagent activity §7, §8) ──────
+// A row is "quiet" after this long with no event for it.
+const SUBAGENT_QUIET_MS = 120000;
+const SUBAGENT_FINAL = new Set(["completed", "failed", "stopped"]);
+let subagents = new Map(); // this turn's rows, by id
+let subagentTicker = null;
+
+function formatSpan(ms) {
+  const secs = Math.max(0, Math.round(ms / 1000));
+  if (secs < 60) return `${secs}s`;
+  const mins = Math.floor(secs / 60);
+  return secs % 60 ? `${mins}m ${secs % 60}s` : `${mins}m`;
+}
+
+function runningSubagents() {
+  return [...subagents.values()].filter((row) => !SUBAGENT_FINAL.has(row.status));
+}
+
+function setToolDot(toolId, state) {
+  if (!toolId) return;
+  const card = traceListEl.querySelector(`[data-tool-id="${CSS.escape(toolId)}"]`);
+  const dot = card?.querySelector(".dot");
+  if (!dot) return;
+  dot.className = `dot ${state}`;
+  dot.title = state;
+}
+
+function renderSubagentStrip() {
+  const running = runningSubagents();
+  // Screen readers hear only the running count, from its own live region; the
+  // strip itself is not live, so its ticking times are never announced.
+  const noun = subagents.size === 1 ? "subagent" : "subagents";
+  const announced = running.length ? `${running.length} of ${subagents.size} ${noun} running` : "";
+  if (subagentLiveEl && subagentLiveEl.textContent !== announced) subagentLiveEl.textContent = announced;
+  if (!running.length) {
+    subagentStripEl.hidden = true;
+    subagentStripEl.replaceChildren();
+    return;
+  }
+  const now = Date.now();
+  const startedAt = Math.min(...[...subagents.values()].map((row) => row.startedAt));
+  const head = el("div", "subagent-head");
+  head.appendChild(el("span", "dot running"));
+  head.appendChild(el("span", null, `${announced} · ${formatSpan(now - startedAt)}`));
+  const nodes = [head];
+  for (const row of subagents.values()) {
+    const final = SUBAGENT_FINAL.has(row.status);
+    const quiet = !final && now - row.lastSeenAt >= SUBAGENT_QUIET_MS;
+    const line = el("div", quiet ? "subagent-row quiet" : "subagent-row");
+    const dot = el("span", `dot ${final ? (row.status === "completed" ? "done" : "error") : "running"}`);
+    line.appendChild(dot);
+    line.appendChild(el("span", "subagent-label", row.label || "Subagent"));
+    let detail;
+    if (final) {
+      detail = row.status === "completed"
+        ? `done in ${formatSpan(row.endedAt - row.startedAt)}`
+        : row.status;
+    } else if (quiet) {
+      detail = `no activity for ${formatSpan(now - row.lastSeenAt)}`;
+    } else {
+      const parts = [];
+      if (row.activity) parts.push(row.activity);
+      if (row.toolUses != null) parts.push(`${row.toolUses} tool${row.toolUses === 1 ? "" : "s"}`);
+      parts.push(formatSpan(now - row.startedAt));
+      detail = parts.join(" · ");
+    }
+    line.appendChild(el("span", "subagent-detail", detail));
+    nodes.push(line);
+  }
+  subagentStripEl.replaceChildren(...nodes);
+  subagentStripEl.hidden = false;
+}
+
+function syncSubagentTicker() {
+  const needed = runningSubagents().length > 0;
+  if (needed && subagentTicker === null) subagentTicker = setInterval(renderSubagentStrip, 1000);
+  if (!needed && subagentTicker !== null) {
+    clearInterval(subagentTicker);
+    subagentTicker = null;
+  }
+}
+
+function handleSubagent(ev) {
+  const now = Date.now();
+  let row = subagents.get(ev.id);
+  if (!row) {
+    // An end with no start this turn is left over from an earlier turn.
+    if (SUBAGENT_FINAL.has(ev.status)) return;
+    row = { label: null, status: "running", activity: null, toolUses: null, toolId: null,
+            startedAt: now, lastSeenAt: now, endedAt: null };
+    subagents.set(ev.id, row);
+  } else if (SUBAGENT_FINAL.has(row.status)) {
+    return; // a row ends once
+  }
+  for (const [key, field] of [["label", "label"], ["status", "status"], ["activity", "activity"],
+                              ["tool_uses", "toolUses"], ["tool_id", "toolId"]]) {
+    if (ev[key] !== null && ev[key] !== undefined) row[field] = ev[key];
+  }
+  row.lastSeenAt = now;
+  if (SUBAGENT_FINAL.has(row.status)) {
+    row.endedAt = now;
+    setToolDot(row.toolId, row.status === "completed" ? "done" : "error");
+  } else {
+    setToolDot(row.toolId, "running"); // also after a "launched" result turned it done
+  }
+  renderSubagentStrip();
+  syncSubagentTicker();
+}
+
+// Marks a row alive on any event from its subagent (spec §7).
+function touchSubagent(ev) {
+  const toolId = ev.tool_id ?? ev.id;
+  for (const [id, row] of subagents) {
+    if (id === ev.subagent_id || (toolId && row.toolId === toolId)) row.lastSeenAt = Date.now();
+  }
+}
+
+// Ends the turn's subagent view: the strip goes, one summary line stays.
+function finishSubagents() {
+  if (subagents.size) {
+    const rows = [...subagents.values()];
+    const counts = { completed: 0, failed: 0, stopped: 0, running: 0 };
+    for (const row of rows) {
+      const status = SUBAGENT_FINAL.has(row.status) ? row.status : "running";
+      counts[status] += 1;
+      // The turn is over: no card is left spinning for a row that never ended.
+      if (status === "running") setToolDot(row.toolId, "error");
+    }
+    const parts = [["completed", "done"], ["failed", "failed"], ["stopped", "stopped"], ["running", "unfinished"]]
+      .filter(([status]) => counts[status]).map(([status, word]) => `${counts[status]} ${word}`);
+    const startedAt = Math.min(...rows.map((row) => row.startedAt));
+    const noun = rows.length === 1 ? "subagent" : "subagents";
+    ensureTurn().appendChild(el("div", "subagent-summary",
+      `${rows.length} ${noun} · ${parts.join(", ")} · ${formatSpan(Date.now() - startedAt)}`));
+  }
+  clearSubagents();
+}
+
+function clearSubagents() {
+  subagents = new Map();
+  syncSubagentTicker();
+  renderSubagentStrip();
+}
 
 // Filled in by conversations.js (loaded after this file): lets the sidebar
 // follow a conversation as its first turn starts.
@@ -382,12 +528,22 @@ function handleEvent(ev) {
       break;
     case "tool_call":
       addToolCard(ev);
+      touchSubagent(ev);
       break;
     case "tool_call_update":
       updateToolCard(ev);
+      touchSubagent(ev);
       break;
     case "tool_result":
       attachToolResult(ev);
+      touchSubagent(ev);
+      // A launched subagent's card stays running until the subagent ends.
+      for (const row of subagents.values()) {
+        if (row.toolId === ev.tool_id && !SUBAGENT_FINAL.has(row.status)) setToolDot(row.toolId, "running");
+      }
+      break;
+    case "subagent":
+      handleSubagent(ev);
       break;
     case "context_restored":
       showNotice(
@@ -592,6 +748,7 @@ async function send() {
   } finally {
     finalizeThinking();
     finalizeText();
+    finishSubagents(); // before turnEl is cleared below
     if (turnEl && traceId) turnEl.appendChild(feedbackControl(traceId));
     traceId = null;
     turnEl = null;
@@ -702,5 +859,6 @@ if (globalThis.__ARTMIND_APP_TEST__) {
     setConversationId: (id) => { conversationId = id; },
     setPrompt: (prompt) => { promptEl.value = prompt; },
     chatHooks,
+    clearSubagents,
   });
 }

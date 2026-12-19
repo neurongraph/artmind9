@@ -46,7 +46,29 @@ class Element {
     this.parentNode.children = this.parentNode.children.filter((node) => node !== this);
     this.parentNode = null;
   }
-  querySelector() { return new Element(); }
+  // Enough of querySelector for the drawer: `[data-tool-id="X"]` and `.cls`
+  // return a real descendant when one matches. Anything else, or no match,
+  // keeps the old free-standing stand-in, so page setup still finds its icons.
+  // `[data-tool-id]` with no match is null, as a real DOM's would be.
+  querySelector(selector) {
+    const byTool = /^\[data-tool-id="(.*)"\]$/.exec(selector);
+    const byClass = /^\.([\w-]+)$/.exec(selector);
+    if (!byTool && !byClass) return new Element();
+    const match = (node) => byTool
+      ? node.dataset.toolId === byTool[1]
+      : String(node.className || "").split(" ").includes(byClass[1]);
+    const walk = (node) => {
+      for (const child of node.children) {
+        if (match(child)) return child;
+        const found = walk(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    const found = walk(this);
+    if (found) return found;
+    return byTool ? null : new Element();
+  }
   querySelectorAll() { return []; }
   setAttribute() {}
   removeAttribute() {}
@@ -79,10 +101,15 @@ function responseForReader(chunks, onRead, readError) {
 // Deterministic timers: nothing fires until a test calls fireAll().
 function fakeTimers() {
   const pending = new Map();
+  const intervals = new Map();
   let next = 1;
   return {
     setTimeout(fn, ms) { const id = next++; pending.set(id, { fn, ms }); return id; },
     clearTimeout(id) { pending.delete(id); },
+    setInterval(fn, ms) { const id = next++; intervals.set(id, { fn, ms }); return id; },
+    clearInterval(id) { intervals.delete(id); },
+    intervals: () => [...intervals.values()],
+    tick() { for (const timer of [...intervals.values()]) timer.fn(); },
     pending: () => [...pending.values()],
     fireAll() {
       const due = [...pending.entries()];
@@ -104,6 +131,7 @@ function untilAborted(signal) {
 async function transport({ chunks = [], conversation, onRead, readError, onConversationFetch, conversationJson, recovery, interrupt } = {}) {
   const calls = [];
   const timers = fakeTimers();
+  const clock = { now: 1_000_000 };
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -114,6 +142,10 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
     DOMException,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
+    setInterval: timers.setInterval,
+    clearInterval: timers.clearInterval,
+    // A real Date whose now() is the test's clock.
+    Date: class extends Date { static now() { return clock.now; } },
     CSS: { escape: (value) => value },
     DOMPurify: { sanitize: (value) => value },
     TextDecoder,
@@ -141,6 +173,7 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
       documentElement: { dataset: {} },
       addEventListener() {},
       getElementById: element,
+    querySelector: () => null,
       querySelectorAll() { return []; },
       createElement() { return new Element(); },
     },
@@ -174,7 +207,10 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
   calls.length = 0;
   sandbox.__ARTMIND_APP_TEST__.setConversationId("tab-1");
   sandbox.__ARTMIND_APP_TEST__.setPrompt("silver?");
-  return { api: sandbox.__ARTMIND_APP_TEST__, calls, chat: element("chat"), timers };
+  return {
+    api: sandbox.__ARTMIND_APP_TEST__, calls, chat: element("chat"), timers, clock,
+    strip: element("subagent-strip"), traceList: element("trace-list"), liveRegion: element("subagent-live"),
+  };
 }
 
 const done = (prompt = "silver?") => ({
@@ -506,4 +542,223 @@ test("an answered interrupt does not delay later sends", async () => {
   await page.api.send();
   assert.equal(urls(page).filter((url) => url === "/api/chat").length, 2);
   assert.deepEqual(page.timers.pending(), [], "no wait is armed once the interrupt has settled");
+});
+
+// ── subagent activity strip (spec 2026-12-19 subagent activity §7, §8) ───────
+const sub = (fields) => frame({ type: "subagent", tool_id: null, label: null, status: null,
+  activity: null, tool_uses: null, ...fields });
+
+// A turn whose stream pauses at chosen chunk indices until the test releases it.
+async function pausingTurn(chunks, pauseAt) {
+  const gates = new Map();
+  const reached = new Map();
+  for (const index of pauseAt) {
+    let open;
+    gates.set(index, new Promise((resolve) => { open = resolve; }));
+    gates.get(index).open = open;
+    let hit;
+    reached.set(index, new Promise((resolve) => { hit = resolve; }));
+    reached.get(index).hit = hit;
+  }
+  const page = await transport({
+    conversation: done(),
+    chunks,
+    onRead: async (_api, index) => {
+      if (gates.has(index)) { reached.get(index).hit(); await gates.get(index); }
+    },
+  });
+  const sending = page.api.send();
+  return {
+    page, sending,
+    at: (index) => reached.get(index),
+    release: (index) => gates.get(index).open(),
+  };
+}
+
+test("a running subagent shows in the strip with its label, tool and count", async () => {
+  const turn = await pausingTurn([
+    sub({ id: "a1", tool_id: "a1", label: "Read vault brain01", status: "running" }),
+    sub({ id: "a1", status: "running", activity: "Bash", tool_uses: 3 }),
+    frame({ type: "turn_done", turns: 1 }),
+  ], [2]);
+  await turn.at(2);
+  const text = renderedText(turn.page.strip);
+  assert.equal(turn.page.strip.hidden, false);
+  assert.match(text, /1 of 1 subagent running/);
+  assert.match(text, /Read vault brain01/);
+  assert.match(text, /Bash · 3 tools/);
+  assert.equal(turn.page.timers.intervals().length, 1, "one ticker while a row runs");
+  turn.release(2);
+  await turn.sending;
+  assert.equal(turn.page.strip.hidden, true, "the strip goes when the turn ends");
+  assert.deepEqual(turn.page.timers.intervals(), [], "no ticker outlives a turn");
+});
+
+test("a quiet subagent is flagged after the quiet threshold", async () => {
+  const turn = await pausingTurn([
+    sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" }),
+    frame({ type: "turn_done", turns: 1 }),
+  ], [1]);
+  await turn.at(1);
+  assert.doesNotMatch(renderedText(turn.page.strip), /no activity/);
+  turn.page.clock.now += 121_000;
+  turn.page.timers.tick();
+  assert.match(renderedText(turn.page.strip), /no activity for 2m 1s/);
+  turn.release(1);
+  await turn.sending;
+});
+
+test("finished rows say so and the turn gets one summary line", async () => {
+  const page = await transport({
+    conversation: done(),
+    chunks: [
+      sub({ id: "a1", tool_id: "a1", label: "One", status: "running" }),
+      sub({ id: "a2", tool_id: "a2", label: "Two", status: "running" }),
+      sub({ id: "a1", status: "completed" }),
+      sub({ id: "a2", status: "failed" }),
+      frame({ type: "text_delta", text: "answer" }),
+      frame({ type: "turn_done", turns: 1 }),
+    ],
+  });
+  await page.api.send();
+  const text = renderedText(page.chat);
+  assert.match(text, /2 subagents · 1 done, 1 failed/);
+  assert.equal((text.match(/subagents ·/g) || []).length, 1);
+  assert.equal(page.strip.hidden, true);
+});
+
+test("a turn without subagents shows no strip and no summary", async () => {
+  const page = await transport({ conversation: done(), chunks: [frame({ type: "text_delta", text: "hi" }), frame({ type: "turn_done", turns: 1 })] });
+  await page.api.send();
+  assert.equal(page.strip.hidden, true);
+  assert.doesNotMatch(renderedText(page.chat), /subagent/);
+  assert.deepEqual(page.timers.intervals(), []);
+});
+
+test("an end-only event for a row this turn never started is ignored", async () => {
+  const page = await transport({
+    conversation: done(),
+    chunks: [sub({ id: "old", status: "completed" }), frame({ type: "turn_done", turns: 1 })],
+  });
+  await page.api.send();
+  assert.doesNotMatch(renderedText(page.chat), /subagent/);
+});
+
+test("labels are rendered as text, never as HTML", async () => {
+  const turn = await pausingTurn([
+    sub({ id: "a1", tool_id: "a1", label: "<img src=x onerror=alert(1)>", status: "running" }),
+    frame({ type: "turn_done", turns: 1 }),
+  ], [1]);
+  await turn.at(1);
+  const nodes = [];
+  const walk = (node) => { nodes.push(node); node.children.forEach(walk); };
+  walk(turn.page.strip);
+  assert.ok(nodes.some((node) => node.textContent === "<img src=x onerror=alert(1)>"));
+  assert.ok(nodes.every((node) => !node.innerHTML), "nothing in the strip is set through innerHTML");
+  turn.release(1);
+  await turn.sending;
+});
+
+test("the Agent card stays running until its subagent ends", async () => {
+  const turn = await pausingTurn([
+    frame({ type: "tool_call", id: "a1", name: "Agent", input: "{}" }),
+    frame({ type: "tool_result", tool_id: "a1", content: "launched" }),
+    sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" }),
+    sub({ id: "a1", status: "completed" }),
+    frame({ type: "text_delta", text: "answer" }),
+    frame({ type: "turn_done", turns: 1 }),
+  ], [3, 5]);
+  const card = () => turn.page.traceList.children.find((node) => node.dataset.toolId === "a1");
+  const dot = () => card().children[0].children[0];
+  await turn.at(3);
+  assert.equal(dot().className, "dot running", "a subagent event sets a done dot back to running");
+  turn.release(3);
+  await turn.at(5); // chunk 5 is read only after chunk 4 (the end) was handled
+  assert.equal(dot().className, "dot done");
+  turn.release(5);
+  await turn.sending;
+});
+
+test("Stop and recovery both clear the strip and its ticker", async () => {
+  const stopped = await pausingTurn([
+    sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" }),
+    frame({ type: "text_delta", text: "x" }),
+  ], [1]);
+  await stopped.at(1);
+  await stopped.page.api.stop();
+  stopped.release(1);
+  await stopped.sending;
+  assert.equal(stopped.page.strip.hidden, true);
+  assert.deepEqual(stopped.page.timers.intervals(), []);
+
+  const recovered = await transport({
+    conversation: done(),
+    chunks: [sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" })],
+  });
+  await recovered.api.send();
+  assert.match(renderedText(recovered.chat), /29 silver tokens/);
+  assert.equal(recovered.strip.hidden, true);
+  assert.deepEqual(recovered.timers.intervals(), []);
+});
+
+test("after Stop an unfinished subagent's card stops spinning", async () => {
+  const turn = await pausingTurn([
+    frame({ type: "tool_call", id: "a1", name: "Agent", input: "{}" }),
+    frame({ type: "tool_result", tool_id: "a1", content: "launched" }),
+    sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" }),
+    frame({ type: "text_delta", text: "x" }),
+  ], [3]);
+  await turn.at(3);
+  const dot = () => turn.page.traceList.children.find((node) => node.dataset.toolId === "a1").children[0].children[0];
+  assert.equal(dot().className, "dot running");
+  await turn.page.api.stop();
+  turn.release(3);
+  await turn.sending;
+  assert.equal(dot().className, "dot error", "a stopped turn leaves no card running");
+});
+
+test("a turn with only subagent activity still gets its summary line", async () => {
+  const page = await transport({
+    conversation: done(),
+    chunks: [sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" }),
+             sub({ id: "a1", status: "completed" }),
+             frame({ type: "turn_done", turns: 1 })],
+  });
+  await page.api.send();
+  assert.match(renderedText(page.chat), /1 subagent · 1 done/);
+});
+
+test("any event from a subagent keeps its row from going quiet", async () => {
+  const turn = await pausingTurn([
+    sub({ id: "s1", tool_id: "launch-1", label: "Reader", status: "running" }),
+    frame({ type: "tool_call", id: "s1:c1", name: "bash", input: "{}", subagent_id: "s1" }),
+    frame({ type: "tool_call_update", id: "s1:c1", name: "bash", input: "{}", subagent_id: "s1" }),
+    frame({ type: "turn_done", turns: 1 }),
+  ], [2, 3]);
+  await turn.at(2);
+  turn.page.clock.now += 100_000;
+  turn.release(2);
+  await turn.at(3);
+  turn.page.clock.now += 100_000;
+  turn.page.timers.tick();
+  assert.doesNotMatch(renderedText(turn.page.strip), /no activity/,
+    "the tool_call_update 100 s ago refreshed the row");
+  turn.release(3);
+  await turn.sending;
+});
+
+test("only the running count is announced, through its own live region", async () => {
+  const turn = await pausingTurn([
+    sub({ id: "a1", tool_id: "a1", label: "Reader", status: "running" }),
+    frame({ type: "turn_done", turns: 1 }),
+  ], [1]);
+  await turn.at(1);
+  const live = turn.page.liveRegion;
+  assert.equal(live.textContent, "1 of 1 subagent running");
+  turn.page.clock.now += 5_000;
+  turn.page.timers.tick();
+  assert.equal(live.textContent, "1 of 1 subagent running", "ticks do not change what is announced");
+  turn.release(1);
+  await turn.sending;
+  assert.equal(live.textContent, "");
 });

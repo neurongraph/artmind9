@@ -9,13 +9,17 @@ Unknown update variants (``plan``, ``current_mode_update``, future additions)
 are ignored: ACP agents may emit variants newer than this client.
 
 A subagent's (opencode child session's) text and thought chunks are dropped;
-its tool calls are mapped like the parent's. See ``CHILD_SESSION_META``.
+its tool calls are mapped like the parent's, tagged with ``subagent_id``, and
+never close the parent's open block. Each child update also sends one
+``subagent`` row event (spec 2026-12-19 subagent activity §5, §6.2): names,
+kinds and counts only. opencode sends no per-child end on this stream, so
+``finish`` closes every running row.
 """
 
 import json
 from typing import Any
 
-from artmind.webui.backends.base import UIEvent, clip
+from artmind.webui.backends.base import UIEvent, clip, subagent_event
 
 # opencode runs a subagent as a child session. Unless the client opts in to
 # separate child notifications (artmind does not: those would take the child's
@@ -72,10 +76,30 @@ def _usage(raw: Any) -> dict:
     return out
 
 
+def _launch_input(raw: Any) -> bool:
+    """A parent tool call that starts a subagent (opencode's `task` tool)."""
+    return isinstance(raw, dict) and isinstance(raw.get("agent"), str) and "prompt" in raw
+
+
+def _launched_session(update: dict[str, Any]) -> str | None:
+    """The child session id a completed launch call reports."""
+    output = update.get("rawOutput")
+    metadata = output.get("metadata") if isinstance(output, dict) else None
+    session = metadata.get("sessionID") if isinstance(metadata, dict) else None
+    return session if isinstance(session, str) and session else None
+
+
+# How a turn's stop reason closes the rows still running when it ends.
+_FINISH_STATUS = {"cancelled": "stopped", "error": "failed"}
+
+
 class ACPEventMapper:
     def __init__(self, capture: bool = False) -> None:
         self._open_block: str | None = None
         self._capture = capture
+        self._launches: dict[str, str | None] = {}  # launch call id -> its description
+        self._ancestor: dict[str, str] = {}  # child session id -> its depth-1 row id
+        self._rows: dict[str, dict[str, Any]] = {}  # row id -> {tool_uses, open}
 
     def _flush_block(self) -> list[UIEvent]:
         if self._open_block is None:
@@ -85,11 +109,16 @@ class ACPEventMapper:
 
     def map_update(self, update: dict[str, Any]) -> list[UIEvent]:
         kind = update.get("sessionUpdate")
-        if kind in _CHUNK_KINDS and child_session(update) is not None:
+        marker = child_session(update)
+        opened: list[UIEvent] = []
+        row = self._child_row(marker, opened) if marker is not None else None
+        if kind in _CHUNK_KINDS and marker is not None:
             # A subagent's own text and thinking: never the parent's answer.
             # Dropped before the block bookkeeping, so it neither opens nor
-            # closes the parent's block. Its tool calls still map below.
-            return []
+            # closes the parent's block. It only marks its row alive.
+            if row is None:
+                return []
+            return opened or [subagent_event(row, tool_id=None, status="running")]
         if kind in _CHUNK_KINDS:
             block, event_type = _CHUNK_KINDS[kind]
             events = [] if self._open_block == block else self._flush_block()
@@ -99,7 +128,8 @@ class ACPEventMapper:
             )
             return events
 
-        events = self._flush_block()
+        # A child's tool calls never close the parent's open block.
+        events = list(opened) if marker is not None else self._flush_block()
         if kind == "tool_call":
             event: UIEvent = {
                 "type": "tool_call",
@@ -127,6 +157,9 @@ class ACPEventMapper:
                 if self._capture:
                     event["_trace"] = {"input": update["rawInput"]}
                 events.append(event)
+                if marker is None and _launch_input(update["rawInput"]):
+                    description = update["rawInput"].get("description")
+                    self._launches[event["id"]] = description if isinstance(description, str) else None
             elif status in ("completed", "failed"):
                 content = _tool_output(update)
                 if status == "failed":
@@ -140,7 +173,54 @@ class ACPEventMapper:
                     raw = _tool_output(update, clipped=False)
                     event["_trace"] = {"content": f"[failed] {raw}".rstrip() if status == "failed" else raw}
                 events.append(event)
+                call_id = event["tool_id"]
+                session = _launched_session(update) if call_id in self._launches else None
+                if session is not None:
+                    # "completed" here means launched, not finished (probe §13):
+                    # the row stays running until the turn ends.
+                    events.extend(self._open_row(session, tool_id=call_id,
+                                                 label=self._launches.pop(call_id)))
+        if row is not None:
+            for event in events:
+                if event["type"] in ("tool_call", "tool_call_update", "tool_result"):
+                    event["subagent_id"] = row
+            if kind == "tool_call":
+                self._rows[row]["tool_uses"] += 1
+                events.append(subagent_event(row, tool_id=None, status="running",
+                                             activity=update.get("kind") or None,
+                                             tool_uses=self._rows[row]["tool_uses"]))
         return events
+
+    def _open_row(self, row_id: str, *, tool_id: str | None, label: str | None) -> list[UIEvent]:
+        """Start a row, once. A launch reported after the child already
+        spoke links the existing row instead: its card and label, status kept."""
+        if row_id in self._rows:
+            if tool_id is None:
+                return []
+            return [subagent_event(row_id, tool_id=tool_id, label=label)]
+        self._rows[row_id] = {"tool_uses": 0, "open": True}
+        self._ancestor[row_id] = row_id
+        return [subagent_event(row_id, tool_id=tool_id, label=label or "Subagent", status="running")]
+
+    def _child_row(self, marker: dict[str, Any], opened: list[UIEvent]) -> str | None:
+        """The depth-1 row a child update belongs to. A new depth-1 child opens
+        its row, adding the event to ``opened``."""
+        child_id = marker.get("id")
+        if not isinstance(child_id, str) or not child_id:
+            return None
+        if child_id in self._ancestor:
+            return self._ancestor[child_id]
+        depth = marker.get("depth")
+        if depth == 1 or depth is None:
+            title = marker.get("title")
+            opened.extend(self._open_row(child_id, tool_id=None,
+                                         label=title if isinstance(title, str) else None))
+            return child_id
+        parent = self._ancestor.get(marker.get("parentID"))
+        if parent is None:
+            return None  # a nested child whose ancestor this turn never saw
+        self._ancestor[child_id] = parent
+        return parent
 
     def finish(self, stop_reason: str, duration_s: float, model: str | None = None,
                usage: dict | None = None) -> list[UIEvent]:
@@ -156,5 +236,13 @@ class ACPEventMapper:
         }
         if self._capture:
             done["_trace"] = {"model": model, "usage": _usage(usage)}
+        # opencode holds the turn open until every child has ended, so the
+        # rows still running end now (spec §5: a failed child is not told
+        # apart from one that succeeded).
+        status = _FINISH_STATUS.get(stop_reason, "completed")
+        for row_id, row in self._rows.items():
+            if row["open"]:
+                row["open"] = False
+                events.append(subagent_event(row_id, tool_id=None, status=status))
         events.append(done)
         return events
