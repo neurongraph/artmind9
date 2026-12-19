@@ -99,9 +99,34 @@ def tidy_table(data, doc) -> None:
 
 
 def tidy_tables(doc) -> None:
-    """`tidy_table` on every table of `doc`, in place."""
+    """`tidy_table` on every table of `doc`, in place; also `drop_surrogates`, since every
+    conversion calls this before it saves."""
+    drop_surrogates(doc)
     for table in doc.tables:
         tidy_table(table.data, doc)
+
+
+def _clean(text):
+    if isinstance(text, str) and any("\ud800" <= c <= "\udfff" for c in text):
+        return "".join(c for c in text if not "\ud800" <= c <= "\udfff")
+    return text
+
+
+def drop_surrogates(doc) -> None:
+    """Remove lone surrogate code points from every text and table cell of `doc`, in place.
+    An old .doc converted by LibreOffice can carry them (a symbol font's private characters);
+    docling then fails to save the markdown with `UnicodeEncodeError: surrogates not allowed`."""
+    for item in getattr(doc, "texts", None) or []:
+        for attr in ("text", "orig"):
+            value = getattr(item, attr, None)
+            cleaned = _clean(value)
+            if cleaned is not value:
+                setattr(item, attr, cleaned)
+    for table in getattr(doc, "tables", None) or []:
+        for cell in getattr(table.data, "table_cells", None) or []:
+            cleaned = _clean(cell.text)
+            if cleaned is not cell.text:
+                cell.text = cleaned
 
 
 def is_table_line(line: str) -> bool:
