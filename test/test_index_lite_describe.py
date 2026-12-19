@@ -106,7 +106,7 @@ def test_the_description_is_one_cleaned_line_within_the_limit():
     assert describe.clean("   \n  ") is None
 
 
-def test_a_provider_failure_is_a_name_only_row_and_the_run_goes_on(tmp_path, monkeypatch):
+def test_a_provider_failure_is_a_failed_row_and_the_run_goes_on(tmp_path, monkeypatch):
     monkeypatch.setattr(describe, "_describe_llm", lambda model, prompt: None)
     docs = tmp_path / "docs"
     docs.mkdir()
@@ -116,7 +116,7 @@ def test_a_provider_failure_is_a_name_only_row_and_the_run_goes_on(tmp_path, mon
 
     result = run_root(_root(docs), vault, describer=_desc())
 
-    assert result.written and result.name_only == 2
+    assert result.written and result.failed == 2 and result.name_only == 0
     assert any("description call failed" in w for w in result.warnings)
     assert "name only: the description call failed" in (vault / "Index/docs/index.md").read_text()
 
@@ -145,8 +145,8 @@ def test_the_temp_conversion_is_gone_after_the_run_also_when_it_fails(tmp_path, 
 
     monkeypatch.setattr(describe.Describer, "describe", lambda self, **kw: boom(None, None))
     (docs / "deck.pptx").write_bytes(b"pptx v2")
-    with pytest.raises(RuntimeError):
-        run_root(_root(docs), vault, describer=_desc())
+    failed = run_root(_root(docs), vault, describer=_desc())   # one file's error never ends the run
+    assert failed.failed == 1 and any("provider down" in w for w in failed.warnings)
     assert not seen[-1].exists()
     assert not convert.tmp_root().exists()
 
@@ -384,6 +384,6 @@ def test_a_failed_description_is_retried_by_the_next_run(tmp_path, monkeypatch):
     second = run_root(_root(docs), vault, describer=_desc())
     third = run_root(_root(docs), vault, describer=_desc())
 
-    assert (first.name_only, first.llm_calls) == (1, 1)
+    assert (first.failed, first.llm_calls) == (1, 1)
     assert (second.described, second.llm_calls) == (1, 1)
     assert third.llm_calls == 0

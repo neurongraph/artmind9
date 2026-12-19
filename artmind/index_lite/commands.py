@@ -63,7 +63,7 @@ def needs_ingest_extra(roots: list[cfg.RootConfig]) -> bool:
 
 
 def run_roots(roots: list[cfg.RootConfig], vault: Path, *, dry_run: bool, rebuild: bool,
-              max_files: int | None, harvest_notes: bool) -> dict:
+              max_files: int | None, harvest_notes: bool, retry_failed: bool = False) -> dict:
     describer = Describer(model="dry-run") if dry_run else Describer()
     results, skipped, warnings = [], [], []
     for root in roots:
@@ -72,7 +72,7 @@ def run_roots(roots: list[cfg.RootConfig], vault: Path, *, dry_run: bool, rebuil
             warnings.append(f"{root.name}: {root.path} is not on this machine; skipped")
             continue
         result = run.run_root(root, vault, dry_run=dry_run, rebuild=rebuild, max_files=max_files,
-                              harvest_notes=harvest_notes, describer=describer)
+                              harvest_notes=harvest_notes, describer=describer, retry_failed=retry_failed)
         results.append(result)
         warnings += result.warnings
     return {"results": results, "skipped": skipped, "warnings": warnings,
@@ -128,6 +128,7 @@ def status_of(roots: list[cfg.RootConfig], vault: Path) -> list[dict]:
             walked = walk_files(root.path, root.ignore)
             found = classify(walked.files, side, sha_of=None)
             row.update(changed=len(found.changed), new=len(found.new), gone=len(found.gone),
+                       failed=sum(1 for r in side.files.values() if r.source == "failed"),
                        vaults_skipped=walked.vaults_skipped)
             if root.mode == "project":
                 row["pending_harvest"] = len(harvest.plan(root.path, walked.files, vault, side.harvest, dry_run=True).pending)

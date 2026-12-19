@@ -8,7 +8,9 @@ them merely touched) and estimates one LLM call per changed, describable file.
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -39,6 +41,7 @@ class RootResult:
     gone: int = 0
     described: int = 0
     name_only: int = 0
+    failed: int = 0                  # passing failures, retried by the next run
     deferred: int = 0
     conversions: int = 0
     llm_calls: int = 0
@@ -71,6 +74,64 @@ def _name_only(stat, why: str, sha: str | None = None) -> sc.FileRecord:
     return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, None, "name-only", why)
 
 
+def _failed(stat, why: str, old: sc.FileRecord | None, sha: str | None = None) -> sc.FileRecord:
+    """A row that failed for a passing reason; `attempts` counts the runs that tried it while the
+    file stayed the same (a changed file starts again at 1)."""
+    same = old is not None and old.failed and old.mtime == stat.mtime and old.size == stat.size
+    attempts = ((old.attempts or 1) + 1) if same else 1
+    return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, None, sc.FAILED, why, attempts)
+
+
+#: Seconds one file may take to read (hashing pulls a cloud-only OneDrive/iCloud file down).
+READ_TIMEOUT_ENV = "ARTMIND_INDEX_READ_TIMEOUT_S"
+DEFAULT_READ_TIMEOUT_S = 120
+#: Seconds between checkpoints of the index and sidecar during a run.
+CHECKPOINT_S = 60
+
+
+class ReadFailed(Exception):
+    """A file could not be read: an OS error (a cloud drive's ETIMEDOUT) or past the read timeout."""
+
+
+def read_timeout(env: dict | None = None) -> int:
+    raw = (env if env is not None else os.environ).get(READ_TIMEOUT_ENV)
+    try:
+        value = int(raw) if raw else DEFAULT_READ_TIMEOUT_S
+    except ValueError:
+        return DEFAULT_READ_TIMEOUT_S
+    return max(5, min(value, 3600))
+
+
+def _sha(path: Path) -> str:
+    """`sha256_file` in a worker thread bounded by `read_timeout()`: a read the file provider
+    never answers leaves its (daemon) thread behind and the run moves on. Raises `ReadFailed`."""
+    box: dict = {}
+
+    def work() -> None:
+        try:
+            box["sha"] = sha256_file(path)
+        except BaseException as exc:      # noqa: BLE001 - reported to the caller
+            box["error"] = exc
+
+    timeout = read_timeout()
+    worker = threading.Thread(target=work, daemon=True, name="index-lite-read")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise ReadFailed(f"reading took longer than {timeout}s (a cloud-only file still downloading?)")
+    if "error" in box:
+        exc = box["error"]
+        raise ReadFailed(f"could not be read: {type(exc).__name__}: {str(exc)[:200]}")
+    return box["sha"]
+
+
+def _sha_or_none(path: Path) -> str | None:
+    try:
+        return _sha(path)
+    except ReadFailed:
+        return None
+
+
 def _progress(root: RootConfig, n: int, total: int, rel: str, step: str, started: float) -> None:
     """One `index-lite:` line on stderr per file read, so a slow or stuck run can be told apart
     (stdout keeps only the JSON). `step`: what the file took (`cache`, `text`, `docling`, ...)."""
@@ -81,21 +142,39 @@ def _progress(root: RootConfig, n: int, total: int, rel: str, step: str, started
 def _step_of(rel: str, root: RootConfig, record: sc.FileRecord, cached: bool) -> str:
     if cached:
         return "cache"
-    if record.why and "docling took longer" in record.why:
-        return "docling timeout"
+    if record.source == sc.FAILED:
+        return f"failed, attempt {record.attempts or 1}"
     kind = convert.kind_of(rel, images=root.images)
     if not record.description:
         return "name-only"
     return "converted+llm" if kind == "convert" else f"{kind}+llm"
 
 
-def _describe_file(root: RootConfig, stat, sha: str, describer: Describer, tmp: Path, limit: int,
-                   result: RootResult) -> sc.FileRecord:
+def _describe_file(root: RootConfig, stat, sha: str | None, describer: Describer, tmp: Path, limit: int,
+                   result: RootResult, old: sc.FileRecord | None = None) -> sc.FileRecord:
+    """One file's row. Never raises: a passing failure (read, conversion timeout, model call)
+    is a `failed` row the next runs retry; a lasting one (no reader, no text) is name-only."""
+    try:
+        return _describe_file_inner(root, stat, sha, describer, tmp, limit, result, old)
+    except ReadFailed as exc:
+        result.warnings.append(f"{root.name}: {stat.rel}: {exc}; retried by the next run")
+        return _failed(stat, str(exc), old)
+    except Exception as exc:              # noqa: BLE001 - one file never ends the run
+        why = f"failed: {type(exc).__name__}: {str(exc)[:200]}"
+        result.warnings.append(f"{root.name}: {stat.rel}: {why}; retried by the next run")
+        return _failed(stat, why, old, sha)
+
+
+def _describe_file_inner(root: RootConfig, stat, sha: str | None, describer: Describer, tmp: Path, limit: int,
+                         result: RootResult, old: sc.FileRecord | None) -> sc.FileRecord:
     if not root.llm:
         return _name_only(stat, "`llm: off` for this root", sha)
     kind = convert.kind_of(stat.rel, images=root.images)
     if kind == "none":
-        return _name_only(stat, convert.name_only_reason(stat.rel, images=root.images), sha)
+        # Never read: no hash, so a cloud-only video is not downloaded just to be listed.
+        return _name_only(stat, convert.name_only_reason(stat.rel, images=root.images))
+    if sha is None:
+        sha = _sha(root.path / stat.rel)
     hit = describer.cached(sha) if kind != "image" else None
     if hit is not None:
         return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, hit, "llm")
@@ -104,6 +183,8 @@ def _describe_file(root: RootConfig, stat, sha: str, describer: Describer, tmp: 
     result.conversions += int(got.converted)
     if got.timed_out:
         result.warnings.append(f"{root.name}: {stat.rel}: {got.why}")
+    if got.transient and got.text is None:
+        return _failed(stat, got.why or "the conversion failed", old, sha)
     if got.text is None:
         return _name_only(stat, got.why or "nothing to describe", sha)
     if kind == "image":
@@ -111,14 +192,16 @@ def _describe_file(root: RootConfig, stat, sha: str, describer: Describer, tmp: 
     folder = str(Path(stat.rel).parent)
     description = describer.describe(content_sha=sha, name=Path(stat.rel).name, folder=folder, sample=got.text)
     if description is None:
-        result.warnings.append(f"{root.name}: {stat.rel}: the description call failed; listed by name")
-        return _name_only(stat, sc.CALL_FAILED, sha)
+        result.warnings.append(f"{root.name}: {stat.rel}: the description call failed; retried by the next run")
+        return _failed(stat, sc.CALL_FAILED, old, sha)
     return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, description, "llm")
 
 
-def _classify(root: RootConfig, walked: Walk, side: sc.Sidecar, *, dry_run: bool, rebuild: bool) -> sc.Classified:
+def _classify(root: RootConfig, walked: Walk, side: sc.Sidecar, *, dry_run: bool, rebuild: bool,
+              retry_failed: bool = False) -> sc.Classified:
     base = sc.Sidecar() if rebuild else side
-    return sc.classify(walked.files, base, sha_of=None if dry_run else (lambda rel: sha256_file(root.path / rel)))
+    return sc.classify(walked.files, base, sha_of=None if dry_run else (lambda rel: _sha_or_none(root.path / rel)),
+                       retry_failed=retry_failed)
 
 
 def _cap(to_read: list, root: RootConfig, max_files: int | None, describable) -> tuple[list, list]:
@@ -139,8 +222,9 @@ def _cap(to_read: list, root: RootConfig, max_files: int | None, describable) ->
 
 
 def _run_files(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, max_files: int | None,
-               describer: Describer, result: RootResult, side: sc.Sidecar, walked: Walk) -> sc.Sidecar | None:
-    found = _classify(root, walked, side, dry_run=dry_run, rebuild=rebuild)
+               describer: Describer, result: RootResult, side: sc.Sidecar, walked: Walk,
+               retry_failed: bool = False) -> sc.Sidecar | None:
+    found = _classify(root, walked, side, dry_run=dry_run, rebuild=rebuild, retry_failed=retry_failed)
     result.unchanged, result.touched = len(found.unchanged), len(found.touched)
     result.changed, result.new, result.gone = len(found.changed), len(found.new), len(found.gone)
     now, later = _cap(found.to_read, root, max_files, lambda rel: _describable(rel, root))
@@ -154,18 +238,38 @@ def _run_files(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool, m
         old = side.files.get(stat.rel)
         if old is not None and not rebuild:
             records[stat.rel] = old
+    for stat in now:     # until read below, keep the old row: a run cut short loses nothing
+        old = side.files.get(stat.rel)
+        if old is not None and not rebuild:
+            records[stat.rel] = old
     limit = sample_chars()
+    last_checkpoint = time.monotonic()
     with convert.temp_dir() as tmp:
         for n, stat in enumerate(now, 1):
             started, hits = time.monotonic(), describer.cache_hits
-            sha = found.shas.get(stat.rel) or sha256_file(root.path / stat.rel)
-            rec = _describe_file(root, stat, sha, describer, tmp, limit, result)
+            rec = _describe_file(root, stat, found.shas.get(stat.rel), describer, tmp, limit, result,
+                                 old=side.files.get(stat.rel))
             records[stat.rel] = rec
             _progress(root, n, len(now), stat.rel, _step_of(stat.rel, root, rec, describer.cache_hits > hits), started)
+            if time.monotonic() - last_checkpoint >= CHECKPOINT_S:
+                _write_files_index(root, vault, sc.Sidecar(root.name, root.mode, None, dict(sorted(records.items())),
+                                                           {}, dict(side.harvest)))
+                last_checkpoint = time.monotonic()
     result.described = sum(1 for r in records.values() if r.description)
-    result.name_only = sum(1 for r in records.values() if not r.description)
+    result.failed = sum(1 for r in records.values() if r.source == sc.FAILED)
+    result.name_only = sum(1 for r in records.values() if not r.description) - result.failed
     result.files = len(records)
     return sc.Sidecar(root.name, root.mode, None, dict(sorted(records.items())), {}, dict(side.harvest))
+
+
+def _write_files_index(root: RootConfig, vault: Path, side: sc.Sidecar) -> None:
+    """index.md then the sidecar for a `files` root, as the end of a run writes them; also the
+    checkpoint a long run writes every `CHECKPOINT_S`, so a killed run keeps what it read."""
+    index_md, sidecar_path = index_paths(vault, root.name)
+    side.generated_at = _now()
+    sc.atomic_write_text(index_md, render.render_files(root.name, str(root.path), side.generated_at,
+                                                       list(side.files.values())))
+    sc.save(sidecar_path, side)
 
 
 # ── readme ───────────────────────────────────────────────────────────────────
@@ -290,7 +394,7 @@ def _run_project(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool,
             changed_here = [s for s in found.to_read if folder_of(s.rel) == folder]
             samples = []
             for stat in changed_here:
-                sha = found.shas.get(stat.rel) or sha256_file(root.path / stat.rel)
+                sha = found.shas.get(stat.rel) or _sha_or_none(root.path / stat.rel)
                 records[stat.rel] = sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, None, "folder")
                 if root.llm and len(samples) < PROJECT_SAMPLE_FILES:
                     started = time.monotonic()
@@ -346,7 +450,7 @@ def _run_project(root: RootConfig, vault: Path, *, dry_run: bool, rebuild: bool,
 
 def run_root(root: RootConfig, vault: Path, *, dry_run: bool = False, rebuild: bool = False,
              max_files: int | None = None, harvest_notes: bool = True,
-             describer: Describer | None = None) -> RootResult:
+             describer: Describer | None = None, retry_failed: bool = False) -> RootResult:
     describer = describer or Describer()
     index_md, sidecar_path = index_paths(vault, root.name)
     result = RootResult(root.name, root.mode, str(root.path), str(index_md.relative_to(vault)))
@@ -357,7 +461,8 @@ def run_root(root: RootConfig, vault: Path, *, dry_run: bool = False, rebuild: b
     entries = None
     if root.mode == "files":
         new_side = _run_files(root, vault, dry_run=dry_run, rebuild=rebuild, max_files=max_files,
-                              describer=describer, result=result, side=side, walked=walked)
+                              describer=describer, result=result, side=side, walked=walked,
+                              retry_failed=retry_failed)
     elif root.mode == "readme":
         new_side = _run_readme(root, vault, dry_run=dry_run, rebuild=rebuild, result=result, side=side)
     else:
@@ -368,6 +473,9 @@ def run_root(root: RootConfig, vault: Path, *, dry_run: bool = False, rebuild: b
                                f"{', '.join(result.vaults_skipped[:5])}")
     if result.deferred:
         result.warnings.append(f"{root.name}: {result.deferred} more file(s) deferred past the cap; re-run to continue")
+    if result.failed:
+        result.warnings.append(f"{root.name}: {result.failed} file(s) failed for a passing reason; the next run "
+                               f"retries each up to {sc.MAX_ATTEMPTS} times, `--retryFailed` retries them all")
 
     harvest_plan = None
     if root.mode == "project" and harvest_notes:

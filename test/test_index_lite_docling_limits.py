@@ -84,7 +84,7 @@ def test_a_timed_out_run_kills_its_whole_process_group(tmp_path):
         pytest.fail("docling's child process outlived the timeout")
 
 
-def test_a_docling_timeout_is_a_name_only_row_with_a_warning(tmp_path, monkeypatch, capsys):
+def test_a_docling_timeout_is_a_failed_row_with_a_warning(tmp_path, monkeypatch, capsys):
     def stuck(source, out_dir, *, images):
         raise convert.DoclingTimeout("docling took longer than 90s")
 
@@ -98,10 +98,10 @@ def test_a_docling_timeout_is_a_name_only_row_with_a_warning(tmp_path, monkeypat
     result = run_root(_root(docs), vault, describer=describe.Describer(model="m", img_model="img"))
 
     assert any("deck.pptx" in w and "longer than 90s" in w for w in result.warnings)
-    assert result.described == 1 and result.name_only == 1
+    assert result.described == 1 and result.failed == 1 and result.name_only == 0
     err = capsys.readouterr().err
     assert "index-lite: docs 1/2 a.txt (text+llm," in err
-    assert "index-lite: docs 2/2 deck.pptx (docling timeout," in err
+    assert "index-lite: docs 2/2 deck.pptx (failed, attempt 1," in err
 
 
 def test_progress_says_cache_on_a_second_run(tmp_path, capsys):

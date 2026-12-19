@@ -59,6 +59,7 @@ class Converted:
     converted: bool = False     # a temp conversion ran
     image_calls: int = 0
     timed_out: bool = False     # docling ran past its timeout
+    transient: bool = False     # a passing failure (timeout, OS read error): retry later
 
 
 def kind_of(rel: str, *, images: bool) -> str:
@@ -288,15 +289,21 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
         if kind == "image":
             assert describe_image is not None
             return Converted(describe_image(path), None, False, 1)
+        layer = ""
         if kind == "convert" and path.suffix.lower() == ".pdf" and not images:
             try:
-                text = _pdf_text(path, limit)
+                layer = _pdf_text(path, limit)
             except Exception:
-                text = ""   # unreadable by pdfium: docling may still read it
-            if _has_text(text, limit):
-                return Converted(text)
+                layer = ""   # unreadable by pdfium: docling may still read it
+            if _has_text(layer, limit):
+                return Converted(layer)
         if kind == "convert":
-            md = _convert(path, out_dir, images=images)
+            try:
+                md = _convert(path, out_dir, images=images)
+            except DoclingTimeout as exc:
+                if layer.strip():   # a thin text layer beats no description at all
+                    return Converted(layer, f"{exc}; described from its text layer", True, timed_out=True)
+                raise
             text = md.read_text(encoding="utf-8", errors="replace")
             calls = 0
             if images and describe_image is not None and path.suffix.lower() not in HTML_SUFFIXES:
@@ -304,7 +311,9 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
             return Converted(text[:limit] if text.strip() else None,
                              None if text.strip() else "the conversion held no text", True, calls)
     except DoclingTimeout as exc:
-        return Converted(None, f"{exc}; listed by name (`--rebuild` tries it again)", True, timed_out=True)
+        return Converted(None, str(exc), True, timed_out=True, transient=True)
+    except OSError as exc:      # a cloud drive's read timeout, a file gone mid-run
+        return Converted(None, f"could not be read: {type(exc).__name__}: {str(exc)[:200]}", transient=True)
     except Exception as exc:
         return Converted(None, f"could not be read: {type(exc).__name__}: {str(exc)[:200]}")
     return Converted(None, name_only_reason(rel, images=images))

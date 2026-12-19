@@ -6010,12 +6010,15 @@ def _index_lite_models(roots) -> tuple[dict, list[str]]:
 @click.option("--root", "root_names", multiple=True, help="Run only this root (repeatable); default every configured root")
 @click.option("--rebuild", is_flag=True, help="Ignore the sidecar and describe every file again (cached answers are reused)")
 @click.option("--noHarvest", "no_harvest", is_flag=True, help="Do not copy stamped baseline notes into the vault")
+@click.option("--retryFailed", "retry_failed", is_flag=True,
+              help="Read again every file whose last read failed (cloud-drive or docling timeout, model call), "
+                   "also past the 3 automatic retries")
 @click.option("--maxFiles", "max_files", type=click.IntRange(min=1), default=None,
               help="Changed files described per root this run (default: the root's max_files, 100); the rest wait for the next run")
 @dry_run_option("Plan from a stat walk: read, convert, send and write nothing", legacy=False)
 @compact_option
-def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool, max_files: int | None,
-                   dry_run: bool, compact: bool) -> None:
+def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool, retry_failed: bool,
+                   max_files: int | None, dry_run: bool, compact: bool) -> None:
     """Index the configured roots into `Index/<root>/` in this vault.
 
     `--dryRun` walks names, mtimes and sizes only: no file is read, converted or sent anywhere,
@@ -6036,7 +6039,7 @@ def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool,
     if not dry_run and commands.needs_ingest_extra(roots):
         _require_ingest_extra()
     out = commands.run_roots(roots, vault, dry_run=dry_run, rebuild=rebuild, max_files=max_files,
-                             harvest_notes=not no_harvest)
+                             harvest_notes=not no_harvest, retry_failed=retry_failed)
     out["warnings"] = model_warnings + out["warnings"]
     results = out["results"]
     effect = commands.effect_for(results, dry_run=dry_run, model=out["model"], harvest_notes=not no_harvest)
@@ -6045,6 +6048,8 @@ def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool,
     if deferred:
         parts = ", ".join(f"{n} in {root}" for root, n in deferred)
         nxt = f"artmind index-lite run  # re-run to continue: {parts} more file(s) wait"
+    elif any(r.failed for r in results):
+        nxt = "artmind index-lite run --retryFailed  # read the failed files again"
     elif not roots:
         nxt = f"add roots to {__import__('artmind.index_lite.config', fromlist=['config_path']).config_path()}"
     payload = {"command": "index-lite run", "warnings": out["warnings"], "next": nxt,

@@ -763,6 +763,12 @@ artmind ingest sync "Index" --compact         # make the indexes searchable
 Re-runs are cheap: unchanged files are not read and cached descriptions are reused. File
 samples and READMEs go to the configured provider; nothing is kept from the conversions.
 
+A file that fails for a passing reason (a cloud-drive read timeout, a docling timeout, a
+failed model call) is a `failed` row, counted in the result's `failed` and in `status`. The
+next runs retry it, up to 3 times while it is unchanged. To retry every failed file again,
+run `artmind index-lite run --retryFailed --compact`. Progress goes to stderr, one line per
+file. A long run saves the index every minute, so a stopped run keeps what it read.
+
 ---
 
 ## Full Pipeline Reference (happy path)
