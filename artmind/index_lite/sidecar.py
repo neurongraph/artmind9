@@ -23,6 +23,8 @@ INDEX_NAME = "index.md"
 
 #: `why` of a row whose description call failed; the next run retries it.
 CALL_FAILED = "the description call failed"
+#: Prefix of a name-only reason that is a reader's failure (`convert.READER_FAILED`).
+READER_FAILED = "could not be read"
 #: `source` of a row that failed for a passing reason (a read timeout from a cloud drive, a
 #: docling timeout, a failed model call): retried by the next runs up to `MAX_ATTEMPTS`
 #: times while the file is unchanged, then left until `--retryFailed` or a change.
@@ -41,6 +43,7 @@ class FileRecord:
     source: str | None = None
     why: str | None = None
     attempts: int | None = None     # `source: failed` rows: how many runs tried it
+    reader: int | None = None       # name-only rows a reader failed on: `convert.READER_VERSION` then
 
     @property
     def failed(self) -> bool:
@@ -48,7 +51,7 @@ class FileRecord:
 
     def to_yaml(self) -> dict:
         out = {"path": self.path, "mtime": self.mtime, "size": self.size}
-        for key in ("sha256", "description", "source", "why", "attempts"):
+        for key in ("sha256", "description", "source", "why", "attempts", "reader"):
             value = getattr(self, key)
             if value is not None:
                 out[key] = value
@@ -89,7 +92,8 @@ def load(path: Path) -> Sidecar:
             rec = FileRecord(path=str(row["path"]), mtime=int(row["mtime"]), size=int(row["size"]),
                              sha256=row.get("sha256"), description=row.get("description"),
                              source=row.get("source"), why=row.get("why"),
-                             attempts=int(row["attempts"]) if row.get("attempts") is not None else None)
+                             attempts=int(row["attempts"]) if row.get("attempts") is not None else None,
+                             reader=int(row["reader"]) if row.get("reader") is not None else None)
         except (KeyError, TypeError, ValueError):
             continue
         files[rec.path] = rec
@@ -139,13 +143,15 @@ class Classified:
 
 
 def classify(walked: list[FileStat], sidecar: Sidecar, *, sha_of: Callable[[str], str | None] | None,
-             retry_failed: bool = False, readable: Callable[[str], bool] | None = None) -> Classified:
+             retry_failed: bool = False, readable: Callable[[str], bool] | None = None,
+             reader_version: int | None = None) -> Classified:
     """Compare a walk with the sidecar. `sha_of(rel)` hashes a file (None when it cannot be
     read: a change, read again); `None` (the dry run: no content reads, spec R7) treats every
     mtime/size difference as a change. A failed row of an unchanged file is read again while it
     has attempts left (`MAX_ATTEMPTS`), or always with `retry_failed`. A name-only row that was
     never read (no sha: its kind had no reader) is read again once `readable(rel)` says it can be
-    (LibreOffice installed, a new reader, `images: on`)."""
+    (LibreOffice installed, a new reader, `images: on`). A row a reader failed on ("could not
+    be read") is read again once `reader_version` is past the one it records (a reader fix)."""
     out = Classified()
     seen = set()
     for stat in walked:
@@ -157,6 +163,10 @@ def classify(walked: list[FileStat], sidecar: Sidecar, *, sha_of: Callable[[str]
         same = rec.mtime == stat.mtime and rec.size == stat.size
         if rec.source == "name-only" and rec.sha256 is None and readable is not None and readable(stat.rel):
             out.changed.append(stat)   # listed by name for want of a reader; there is one now
+            continue
+        if (reader_version is not None and rec.source == "name-only" and (rec.why or "").startswith(READER_FAILED)
+                and (rec.reader or 1) < reader_version):
+            out.changed.append(stat)   # a reader fix since: try it again
             continue
         if rec.failed and (retry_failed or not same or (rec.attempts or 1) < MAX_ATTEMPTS):
             out.changed.append(stat)   # it failed last time: try again

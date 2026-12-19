@@ -58,6 +58,12 @@ DEFAULT_DOCLING_TIMEOUT_S = 90
 DOCLING_PAGES_ENV = "ARTMIND_INDEX_DOCLING_PAGES"
 DEFAULT_DOCLING_PAGES = 5
 
+#: Prefix of a name-only reason that is a reader's own failure (a bug, not the file): such rows
+#: are read again when `READER_VERSION` moves past the one they were read with.
+READER_FAILED = "could not be read"
+#: Bump when a reader fix may turn an earlier "could not be read" into text.
+READER_VERSION = 2
+
 #: describe one image file → its description, or None (the caller's cached image call).
 ImageDescriber = Callable[[Path], "str | None"]
 
@@ -234,8 +240,58 @@ def _legacy_to_modern(source: Path, out_dir: Path) -> Path:
         raise ConversionTimeout(f"LibreOffice took longer than {timeout}s") from None
     made = work / f"{source.stem}.{target}"
     if code != 0 or not made.exists():
-        raise RuntimeError(f"LibreOffice did not convert {source.name}: {(err or out or '').strip()[-300:]}")
+        if is_encrypted_office(source):
+            raise Unreadable("password-protected; LibreOffice cannot open it without the password")
+        lines = [ln.strip() for ln in (err or out or "").splitlines()
+                 if ln.strip() and "Task policy set failed" not in ln]   # macOS noise on every run
+        raise Unreadable(f"LibreOffice could not open it: {(lines[-1] if lines else 'no output')[:200]}")
     return made
+
+
+class Unreadable(RuntimeError):
+    """A file no reader can open (password-protected, damaged): its message is the row's reason."""
+
+
+def is_encrypted_office(path: Path) -> bool:
+    """An old Office file that is password-protected: an .xls workbook with a FILEPASS record
+    before its first sheet, or an OLE file holding an `EncryptedPackage` stream (an encrypted
+    .docx/.xlsx/.pptx saved by Office). Reads at most the start of the file; never raises."""
+    import struct
+
+    try:
+        with open(path, "rb") as f:
+            head = f.read(1 << 20)
+    except OSError:
+        return False
+    if not head.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        return False
+    if "EncryptedPackage".encode("utf-16-le") in head:
+        return True
+    try:
+        import olefile
+
+        ole = olefile.OleFileIO(str(path))
+    except Exception:
+        return False
+    try:
+        if ole.exists("EncryptedPackage"):
+            return True
+        if not ole.exists("Workbook"):
+            return False
+        data = ole.openstream("Workbook").read(1 << 16)
+    except Exception:
+        return False
+    finally:
+        ole.close()
+    i = 0
+    while i + 4 <= len(data):
+        kind, size = struct.unpack("<HH", data[i:i + 4])
+        if kind == 0x002F:          # FILEPASS: the workbook is encrypted
+            return True
+        if kind == 0x0085:          # BOUNDSHEET: past the globals header, no FILEPASS
+            return False
+        i += 4 + size
+    return False
 
 
 def docling_timeout(env: dict | None = None) -> int:
@@ -402,6 +458,8 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
         return Converted(None, str(exc), True, timed_out=True, transient=True)
     except OSError as exc:      # a cloud drive's read timeout, a file gone mid-run
         return Converted(None, f"could not be read: {type(exc).__name__}: {str(exc)[:200]}", transient=True)
+    except Unreadable as exc:
+        return Converted(None, str(exc))
     except Exception as exc:
-        return Converted(None, f"could not be read: {type(exc).__name__}: {str(exc)[:200]}")
+        return Converted(None, f"{READER_FAILED}: {type(exc).__name__}: {str(exc)[:200]}")
     return Converted(None, name_only_reason(rel, images=images))

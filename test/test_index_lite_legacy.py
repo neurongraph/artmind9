@@ -147,3 +147,75 @@ def test_name_only_rows_are_read_once_libreoffice_is_installed(tmp_path, monkeyp
 
     assert second.described == 1 and second.llm_calls == 1
     assert sc.load(vault / "Index/docs/index.sidecar.yaml").files["memo.doc"].source == "llm"
+
+
+def test_an_unopenable_office_file_names_the_reason_without_macos_noise(tmp_path, monkeypatch):
+    _with_soffice(monkeypatch)
+    monkeypatch.setattr(convert, "_run_group", lambda argv, cwd, timeout, extra_env=None: (
+        1, "", "2026-12-19 soffice[1:2] Task policy set failed: 4 ((os/kern) invalid argument)\n"
+               "Error: source file could not be loaded"))
+    monkeypatch.setattr(convert, "is_encrypted_office", lambda path: False)
+    got = convert.text_for(tmp_path / "a.xls", "a.xls", tmp_path, limit=4000, images=False)
+    assert got.why == "LibreOffice could not open it: Error: source file could not be loaded"
+    assert not got.transient
+
+
+def test_a_password_protected_office_file_says_so(tmp_path, monkeypatch):
+    _with_soffice(monkeypatch)
+    monkeypatch.setattr(convert, "_run_group", lambda argv, cwd, timeout, extra_env=None: (1, "", "Error"))
+    monkeypatch.setattr(convert, "is_encrypted_office", lambda path: True)
+    got = convert.text_for(tmp_path / "a.xls", "a.xls", tmp_path, limit=4000, images=False)
+    assert got.why.startswith("password-protected")
+
+
+def test_encryption_check_reads_only_ole_files(tmp_path):
+    plain = tmp_path / "a.xls"
+    plain.write_bytes(b"not an ole file")
+    assert convert.is_encrypted_office(plain) is False
+    assert convert.is_encrypted_office(tmp_path / "missing.xls") is False
+    ole = tmp_path / "b.xls"
+    ole.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + "EncryptedPackage".encode("utf-16-le"))
+    assert convert.is_encrypted_office(ole) is True
+
+
+def test_a_reader_failure_is_read_again_after_a_reader_fix(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "memo.doc").write_bytes(b"doc")
+    vault = _vault(tmp_path)
+    _with_soffice(monkeypatch)
+
+    def broken(path, out_dir, limit):
+        raise ValueError("a reader bug")
+
+    monkeypatch.setattr(convert, "_legacy_text", broken)
+    first = run_root(_root(docs), vault, describer=describe.Describer(model="m", img_model="img"))
+    row = sc.load(vault / "Index/docs/index.sidecar.yaml").files["memo.doc"]
+    assert first.name_only == 1 and row.reader == convert.READER_VERSION
+
+    again = run_root(_root(docs), vault, describer=describe.Describer(model="m", img_model="img"))
+    assert again.unchanged == 1          # same reader: not read again
+
+    monkeypatch.setattr(convert, "READER_VERSION", convert.READER_VERSION + 1)
+    monkeypatch.setattr(convert, "_legacy_text", lambda path, out_dir, limit: convert.Converted("An invented memo", None, True))
+    fixed = run_root(_root(docs), vault, describer=describe.Describer(model="m", img_model="img"))
+    assert fixed.described == 1
+
+
+def test_rows_from_before_reader_versions_are_read_again(tmp_path, monkeypatch):
+    """A row written before `reader` existed (like the surrogate-error .doc) counts as version 1."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "memo.doc").write_bytes(b"doc")
+    st = (docs / "memo.doc").stat()
+    vault = _vault(tmp_path)
+    side = sc.Sidecar("docs", "files", None, {"memo.doc": sc.FileRecord(
+        "memo.doc", int(st.st_mtime), st.st_size, "x", None, "name-only",
+        "could not be read: UnicodeEncodeError: surrogates not allowed")}, {}, {})
+    sc.save(vault / "Index/docs/index.sidecar.yaml", side)
+    _with_soffice(monkeypatch)
+    monkeypatch.setattr(convert, "_legacy_text", lambda path, out_dir, limit: convert.Converted("An invented memo", None, True))
+
+    result = run_root(_root(docs), vault, describer=describe.Describer(model="m", img_model="img"))
+
+    assert result.described == 1

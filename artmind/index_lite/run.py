@@ -186,7 +186,10 @@ def _describe_file_inner(root: RootConfig, stat, sha: str | None, describer: Des
     if got.transient and got.text is None:
         return _failed(stat, got.why or "the conversion failed", old, sha)
     if got.text is None:
-        return _name_only(stat, got.why or "nothing to describe", sha)
+        rec = _name_only(stat, got.why or "nothing to describe", sha)
+        if rec.why.startswith(convert.READER_FAILED):
+            rec.reader = convert.READER_VERSION
+        return rec
     if kind == "image":
         return sc.FileRecord(stat.rel, stat.mtime, stat.size, sha, got.text, "llm")
     folder = str(Path(stat.rel).parent)
@@ -201,7 +204,8 @@ def _classify(root: RootConfig, walked: Walk, side: sc.Sidecar, *, dry_run: bool
               retry_failed: bool = False) -> sc.Classified:
     base = sc.Sidecar() if rebuild else side
     return sc.classify(walked.files, base, sha_of=None if dry_run else (lambda rel: _sha_or_none(root.path / rel)),
-                       retry_failed=retry_failed, readable=lambda rel: _describable(rel, root))
+                       retry_failed=retry_failed, readable=lambda rel: _describable(rel, root),
+                       reader_version=convert.READER_VERSION)
 
 
 def _cap(to_read: list, root: RootConfig, max_files: int | None, describable) -> tuple[list, list]:
