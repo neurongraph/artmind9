@@ -333,7 +333,21 @@ def _task_done(task_id):
 
     return TaskNotificationMessage(subtype="task_notification", data={}, task_id=task_id,
                                    status="completed", output_file="", summary="", uuid="u",
-                                   session_id="s")
+                               session_id="s")
+
+
+def _agent_call(tool_id):
+    from claude_agent_sdk import AssistantMessage, ToolUseBlock
+
+    return AssistantMessage(content=[ToolUseBlock(id=tool_id, name="Agent", input={})], model="m")
+
+
+def _agent_done(tool_id, task_id):
+    from claude_agent_sdk import TaskNotificationMessage
+
+    return TaskNotificationMessage(subtype="task_notification", data={}, task_id=task_id,
+                                   status="completed", output_file="", summary="", uuid="u",
+                                   session_id="s", tool_use_id=tool_id)
 
 
 async def _events(backend):
@@ -345,6 +359,29 @@ async def test_result_without_tasks_ends_the_turn_at_once(fake_sdk):
     backend._client.messages = [_result(num_turns=1), _result(num_turns=2)]
     done = [e for e in await _events(backend) if e["type"] == "turn_done"]
     assert [e["turns"] for e in done] == [1]  # the second result belongs to a later turn
+
+
+async def test_agent_calls_hold_result_until_delayed_task_notifications_complete(fake_sdk):
+    """Real Agent tasks announce completion after their first ResultMessage."""
+    backend = claude_sdk.ClaudeSDKBackend()
+    backend._client.messages = [
+        _agent_call("a"), _agent_call("b"), _result(num_turns=1),
+        _task_started("t-a"), _task_started("t-b"), _agent_done("a", "t-a"),
+        _agent_done("b", "t-b"), _result(num_turns=3),
+    ]
+    done = [e for e in await _events(backend) if e["type"] == "turn_done"]
+    assert [e["turns"] for e in done] == [3]
+
+
+async def test_status_result_after_agent_completion_waits_for_resumed_answer(fake_sdk):
+    """A post-task status result is not the final federated response."""
+    backend = claude_sdk.ClaudeSDKBackend()
+    backend._client.messages = [
+        _agent_call("a"), _result(num_turns=1), _task_started("t-a"),
+        _agent_done("a", "t-a"), _result(num_turns=2), _result(num_turns=3),
+    ]
+    done = [e for e in await _events(backend) if e["type"] == "turn_done"]
+    assert [e["turns"] for e in done] == [3]
 
 
 async def test_result_with_running_task_waits_for_the_followup(fake_sdk):

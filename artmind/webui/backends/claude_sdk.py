@@ -39,8 +39,9 @@ def _message_session_id(message: Any) -> str | None:
 # A background sub-agent makes the agent end its turn early ("still running")
 # and write a follow-up turn once the sub-agents finish. The stream is kept open
 # for that follow-up, bounded so a lost completion message cannot hold the
-# conversation (and its 409 claim) forever. Module attributes so tests can
-# shorten them.
+# conversation (and its 409 claim) forever. The SDK may emit TaskStarted after
+# its first ResultMessage, so retain that result briefly instead of ending the
+# turn at once. Module attributes so tests can shorten them.
 TASK_IDLE_TIMEOUT_S = 600.0  # nothing received while tasks are still running
 TASK_FOLLOWUP_GRACE_S = 60.0  # all tasks done, but no follow-up result yet
 
@@ -128,12 +129,33 @@ class ClaudeSDKBackend:
         # Background tasks still running; while any are, a ResultMessage is not
         # the end of the turn: the agent will write a follow-up when they finish.
         pending: set[str] = set()
+        background_agents: set[str] = set()
+        awaiting_background_followup = False
         held: list[UIEvent] = []  # the turn_done of a result that was not final
         messages = self._client.receive_messages().__aiter__()
+
+        def observe(message: Any, events: list[UIEvent]) -> None:
+            """Track Agent background work from both tool and task frames."""
+            if isinstance(message, TaskStartedMessage):
+                if message.tool_use_id:
+                    background_agents.discard(message.tool_use_id)
+                pending.add(message.task_id)
+            else:
+                ended = _task_ended(message)
+                if ended is not None:
+                    pending.discard(ended)
+                    tool_use_id = getattr(message, "tool_use_id", None)
+                    if tool_use_id:
+                        background_agents.discard(tool_use_id)
+            background_agents.update(
+                event["id"] for event in events
+                if event.get("type") == "tool_call" and event.get("name") == "Agent"
+            )
+
         try:
             while True:
                 timeout = None
-                if pending:
+                if pending or background_agents:
                     timeout = TASK_IDLE_TIMEOUT_S
                 elif held:
                     timeout = TASK_FOLLOWUP_GRACE_S
@@ -151,18 +173,22 @@ class ClaudeSDKBackend:
                 sid = _message_session_id(message)
                 if sid:
                     self._session_id = sid
-                if isinstance(message, TaskStartedMessage):
-                    pending.add(message.task_id)
-                else:
-                    ended = _task_ended(message)
-                    if ended is not None:
-                        pending.discard(ended)
                 events = mapper.map(message)
+                observe(message, events)
                 if isinstance(message, ResultMessage):
-                    if pending:
+                    if pending or background_agents:
                         held = events  # not final: the follow-up result replaces it
+                        awaiting_background_followup = True
                         continue
-                    held = []
+                    if awaiting_background_followup:
+                        # Background Agent work can emit a status result (for
+                        # example, "still waiting") after its task-complete
+                        # notification. The SDK's next result is the actual
+                        # resumed response. Preserve this one for the timeout
+                        # fallback, but do not end the browser turn yet.
+                        held = events
+                        awaiting_background_followup = False
+                        continue
                     for event in events:
                         yield event
                     return
