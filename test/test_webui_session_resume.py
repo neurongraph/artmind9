@@ -410,6 +410,20 @@ async def test_terminal_task_update_clears_the_linked_agent_without_waiting(fake
     assert [e["turns"] for e in done] == [3]
 
 
+async def test_task_update_without_held_result_allows_a_sole_final_answer(fake_sdk):
+    async def messages():
+        yield _agent_call("a")
+        yield _task_started("t-a", tool_id="a")
+        yield _task_updated("t-a")
+        yield _result(num_turns=3)
+        raise AssertionError("the sole final result must end the turn immediately")
+
+    backend = claude_sdk.ClaudeSDKBackend()
+    backend._client.receive_messages = messages
+    done = [e for e in await _events(backend) if e["type"] == "turn_done"]
+    assert [e["turns"] for e in done] == [3]
+
+
 async def test_result_with_running_task_waits_for_the_followup(fake_sdk):
     backend = claude_sdk.ClaudeSDKBackend()
     backend._client.messages = [

@@ -131,9 +131,9 @@ class ClaudeSDKBackend:
         pending: set[str] = set()
         background_agents: set[str] = set()
         task_agents: dict[str, str] = {}
-        # Once all background work finishes, the SDK first emits a status
-        # ResultMessage, then the resumed answer. Keep the former so only the
-        # latter closes the browser turn.
+        # When an interim result was held while background work ran, the SDK
+        # first emits a status ResultMessage, then the resumed answer. Keep the
+        # former so only the latter closes the browser turn.
         awaiting_background_followup = False
         held: list[UIEvent] = []  # the turn_done of a result that was not final
         messages = self._client.receive_messages().__aiter__()
@@ -179,13 +179,11 @@ class ClaudeSDKBackend:
                 if sid:
                     self._session_id = sid
                 events = mapper.map(message)
-                background_was_pending = bool(pending or background_agents)
                 observe(message, events)
-                if background_was_pending and not (pending or background_agents):
-                    awaiting_background_followup = True
                 if isinstance(message, ResultMessage):
                     if pending or background_agents:
                         held = events  # not final: the follow-up result replaces it
+                        awaiting_background_followup = True
                         continue
                     if awaiting_background_followup:
                         # Background Agent work can emit a status result (for
