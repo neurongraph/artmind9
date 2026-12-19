@@ -1,6 +1,9 @@
 """Route tests for the web UI FastAPI app, with a fake agent backend."""
 
 import json
+from pathlib import Path
+import shutil
+import subprocess
 
 import pytest
 from fastapi.testclient import TestClient
@@ -186,11 +189,23 @@ def test_completed_turn_is_available_from_the_conversation_api():
 
 
 def test_incomplete_stream_recovery_node_harness_is_shipped():
-    """The browser transport cases run in Node without a frontend dependency."""
-    from artmind.webui.app import WEBUI_DIR
+    """Run the dependency-free browser transport recovery contract in pytest."""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is unavailable; cannot run the web UI transport harness")
 
-    harness = WEBUI_DIR.parents[1] / "test" / "webui_app_transport.test.js"
-    assert harness.is_file()
+    result = subprocess.run(
+        [node, "--test", "test/webui_app_transport.test.js"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, (
+        "Node web UI transport harness failed "
+        f"with exit code {result.returncode}.\n\n"
+        f"stdout:\n{result.stdout}\n\n"
+        f"stderr:\n{result.stderr}"
+    )
 
 
 def test_chat_reuses_session_client():
