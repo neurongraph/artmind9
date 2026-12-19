@@ -243,7 +243,8 @@ def retime_folder(doc_kg_dir: Path, schema: dict, *, write: bool = True) -> dict
         dates_note = "kept (markdown not found)"
     else:
         meta, _ = ingest._parse_md_frontmatter(md_file.read_text(encoding="utf-8"))
-        dates = ingest._document_valid_time(md_file, meta, schema, filename=name, prior=document)
+        filename = Path(document.get("source_path") or name).name
+        dates = ingest._document_valid_time(md_file, meta, schema, filename=filename, prior=document)
         new_document = {k: v for k, v in document.items() if k not in _DOCUMENT_TIME_KEYS}
         new_document.update(dates)
 

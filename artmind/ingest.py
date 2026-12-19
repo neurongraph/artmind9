@@ -5126,8 +5126,12 @@ def extract_kg(
         or _read_staged_document(file_result.get("baseline_folder"), doc_id)
         or {}
     )
+    provenance = file_result.get("provenance") or {}
+    # A converted document is stored as <stem>~<hash>.md. Match filename
+    # patterns against the original source, not that internal key.
+    filename = Path(provenance.get("source_path") or registered_path).name
     document_dates = _document_valid_time(
-        md_file, meta, schema, filename=registered_path.name, prior=prior_staged,
+        md_file, meta, schema, filename=filename, prior=prior_staged,
     )
     from artmind.temporal import date_is_only_the_default, relative_anchor_date
 
@@ -5190,7 +5194,6 @@ def extract_kg(
     context_metadata = ""
     context_summary = None
     if context_settings.enabled and not chunks_only:
-        provenance = file_result.get("provenance") or {}
         source_line = provenance.get("source_path") or canonical_path(registered_path)
         if Path(source_line).is_absolute():  # never send a filesystem path to the provider
             source_line = registered_path.name
