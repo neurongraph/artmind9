@@ -175,6 +175,44 @@ def test_chat_streams_events_as_sse():
     assert events[-1]["type"] == "turn_done"
 
 
+def test_completed_turn_is_available_from_the_conversation_api():
+    """A clean SSE can be reconciled from the durable completed turn."""
+    client, _ = _client()
+    client.post("/api/chat", json={"conversation_id": "tab-1", "prompt": "hello"})
+
+    turns = client.get("/api/conversations/tab-1").json()["turns"]
+    assert (turns[-1]["user_text"], turns[-1]["status"]) == ("hello", "done")
+    assert turns[-1]["blocks"] == [{"type": "text", "md": "Hi"}]
+
+
+def test_incomplete_stream_recovery_uses_the_conversation_renderer_boundary():
+    """The transport has one bounded lookup; conversations owns stored-turn rendering."""
+    from artmind.webui.app import WEBUI_DIR
+
+    app = (WEBUI_DIR / "static" / "app.js").read_text()
+    conversations = (WEBUI_DIR / "static" / "conversations.js").read_text()
+
+    assert "recoverIncompleteTurn(_conversationId, _prompt, _data) {}" in app
+    assert "let sawTurnDone = false;" in app
+    assert "let sawError = false;" in app
+    assert 'if (event.type === "turn_done") sawTurnDone = true;' in app
+    assert 'if (event.type === "error") sawError = true;' in app
+    assert "return { sawTurnDone, sawError };" in app
+    assert "if (!sawTurnDone && !sawError) await recoverIncompleteTurn(sentConversationId, prompt);" in app
+    assert app.count("/api/conversations/${encodeURIComponent(id)}") == 1
+    assert app.count('fetch("/api/chat"') == 1
+    assert "renderTurns(" not in app
+
+    hook = conversations[conversations.index("chatHooks.recoverIncompleteTurn"):]
+    for condition in (
+        "id !== conversationId",
+        'latest?.status !== "done"',
+        "latest?.user_text !== prompt",
+    ):
+        assert condition in hook
+    assert "resetView();\n    renderTurns(data.turns);" in hook
+
+
 def test_chat_reuses_session_client():
     client, registry = _client()
     client.post("/api/chat", json={"conversation_id": "tab-1", "prompt": "one"})

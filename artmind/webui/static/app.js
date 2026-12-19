@@ -28,7 +28,11 @@ let traceId = null;       // admin console: this turn's query-trace id
 
 // Filled in by conversations.js (loaded after this file): lets the sidebar
 // follow a conversation as its first turn starts.
-const chatHooks = { onTurnStart(_conversationId, _prompt) {}, onTurnEnd(_conversationId) {} };
+const chatHooks = {
+  onTurnStart(_conversationId, _prompt) {},
+  onTurnEnd(_conversationId) {},
+  recoverIncompleteTurn(_conversationId, _prompt, _data) {},
+};
 
 // ── helpers ──────────────────────────────────────────────────────────
 function el(tag, cls, text) {
@@ -440,6 +444,8 @@ async function streamTurn(prompt) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let sawTurnDone = false;
+  let sawError = false;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -448,8 +454,23 @@ async function streamTurn(prompt) {
     buffer = frames.pop(); // keep the trailing partial frame
     for (const frame of frames) {
       const line = frame.trim();
-      if (line.startsWith("data: ")) handleEvent(JSON.parse(line.slice(6)));
+      if (!line.startsWith("data: ")) continue;
+      const event = JSON.parse(line.slice(6));
+      if (event.type === "turn_done") sawTurnDone = true;
+      if (event.type === "error") sawError = true;
+      handleEvent(event);
     }
+  }
+  return { sawTurnDone, sawError };
+}
+
+async function recoverIncompleteTurn(id, prompt) {
+  try {
+    const response = await fetch(`/api/conversations/${encodeURIComponent(id)}`);
+    if (!response.ok) return;
+    chatHooks.recoverIncompleteTurn(id, prompt, await response.json());
+  } catch (_) {
+    // Recovery is best-effort: a failed lookup must not replace the live output.
   }
 }
 
@@ -467,13 +488,15 @@ function setStreaming(on) {
 async function send() {
   const prompt = promptEl.value.trim();
   if (!prompt || streaming) return;
+  const sentConversationId = conversationId;
   promptEl.value = "";
   autogrow();
   addUserMessage(prompt);
-  chatHooks.onTurnStart(conversationId, prompt);
+  chatHooks.onTurnStart(sentConversationId, prompt);
   setStreaming(true);
   try {
-    await streamTurn(prompt);
+    const { sawTurnDone, sawError } = await streamTurn(prompt);
+    if (!sawTurnDone && !sawError) await recoverIncompleteTurn(sentConversationId, prompt);
   } catch (err) {
     if (err.name !== "AbortError") {
       console.error(err);
@@ -489,7 +512,7 @@ async function send() {
     if (turnEl && traceId) turnEl.appendChild(feedbackControl(traceId));
     traceId = null;
     turnEl = null;
-    chatHooks.onTurnEnd(conversationId);
+    chatHooks.onTurnEnd(sentConversationId);
     setStreaming(false);
     promptEl.focus();
   }

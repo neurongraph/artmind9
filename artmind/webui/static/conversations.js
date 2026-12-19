@@ -444,6 +444,18 @@
     if (openedIds.has(id) && !items.some((c) => c.conversation_id === id)) loadList(true);
   };
 
+  chatHooks.recoverIncompleteTurn = (id, prompt, data) => {
+    const latest = data.turns?.[data.turns.length - 1];
+    if (
+      id !== conversationId ||
+      latest?.status !== "done" ||
+      latest?.user_text !== prompt
+    ) return;
+    resetView();
+    renderTurns(data.turns);
+    scrollToBottom(true);
+  };
+
   // ── start ──────────────────────────────────────────────────────────
   setSidebar(initialSidebarState(), false);
   loadList(true);
