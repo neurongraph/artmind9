@@ -130,6 +130,7 @@ class ClaudeSDKBackend:
         # the end of the turn: the agent will write a follow-up when they finish.
         pending: set[str] = set()
         background_agents: set[str] = set()
+        task_agents: dict[str, str] = {}
         # Once all background work finishes, the SDK first emits a status
         # ResultMessage, then the resumed answer. Keep the former so only the
         # latter closes the browser turn.
@@ -141,11 +142,14 @@ class ClaudeSDKBackend:
             """Track Agent background work from both tool and task frames."""
             if isinstance(message, TaskStartedMessage):
                 pending.add(message.task_id)
+                if message.tool_use_id:
+                    task_agents[message.task_id] = message.tool_use_id
             else:
                 ended = _task_ended(message)
                 if ended is not None:
                     pending.discard(ended)
-                    tool_use_id = getattr(message, "tool_use_id", None)
+                    associated_agent = task_agents.pop(ended, None)
+                    tool_use_id = getattr(message, "tool_use_id", None) or associated_agent
                     if tool_use_id:
                         background_agents.discard(tool_use_id)
             background_agents.update(

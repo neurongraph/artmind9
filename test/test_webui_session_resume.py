@@ -334,7 +334,15 @@ def _task_done(task_id):
 
     return TaskNotificationMessage(subtype="task_notification", data={}, task_id=task_id,
                                    status="completed", output_file="", summary="", uuid="u",
-                               session_id="s")
+                                   session_id="s")
+
+
+def _task_updated(task_id):
+    from claude_agent_sdk import TaskUpdatedMessage
+
+    return TaskUpdatedMessage(subtype="task_updated", data={}, task_id=task_id,
+                              patch={"status": "completed"}, status="completed",
+                              uuid="u", session_id="s")
 
 
 def _agent_call(tool_id):
@@ -382,6 +390,22 @@ async def test_status_result_after_agent_completion_waits_for_resumed_answer(fak
         _agent_call("a"), _result(num_turns=1), _task_started("t-a"),
         _agent_done("a", "t-a"), _result(num_turns=2), _result(num_turns=3),
     ]
+    done = [e for e in await _events(backend) if e["type"] == "turn_done"]
+    assert [e["turns"] for e in done] == [3]
+
+
+async def test_terminal_task_update_clears_the_linked_agent_without_waiting(fake_sdk):
+    async def messages():
+        yield _agent_call("a")
+        yield _result(num_turns=1)
+        yield _task_started("t-a", tool_id="a")
+        yield _task_updated("t-a")
+        yield _result(num_turns=2)
+        yield _result(num_turns=3)
+        raise AssertionError("the resumed final result must end the turn immediately")
+
+    backend = claude_sdk.ClaudeSDKBackend()
+    backend._client.receive_messages = messages
     done = [e for e in await _events(backend) if e["type"] == "turn_done"]
     assert [e["turns"] for e in done] == [3]
 
