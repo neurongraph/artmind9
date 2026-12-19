@@ -7,3 +7,6 @@ subject: indexes of files and project folders kept outside the vault
 # Chunks-only domain: `ingest` splits and embeds the index documents and makes no LLM call for the
 # graph. Map `Index/**` to this domain in `.artmind/vault.yaml` to make the indexes searchable.
 graph_extraction: false
+# No summary tree either (spec 2026-12-19): the one-line rows gain nothing from summaries, and
+# without them no chunk of an index (paths, file names, descriptions) goes to the LLM provider.
+summaries: false

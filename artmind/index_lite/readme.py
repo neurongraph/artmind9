@@ -188,9 +188,11 @@ def prompt_for(folder: str, current: str | None, samples: list[tuple[str, str]])
 def _readme_llm(model: str, prompt: str) -> str | None:
     """The README seam (tests stub it). A failure is None, never an exception."""
     from artmind.extraction import call_llm
+    from artmind.index_lite import models
 
     try:
-        return call_llm(model, prompt, call_type="index_lite_readme", max_tokens=1500)
+        return call_llm(model, prompt, call_type="index_lite_readme", max_tokens=1500,
+                        env=models.load().text.env)
     except Exception:
         return None
 

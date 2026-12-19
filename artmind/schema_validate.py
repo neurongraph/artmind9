@@ -104,6 +104,24 @@ def graph_extraction_enabled(schema: dict | None) -> bool:
     return (schema or {}).get("graph_extraction", True) is not False
 
 
+def summaries_enabled(schema: dict | None) -> bool:
+    """False only for a schema that says `summaries: false`: its documents get no
+    summary tree (no chunk or document summary call). The one reader of the key
+    (spec 2026-12-19-index-lite-local-model-design.md §3); not inherited."""
+    return (schema or {}).get("summaries", True) is not False
+
+
+def domain_summaries(domain: str) -> bool:
+    """`summaries_enabled` for `domain`'s own schema file; a missing or unreadable
+    schema summarises."""
+    path = Path(DOMAIN_SCHEMAS_DIR) / f"{domain}_schema.yaml"
+    try:
+        schema = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return True
+    return summaries_enabled(schema if isinstance(schema, dict) else {})
+
+
 def domain_graph_extraction(domain: str) -> bool:
     """`graph_extraction_enabled` for `domain`'s own schema file. A dotted child
     does not inherit its parent's flag; a missing or unreadable schema is a
@@ -393,6 +411,8 @@ def _validate_schema_checks(schema: dict, meta: dict, schema_name: str = "") -> 
 
     if "graph_extraction" in schema and not isinstance(schema["graph_extraction"], bool):
         errors.append(f"{label}.graph_extraction: must be true or false, not {schema['graph_extraction']!r}")
+    if "summaries" in schema and not isinstance(schema["summaries"], bool):
+        errors.append(f"{label}.summaries: must be true or false, not {schema['summaries']!r}")
     if "describe_note_images" in schema and not isinstance(schema["describe_note_images"], bool):
         errors.append(f"{label}.describe_note_images: must be true or false, "
                       f"not {schema['describe_note_images']!r}")

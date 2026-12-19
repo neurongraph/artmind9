@@ -253,9 +253,11 @@ def survey_search(
                 if ids else {})
         coverage = [serialize_record(r) for r in session.run(_COVERAGE, domains=expanded)]
 
+    from artmind.schema_validate import domain_summaries
+
     for row in coverage:
         missing = int(row.get("total") or 0) - int(row.get("summarised") or 0)
-        if missing > 0:
+        if missing > 0 and domain_summaries(row["domain"]):  # `summaries: false` makes none
             warnings.append(f"summaries missing for {missing} of {row['total']} documents in {row['domain']}; "
                             f"run artmind ingest summarise --domain {row['domain']}")
 

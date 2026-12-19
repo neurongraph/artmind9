@@ -32,9 +32,9 @@ TIERS = ("content", "metadata", "unchanged")
 def llm_calls(chunks: int, *, schema: dict) -> int:
     """The calls extracting a document of `chunks` chunks makes under `schema`."""
     from artmind import document_context as dc
-    from artmind.schema_validate import graph_extraction_enabled
+    from artmind.schema_validate import graph_extraction_enabled, summaries_enabled
 
-    summaries = chunks + (1 if chunks > 1 else 0)  # one per chunk, plus the reduce
+    summaries = (chunks + (1 if chunks > 1 else 0)) if summaries_enabled(schema) else 0  # per chunk + reduce
     if not graph_extraction_enabled(schema):
         return summaries
     settings = dc.context_settings(schema)

@@ -87,6 +87,9 @@ clauses, apply learned name corrections; strict checks, nothing reworded).
 - **Names.** The key is `<stem>~<12 hex of the source's vault path>`: two `Acme MSA.pdf` in
   different folders are two documents. A binary from outside the vault is first copied to
   `_external_docs/<12 hex of its original path>/`, and that copy is the source.
+- **Dates.** Schema filename patterns match the source filename, not the keyed Markdown
+  name. Use `artmind ingest retime --domain DOMAIN --document KEY --dryRun` to preview
+  correcting an existing document without transcribing or extracting it again.
 - **Versions.** The document is versioned on the (repaired) text: a version bumps only when it
   changes.
 - **Re-running.** `--reextract` re-reads the stored text and never re-runs the recipe.

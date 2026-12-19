@@ -11,7 +11,8 @@ the run), `describe` (bounded sample, one cached LLM call per changed file), `re
 (project-mode README marker block), `harvest` (baseline notes into `_Inbox`), `render`
 (index.md), `run` (one root end to end).
 
-File content samples go to the configured provider (`llm: off` per root keeps them on the
-machine); image content only with `images: on`. Caches and temp conversions are private and
+File content samples go to index-lite's own model (`models`: `ARTMIND_INDEX_LLM_*` /
+`ARTMIND_INDEX_IMAGE_*`, else the vault's provider; `llm: off` per root sends nothing); image
+content only with `images: on`. Caches and temp conversions are private and
 live under the run folder's `logs/`.
 """

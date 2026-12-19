@@ -5989,6 +5989,23 @@ def _index_lite_roots(names: tuple[str, ...]):
         raise click.ClickException(str(exc)) from exc
 
 
+def _index_lite_models(roots) -> tuple[dict, list[str]]:
+    """index-lite's resolved models (spec 2026-12-19) and the off-machine warning. A bad
+    `ARTMIND_INDEX_*` value, or `images: on` with no usable image model, fails before any file is read."""
+    from artmind.index_lite import models
+
+    try:
+        resolved = models.load()
+        images = any(r.llm and r.images for r in roots)
+        if images:
+            resolved.require_image()
+    except models.ModelConfigError as exc:
+        raise click.ClickException(f"{exc}; nothing was indexed") from exc
+    uses_llm = any(r.llm for r in roots)
+    warning = models.remote_warning(resolved, images=images) if uses_llm else None
+    return models.report(resolved, images=images), [warning] if warning else []
+
+
 @index_lite_group.command("run")
 @click.option("--root", "root_names", multiple=True, help="Run only this root (repeatable); default every configured root")
 @click.option("--rebuild", is_flag=True, help="Ignore the sidecar and describe every file again (cached answers are reused)")
@@ -6015,10 +6032,12 @@ def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool,
     problems = validate(roots, own_vault=vault, other_configs=others)
     if problems:
         raise click.ClickException("; ".join(problems) + "; nothing was indexed (see `artmind index-lite status`)")
+    models_block, model_warnings = _index_lite_models(roots)
     if not dry_run and commands.needs_ingest_extra(roots):
         _require_ingest_extra()
     out = commands.run_roots(roots, vault, dry_run=dry_run, rebuild=rebuild, max_files=max_files,
                              harvest_notes=not no_harvest)
+    out["warnings"] = model_warnings + out["warnings"]
     results = out["results"]
     effect = commands.effect_for(results, dry_run=dry_run, model=out["model"], harvest_notes=not no_harvest)
     deferred = [(r.root, r.deferred) for r in results if r.deferred]
@@ -6029,7 +6048,7 @@ def index_lite_run(root_names: tuple[str, ...], rebuild: bool, no_harvest: bool,
     elif not roots:
         nxt = f"add roots to {__import__('artmind.index_lite.config', fromlist=['config_path']).config_path()}"
     payload = {"command": "index-lite run", "warnings": out["warnings"], "next": nxt,
-               "roots": [r.to_json() for r in results], "skipped": out["skipped"]}
+               "models": models_block, "roots": [r.to_json() for r in results], "skipped": out["skipped"]}
     _echo_json(with_effect(payload, effect, dry_run=dry_run), compact)
 
 
@@ -6048,8 +6067,10 @@ def index_lite_status(root_names: tuple[str, ...], compact: bool) -> None:
     others, warnings = commands.other_vault_roots(vault)
     problems = validate(roots, own_vault=vault, other_configs=others)
     missing = [f"{r.name}: {r.path} is not on this machine" for r in roots if not r.path.is_dir()]
-    payload = {"command": "index-lite status", "warnings": warnings + missing, "next": None,
-               "config": str(config_path()), "roots": commands.status_of(roots, vault), "problems": problems}
+    models_block, model_warnings = _index_lite_models(roots)
+    payload = {"command": "index-lite status", "warnings": model_warnings + warnings + missing, "next": None,
+               "config": str(config_path()), "models": models_block,
+               "roots": commands.status_of(roots, vault), "problems": problems}
     if not roots:
         payload["next"] = f"add roots to {config_path()}"
     _echo_json(payload, compact)

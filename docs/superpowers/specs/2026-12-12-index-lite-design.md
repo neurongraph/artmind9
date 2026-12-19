@@ -61,7 +61,7 @@ that is the user's, not the code's.
 | R6 | index files reach the graph only through a normal `vault.yaml` mapping into a chunks-only domain; `index-lite` itself never commits to the graph |
 | R7 | `run` is a tier-1 dry-run write command: plan from a stat walk, no content reads, no LLM, effect block with an LLM cost estimate |
 | R8 | Cost is capped and cached: descriptions are one LLM call per changed file, cached by content sha, bounded by `--maxFiles` per root per run with the remainder deferred, never lost |
-| R9 | **Content samples go to the configured provider** (like every artmind LLM step); `llm: off` per root is the escape hatch that falls back to name-only descriptions. **Images never leave the machine unless the root says `images: on`** (decision 2026-12-13): conversion runs with image description off and `ARTMIND_PAGE_REPAIR` forced to `detect` |
+| R9 | (Amended 2026-12-19: index-lite may have its own provider and models, `ARTMIND_INDEX_*`; spec `2026-12-19-index-lite-local-model-design.md`.) **Content samples go to the configured provider** (like every artmind LLM step); `llm: off` per root is the escape hatch that falls back to name-only descriptions. **Images never leave the machine unless the root says `images: on`** (decision 2026-12-13): conversion runs with image description off and `ARTMIND_PAGE_REPAIR` forced to `detect` |
 | R10 | `files` and `readme` roots are never written to; `project` roots are written only under the README marker block (§7), which never clobbers a user edit |
 
 ## 3. Roots and configuration

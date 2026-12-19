@@ -126,6 +126,38 @@ def test_a_daily_note_is_dated_by_its_filename(tmp_path, monkeypatch):
     assert (obs["_valid_from"], obs["_doc_valid_from"]) == ("2026-01-07", "2026-01-07")
 
 
+def _recording(ingest_env, monkeypatch):
+    vault, _ = ingest_env
+    recording = vault / "journal" / "2025-02-03.m4a"
+    recording.parent.mkdir()
+    recording.write_bytes(b"synthetic placeholder, not audio")
+    schemas = vault / ".artmind" / "domains" / "schemas"
+    schemas.mkdir(parents=True)
+    (schemas / "journal_schema.yaml").write_text(JOURNAL_SCHEMA, encoding="utf-8")
+    monkeypatch.setattr(ing, "DOMAIN_SCHEMAS_DIR", schemas)
+
+    def transcribe(_source, markdown, **_kwargs):
+        markdown.write_text("Governance Call today.\n", encoding="utf-8")
+        return {"asr_engine": "hex", "sentences": 1, "flagged": []}
+
+    monkeypatch.setattr("artmind.audio_convert.convert_audio", transcribe)
+    return recording
+
+
+def test_a_recording_is_dated_by_its_original_filename(ingest_env, monkeypatch):
+    recording = _recording(ingest_env, monkeypatch)
+    anchors = _stub_llm(monkeypatch)
+
+    document, (obs,) = _extract(recording)
+
+    assert document["name"] != "2025-02-03.md"  # the conversion is stored under a keyed name
+    assert document["source_path"] == "journal/2025-02-03.m4a"
+    assert (document["_valid_from"], document["_valid_precision"], document["_valid_time_source"]) == (
+        "2025-02-03", "day", "filename")
+    assert anchors == ["2025-02-03"]
+    assert (obs["_valid_from"], obs["_doc_valid_from"]) == ("2025-02-03", "2025-02-03")
+
+
 def test_a_resolved_date_property_dates_the_fact(tmp_path, monkeypatch):
     doc = _vault(tmp_path, monkeypatch, "2026-01-07.md", "The Governance Call ran long yesterday.\n")
     _stub_llm(monkeypatch, date_or_time="2026-01-06 (yesterday)")
@@ -250,6 +282,31 @@ def _schema():
     import yaml
 
     return yaml.safe_load(JOURNAL_SCHEMA)
+
+
+def test_retime_repairs_a_recording_from_its_original_filename(ingest_env, monkeypatch):
+    from artmind.retime import retime_folder
+
+    recording = _recording(ingest_env, monkeypatch)
+    (ing.DOMAIN_SCHEMAS_DIR / "journal_schema.yaml").write_text(OLD_JOURNAL_SCHEMA, encoding="utf-8")
+    _stub_llm(monkeypatch)
+    document, _ = _extract(recording)
+    assert document["_valid_time_source"] == "default_ingestion"
+    (document_json,) = (ing.KG_DIR / "journal").glob("*/document.json")
+    folder = document_json.parent
+    before = document_json.read_bytes()
+
+    preview = retime_folder(folder, _schema(), write=False)
+
+    assert (preview["after"], preview["source"], preview["changed"]) == ("2025-02-03", "filename", True)
+    assert document_json.read_bytes() == before
+    assert retime_folder(folder, _schema()) == preview
+    corrected = json.loads(document_json.read_text())
+    (obs,) = json.loads((folder / "observations.json").read_text())
+    assert (corrected["id"], corrected["source_path"]) == (document["id"], document["source_path"])
+    assert (corrected["_valid_from"], corrected["_valid_precision"]) == ("2025-02-03", "day")
+    assert (obs["_valid_from"], obs["_doc_valid_from"]) == ("2025-02-03", "2025-02-03")
+    assert retime_folder(folder, _schema())["changed"] is False
 
 
 def test_retime_folder_redates_the_document_and_its_observations(tmp_path, monkeypatch):

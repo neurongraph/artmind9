@@ -53,4 +53,5 @@ overwritten.
 
 A harvested note becomes a vault note: when the vault ingests it, its text goes to the
 configured LLM provider like every other note. Do not put anything in a baseline note that
-should not be in the vault.
+should not be in the vault. The project files you read reach whatever model runs you, the
+coding agent: artmind does not choose it. To keep them local, run the agent on a local model.

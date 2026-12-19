@@ -537,6 +537,14 @@ out. The end-user chat UI asks only its own vault.
 plugin's "Index folders"): each becomes `Index/<name>/index.md` in the vault,
 searchable once ingested into a chunks-only domain. A `files` root with pdf,
 pptx, docx or xlsx files needs the `[ingest]` extra; `readme` roots do not.
+File samples go to the vault's LLM provider unless `~/.artmind/config.env` gives
+index-lite its own: `ARTMIND_INDEX_LLM_PROVIDER=ollama` keeps text and images on
+the machine (models `ARTMIND_INDEX_LLM_MODEL`, `ARTMIND_INDEX_IMAGE_MODEL`; see
+`artmind/env.example`). `index-lite run|status` report `models` and warn when
+content would leave. The packaged `index` schema has `summaries: false`, so
+ingesting `Index/` makes no LLM call; a vault made before 2026-12-19 gets it with
+`artmind init --force --schema index` inside the vault, then
+`artmind ingest sync Index --reextract` to retire the summaries already made.
 
 **Skills for a project folder.** A project folder outside every vault gets
 `artmind-search` (ask the vaults from there) and `artmind-baseline` (record a
