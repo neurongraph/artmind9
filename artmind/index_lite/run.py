@@ -147,7 +147,7 @@ def _step_of(rel: str, root: RootConfig, record: sc.FileRecord, cached: bool) ->
     kind = convert.kind_of(rel, images=root.images)
     if not record.description:
         return "name-only"
-    return "converted+llm" if kind == "convert" else f"{kind}+llm"
+    return "converted+llm" if kind in ("convert", "legacy") else f"{kind}+llm"
 
 
 def _describe_file(root: RootConfig, stat, sha: str | None, describer: Describer, tmp: Path, limit: int,
@@ -201,7 +201,7 @@ def _classify(root: RootConfig, walked: Walk, side: sc.Sidecar, *, dry_run: bool
               retry_failed: bool = False) -> sc.Classified:
     base = sc.Sidecar() if rebuild else side
     return sc.classify(walked.files, base, sha_of=None if dry_run else (lambda rel: _sha_or_none(root.path / rel)),
-                       retry_failed=retry_failed)
+                       retry_failed=retry_failed, readable=lambda rel: _describable(rel, root))
 
 
 def _cap(to_read: list, root: RootConfig, max_files: int | None, describable) -> tuple[list, list]:

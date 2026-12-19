@@ -769,6 +769,10 @@ next runs retry it, up to 3 times while it is unchanged. To retry every failed f
 run `artmind index-lite run --retryFailed --compact`. Progress goes to stderr, one line per
 file. A long run saves the index every minute, so a stopped run keeps what it read.
 
+Old Office files (`.doc`, `.ppt`, `.xls`, `.rtf`) are read through LibreOffice when it
+is installed (`brew install --cask libreoffice`). Without it they are listed by name only; the
+next run after installing it reads them.
+
 ---
 
 ## Full Pipeline Reference (happy path)

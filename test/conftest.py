@@ -217,6 +217,17 @@ def _no_live_hex(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_index_soffice(monkeypatch):
+    """index-lite reads old Office files only when LibreOffice is found; a hermetic test must
+    not depend on whether this machine has it, so none is found unless the test stubs
+    `convert.soffice`."""
+    from artmind.index_lite import convert
+
+    monkeypatch.setattr(convert, "soffice", lambda: None)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_live_llm(monkeypatch):
     """Third instance of the hazard ``_no_live_neo4j`` guards, for the LLM.
 

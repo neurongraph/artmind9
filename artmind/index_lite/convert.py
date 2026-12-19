@@ -24,6 +24,7 @@ import signal
 import subprocess
 import uuid
 from contextlib import contextmanager
+from functools import lru_cache
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
@@ -36,6 +37,15 @@ HTML_SUFFIXES = frozenset({".html", ".htm"})
 TABLE_SUFFIXES = frozenset({".csv", ".xlsx", ".xlsm"})
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif"})
 AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".m4a", ".aac", ".ogg", ".flac"})
+#: Old Office formats LibreOffice converts first: to .docx/.pptx (then the paths above) or
+#: .xlsx (then the table sample). `.docm` (a macro .docx) and `.rtf` take the .doc path.
+LEGACY_TARGET = {".doc": "docx", ".docm": "docx", ".rtf": "docx", ".dot": "docx",
+                 ".ppt": "pptx", ".pps": "pptx", ".pot": "pptx",
+                 ".xls": "xlsx", ".xlt": "xlsx"}
+LEGACY_SUFFIXES = frozenset(LEGACY_TARGET)
+#: Seconds LibreOffice may take for one file (`ARTMIND_INDEX_SOFFICE_TIMEOUT_S`).
+SOFFICE_TIMEOUT_ENV = "ARTMIND_INDEX_SOFFICE_TIMEOUT_S"
+DEFAULT_SOFFICE_TIMEOUT_S = 90
 CONVERTED_SUFFIXES = DOCLING_CLI_SUFFIXES | DOCX_SUFFIXES | HTML_SUFFIXES
 #: Rows of each sheet sampled after its header.
 TABLE_ROWS = 5
@@ -71,19 +81,35 @@ def kind_of(rel: str, *, images: bool) -> str:
         return "convert"
     if suffix in TABLE_SUFFIXES:
         return "table"
+    if suffix in LEGACY_SUFFIXES:
+        return "legacy" if soffice() else "none"
     if suffix in IMAGE_SUFFIXES:
         return "image" if images else "none"
     return "none"
 
 
 def needs_ingest_extra(kinds: set[str]) -> bool:
-    return bool(kinds & {"convert", "table"})
+    return bool(kinds & {"convert", "table", "legacy"})
+
+
+#: macOS LibreOffice, as `vault_doctor._MACOS_SOFFICE`.
+MACOS_SOFFICE = "/Applications/LibreOffice.app/Contents/MacOS/soffice"
+
+
+@lru_cache(maxsize=1)
+def soffice() -> str | None:
+    """LibreOffice's command, looked up as ingest does (`DOCLING_LIBREOFFICE_CMD`, PATH, the macOS
+    app), once per process: `kind_of` asks for every file."""
+    return (os.environ.get("DOCLING_LIBREOFFICE_CMD") or shutil.which("soffice") or shutil.which("libreoffice")
+            or (MACOS_SOFFICE if os.path.isfile(MACOS_SOFFICE) else None))
 
 
 def name_only_reason(rel: str, *, images: bool) -> str:
     suffix = Path(rel).suffix.lower()
     if suffix in AUDIO_SUFFIXES:
         return "audio is not transcribed for an index"
+    if suffix in LEGACY_SUFFIXES:
+        return f"a {suffix} needs LibreOffice: brew install --cask libreoffice (or set DOCLING_LIBREOFFICE_CMD)"
     if suffix in IMAGE_SUFFIXES and not images:
         return "image content is described only with `images: on`"
     return f"no reader for {suffix or 'files without a suffix'}"
@@ -165,15 +191,51 @@ def _table_sample(path: Path, limit: int) -> str:
         try:
             for sheet in book.worksheets:
                 lines.append(f"## Sheet: {sheet.title}")
-                for i, row in enumerate(sheet.iter_rows(values_only=True)):
-                    if i > TABLE_ROWS:
+                kept = 0
+                for row in sheet.iter_rows(values_only=True):
+                    cells = [str(v).strip() for v in row if v is not None and str(v).strip()]
+                    if not cells:            # a blank row, or one made of empty cells
+                        continue
+                    lines.append(" | ".join(cells))
+                    kept += 1
+                    if kept > TABLE_ROWS:
                         break
-                    lines.append(" | ".join("" if v is None else str(v) for v in row))
                 if sum(len(x) + 1 for x in lines) >= limit:
                     break
         finally:
             book.close()
     return "\n".join(lines)[:limit]
+
+
+def soffice_timeout(env: dict | None = None) -> int:
+    return _int_env(SOFFICE_TIMEOUT_ENV, DEFAULT_SOFFICE_TIMEOUT_S, 10, 3600, env)
+
+
+class ConversionTimeout(RuntimeError):
+    """A converter (docling, LibreOffice) ran past its timeout; its process group was killed."""
+
+
+def _legacy_to_modern(source: Path, out_dir: Path) -> Path:
+    """LibreOffice converts an old Office file into `out_dir` (.docx, .pptx or .xlsx), with its
+    own profile so a running LibreOffice or a stale lock does not stop it. The source is never
+    changed. Raises `ConversionTimeout` past `soffice_timeout()`."""
+    cmd = soffice()
+    if cmd is None:
+        raise RuntimeError(name_only_reason(source.name, images=False))
+    target = LEGACY_TARGET[source.suffix.lower()]
+    work = out_dir / f"lo-{uuid.uuid4().hex[:8]}"
+    work.mkdir(parents=True, exist_ok=True)
+    argv = [cmd, f"-env:UserInstallation={(work / 'profile').as_uri()}", "--headless",
+            "--convert-to", target, "--outdir", str(work), str(source)]
+    timeout = soffice_timeout()
+    try:
+        code, out, err = _run_group(argv, out_dir, timeout)
+    except ConversionTimeout:
+        raise ConversionTimeout(f"LibreOffice took longer than {timeout}s") from None
+    made = work / f"{source.stem}.{target}"
+    if code != 0 or not made.exists():
+        raise RuntimeError(f"LibreOffice did not convert {source.name}: {(err or out or '').strip()[-300:]}")
+    return made
 
 
 def docling_timeout(env: dict | None = None) -> int:
@@ -196,14 +258,26 @@ def _int_env(name: str, default: int, low: int, high: int, env: dict | None) -> 
     return max(low, min(value, high))
 
 
-class DoclingTimeout(RuntimeError):
+class DoclingTimeout(ConversionTimeout):
     """docling ran past `docling_timeout()`; its whole process group was killed."""
 
 
 def _run_docling(argv: list[str], cwd: Path, timeout: int) -> tuple[int, str, str]:
+    """docling under `_run_group`, offline once its models are cached (as ingest runs it:
+    `docling_models.offline_env`), so a conversion never waits on huggingface.co."""
+    from artmind import docling_models
+
+    try:
+        return _run_group(argv, cwd, timeout, docling_models.offline_env())
+    except ConversionTimeout:
+        raise DoclingTimeout(f"docling took longer than {timeout}s") from None
+
+
+def _run_group(argv: list[str], cwd: Path, timeout: int, extra_env: dict | None = None) -> tuple[int, str, str]:
     """`argv` in its own process group, killed whole on timeout: `uv run` starts docling as a
-    child, so killing `uv` alone would leave docling running (and holding its memory)."""
-    env = {**os.environ, "NO_COLOR": "1", "TERM": "dumb"}
+    child (and soffice its own helpers), so killing the parent alone would leave the converter
+    running (and holding its memory)."""
+    env = {**os.environ, "NO_COLOR": "1", "TERM": "dumb", **(extra_env or {})}
     proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, text=True, start_new_session=True)
     try:
@@ -214,7 +288,7 @@ def _run_docling(argv: list[str], cwd: Path, timeout: int) -> tuple[int, str, st
         except ProcessLookupError:
             pass
         proc.communicate()
-        raise DoclingTimeout(f"docling took longer than {timeout}s") from None
+        raise ConversionTimeout(f"took longer than {timeout}s") from None
     return proc.returncode, out, err
 
 
@@ -277,6 +351,18 @@ def _with_image_descriptions(md: Path, text: str, describe_image: ImageDescriber
     return text, calls
 
 
+def _legacy_text(path: Path, out_dir: Path, *, limit: int) -> Converted:
+    """An old Office file: LibreOffice to its modern form, then the .xlsx table sample or the
+    .docx/.pptx conversion (no images: an index of old files needs their words)."""
+    modern = _legacy_to_modern(path, out_dir)
+    if modern.suffix == ".xlsx":
+        return Converted(_table_sample(modern, limit), None, True)
+    md = _convert(modern, out_dir, images=False)
+    text = md.read_text(encoding="utf-8", errors="replace")
+    return Converted(text[:limit] if text.strip() else None,
+                     None if text.strip() else "the conversion held no text", True)
+
+
 def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
              describe_image: ImageDescriber | None = None) -> Converted:
     """The bounded text a description is made from. Never raises: a failure is a name-only row."""
@@ -289,6 +375,8 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
         if kind == "image":
             assert describe_image is not None
             return Converted(describe_image(path), None, False, 1)
+        if kind == "legacy":
+            return _legacy_text(path, out_dir, limit=limit)
         layer = ""
         if kind == "convert" and path.suffix.lower() == ".pdf" and not images:
             try:
@@ -310,7 +398,7 @@ def text_for(path: Path, rel: str, out_dir: Path, *, limit: int, images: bool,
                 text, calls = _with_image_descriptions(md, text, describe_image)
             return Converted(text[:limit] if text.strip() else None,
                              None if text.strip() else "the conversion held no text", True, calls)
-    except DoclingTimeout as exc:
+    except ConversionTimeout as exc:
         return Converted(None, str(exc), True, timed_out=True, transient=True)
     except OSError as exc:      # a cloud drive's read timeout, a file gone mid-run
         return Converted(None, f"could not be read: {type(exc).__name__}: {str(exc)[:200]}", transient=True)

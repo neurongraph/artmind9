@@ -139,11 +139,13 @@ class Classified:
 
 
 def classify(walked: list[FileStat], sidecar: Sidecar, *, sha_of: Callable[[str], str | None] | None,
-             retry_failed: bool = False) -> Classified:
+             retry_failed: bool = False, readable: Callable[[str], bool] | None = None) -> Classified:
     """Compare a walk with the sidecar. `sha_of(rel)` hashes a file (None when it cannot be
     read: a change, read again); `None` (the dry run: no content reads, spec R7) treats every
     mtime/size difference as a change. A failed row of an unchanged file is read again while it
-    has attempts left (`MAX_ATTEMPTS`), or always with `retry_failed`."""
+    has attempts left (`MAX_ATTEMPTS`), or always with `retry_failed`. A name-only row that was
+    never read (no sha: its kind had no reader) is read again once `readable(rel)` says it can be
+    (LibreOffice installed, a new reader, `images: on`)."""
     out = Classified()
     seen = set()
     for stat in walked:
@@ -153,6 +155,9 @@ def classify(walked: list[FileStat], sidecar: Sidecar, *, sha_of: Callable[[str]
             out.new.append(stat)
             continue
         same = rec.mtime == stat.mtime and rec.size == stat.size
+        if rec.source == "name-only" and rec.sha256 is None and readable is not None and readable(stat.rel):
+            out.changed.append(stat)   # listed by name for want of a reader; there is one now
+            continue
         if rec.failed and (retry_failed or not same or (rec.attempts or 1) < MAX_ATTEMPTS):
             out.changed.append(stat)   # it failed last time: try again
             continue
