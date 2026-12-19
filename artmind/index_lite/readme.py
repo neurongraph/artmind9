@@ -191,8 +191,9 @@ def _readme_llm(model: str, prompt: str) -> str | None:
     from artmind.index_lite import models
 
     try:
+        env = models.load().text.env
         return call_llm(model, prompt, call_type="index_lite_readme", max_tokens=1500,
-                        env=models.load().text.env)
+                        env=env, num_ctx=models.num_ctx(env))
     except Exception:
         return None
 

@@ -9,6 +9,7 @@ retried on another provider.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
@@ -54,6 +55,23 @@ class Models:
         if self.image is None:
             raise ModelConfigError(self.image_error or "no image model")
         return self.image
+
+
+NUM_CTX_ENV = "ARTMIND_INDEX_OLLAMA_NUM_CTX"
+DEFAULT_NUM_CTX = 8192
+
+
+def num_ctx(env: dict | None = None) -> int:
+    """The ollama context window index-lite's text calls load the model with
+    (`ARTMIND_INDEX_OLLAMA_NUM_CTX`, 2048-131072, default 8192). A sample is a few thousand
+    characters, so ollama's own default (up to the model's full context) only holds memory.
+    Extraction's ollama calls never pass it."""
+    raw = (env if env is not None else os.environ).get(NUM_CTX_ENV)
+    try:
+        value = int(raw) if raw else DEFAULT_NUM_CTX
+    except ValueError:
+        return DEFAULT_NUM_CTX
+    return max(2048, min(value, 131072))
 
 
 def _provider(env: dict, key: str, fallback: str) -> str:

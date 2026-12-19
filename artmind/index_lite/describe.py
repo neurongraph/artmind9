@@ -111,7 +111,7 @@ def _describe_llm(model: str, prompt: str) -> str | None:
         # No answer cap: on some endpoints a capped call spends the cap and returns no text
         # (finish `length`, empty content) even at 400 tokens, while the uncapped answer is
         # one short line. The prompt asks for one line and `clean` cuts it to DESCRIPTION_CHARS.
-        return call_llm(model, prompt, call_type="index_lite", env=env)
+        return call_llm(model, prompt, call_type="index_lite", env=env, num_ctx=models.num_ctx(env))
     except Exception:
         return None
 

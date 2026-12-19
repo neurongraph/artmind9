@@ -178,14 +178,15 @@ def _warn_ibm_ica_shadow(env: dict, exc: Exception) -> None:
 def call_llm(
     model: str, prompt: str, call_type: str = "chat",
     timeout: int | None = None, max_retries: int | None = None,
-    max_tokens: int | None = None, env: dict | None = None,
+    max_tokens: int | None = None, env: dict | None = None, num_ctx: int | None = None,
 ) -> str:
     """`timeout` (seconds) overrides ARTMIND_OLLAMA_TIMEOUT for this call;
     `max_retries` overrides the openrouter/ibm_ica SDK's own retry count;
     `max_tokens` caps the answer (None = `ARTMIND_KG_MAX_TOKENS`, see
     `output_token_budget`). An answer the provider cut off at its limit comes
     back as a `TruncatedText`. `env` replaces the loaded config for this call
-    (index-lite's own provider, `artmind.index_lite.models`)."""
+    (index-lite's own provider, `artmind.index_lite.models`). `num_ctx` is the ollama
+    context window for this call (ollama only; None = ollama's own, as for extraction)."""
     if env is None:
         env = load_env()
     if timeout is None:
@@ -206,7 +207,8 @@ def call_llm(
             raise
     else:
         host = env.get("ARTMIND_KG_LLM_URL") or None
-        result = call_llm_ollama(model, prompt, timeout, host=host, **cap)
+        ctx = {"num_ctx": num_ctx} if num_ctx else {}
+        result = call_llm_ollama(model, prompt, timeout, host=host, **cap, **ctx)
     log_llm_call(call_type, model, prompt, result)
     return result
 

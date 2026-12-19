@@ -225,11 +225,16 @@ def _first_choice_content(response) -> str:
 
 def call_llm_ollama(
     model: str, prompt: str, timeout: int, host: str | None = None, max_tokens: int | None = None,
+    num_ctx: int | None = None,
 ) -> str:
-    """`max_tokens` caps the answer (`num_predict`); None = the model's default."""
+    """`max_tokens` caps the answer (`num_predict`); None = the model's default.
+    `num_ctx` sets the context window ollama loads the model with; None = ollama's own
+    (the server's `OLLAMA_CONTEXT_LENGTH` or the model's). A different value reloads the model."""
     options = {"temperature": 0}
     if max_tokens:
         options["num_predict"] = max_tokens
+    if num_ctx:
+        options["num_ctx"] = num_ctx
     response = _ollama_client(timeout, host).chat(
         model=model,
         messages=[{"role": "user", "content": prompt}],
