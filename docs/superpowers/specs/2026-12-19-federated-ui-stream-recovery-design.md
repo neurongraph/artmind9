@@ -67,6 +67,14 @@ open. During recovery the server turn has already finished and released its
 claim, so an interrupt would reach an idle agent, or the user's next turn if the
 request arrived after it started.
 
+The same hazard applies to a Stop while the stream is open: the interrupt is
+posted without blocking the composer, so a quick next send could reach the
+server first and be stopped by it. `stop()` therefore records the pending
+interrupt, and the next `send()` to the same conversation waits for the server
+to answer it before posting `/api/chat`. The wait is bounded by
+`INTERRUPT_WAIT_MS` (5 s) and cancelled by Stop, so an unanswered interrupt
+delays the next turn at most briefly and never blocks it.
+
 The stored turn is marked `done` only when the server's recorder saw
 `turn_done`, the same event stream the browser reads. Recovery therefore helps
 when that frame was emitted but did not reach the page (a stream cut after the
@@ -108,6 +116,10 @@ text in the transport code.
    GET, sends no interrupt, renders nothing and shows no notice; a body that
    resolves after Stop is not rendered; no timer outlives a turn; Stop while the
    stream is open still sends the interrupt.
+6. A send after Stop is not posted until the interrupt is answered; an
+   unanswered interrupt delays it only until `INTERRUPT_WAIT_MS`; Stop during
+   that wait cancels the send without a second chat request or interrupt; an
+   answered interrupt arms no wait for later sends.
 
 ## Acceptance criteria
 

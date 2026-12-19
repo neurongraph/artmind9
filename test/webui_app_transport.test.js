@@ -101,7 +101,7 @@ function untilAborted(signal) {
   });
 }
 
-async function transport({ chunks = [], conversation, onRead, readError, onConversationFetch, conversationJson, recovery } = {}) {
+async function transport({ chunks = [], conversation, onRead, readError, onConversationFetch, conversationJson, recovery, interrupt } = {}) {
   const calls = [];
   const timers = fakeTimers();
   const elements = new Map();
@@ -156,7 +156,10 @@ async function transport({ chunks = [], conversation, onRead, readError, onConve
     if (url === "/api/conversations?limit=30") {
       return { ok: true, json: async () => ({ conversations: [], next_cursor: null }) };
     }
-    if (url === "/api/session/tab-1/interrupt") return { ok: true, json: async () => ({ ok: true }) };
+    if (url === "/api/session/tab-1/interrupt") {
+      if (interrupt) return interrupt(options);
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
     if (url === "/api/conversations/tab-1") {
       onConversationFetch?.();
       if (recovery) return recovery(options);
@@ -403,4 +406,104 @@ test("Stop while the chat stream is open still interrupts the server turn", asyn
   assert.ok(page.calls.some((call) => call.url === "/api/session/tab-1/interrupt"));
   assert.ok(!page.calls.some((call) => call.url === "/api/conversations/tab-1"), "a stopped stream is not recovered");
   assert.equal(page.api.isStreaming(), false);
+});
+
+// A turn whose first stream blocks on its second read until released; every
+// later stream ends at once. `interrupt` controls when the server answers Stop.
+async function stoppableTurn(interrupt) {
+  let resumeRead;
+  let readStarted;
+  let streams = 0;
+  const reading = new Promise((resolve) => { readStarted = resolve; });
+  const page = await transport({
+    conversation: done(),
+    chunks: [frame({ type: "text_delta", text: "partial" })],
+    interrupt,
+    onRead: async (_api, index) => {
+      if (index === 0) streams += 1;
+      if (streams === 1 && index === 1) {
+        readStarted();
+        await new Promise((resolve) => { resumeRead = resolve; });
+      }
+    },
+  });
+  const first = page.api.send();
+  await reading;
+  return { page, first, resumeRead: () => resumeRead() };
+}
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+const urls = (page) => page.calls.map((call) => call.url);
+
+test("a send after Stop waits for the server to answer the interrupt", async () => {
+  let answer;
+  const { page, first, resumeRead } = await stoppableTurn(
+    () => new Promise((resolve) => { answer = () => resolve({ ok: true }); }),
+  );
+  await page.api.stop();
+  resumeRead();
+  await first;
+  assert.equal(page.api.isStreaming(), false, "Stop releases the composer at once");
+
+  page.api.setPrompt("silver?");
+  const second = page.api.send();
+  await flush();
+  assert.deepEqual(urls(page), ["/api/chat", "/api/session/tab-1/interrupt"],
+    "the next turn is not posted while the interrupt could still reach it");
+
+  answer();
+  await second;
+  assert.deepEqual(urls(page).slice(0, 3), ["/api/chat", "/api/session/tab-1/interrupt", "/api/chat"],
+    "the next turn is posted once the interrupt is answered");
+});
+
+test("an interrupt the server never answers delays the next send only until its deadline", async () => {
+  const { page, first, resumeRead } = await stoppableTurn(() => new Promise(() => {}));
+  await page.api.stop();
+  resumeRead();
+  await first;
+
+  page.api.setPrompt("silver?");
+  const second = page.api.send();
+  await flush();
+  assert.equal(urls(page).filter((url) => url === "/api/chat").length, 1);
+  const waits = page.timers.pending();
+  assert.equal(waits.length, 1, "one bounded wait for the interrupt");
+  assert.ok(Number.isFinite(waits[0].ms) && waits[0].ms > 0 && waits[0].ms <= 10000);
+
+  page.timers.fireAll();
+  await second;
+  assert.equal(urls(page).filter((url) => url === "/api/chat").length, 2);
+  assert.deepEqual(page.timers.pending(), []);
+});
+
+test("Stop while a send waits for the interrupt cancels that send", async () => {
+  const { page, first, resumeRead } = await stoppableTurn(() => new Promise(() => {}));
+  await page.api.stop();
+  resumeRead();
+  await first;
+
+  page.api.setPrompt("silver?");
+  const second = page.api.send();
+  await flush();
+  await page.api.stop();
+  await second;
+
+  assert.deepEqual(urls(page), ["/api/chat", "/api/session/tab-1/interrupt"],
+    "no second chat request and no second interrupt");
+  assert.equal(page.api.isStreaming(), false);
+  assert.deepEqual(page.timers.pending(), []);
+});
+
+test("an answered interrupt does not delay later sends", async () => {
+  const { page, first, resumeRead } = await stoppableTurn();
+  await page.api.stop();
+  resumeRead();
+  await first;
+  await flush();
+
+  page.api.setPrompt("silver?");
+  await page.api.send();
+  assert.equal(urls(page).filter((url) => url === "/api/chat").length, 2);
+  assert.deepEqual(page.timers.pending(), [], "no wait is armed once the interrupt has settled");
 });

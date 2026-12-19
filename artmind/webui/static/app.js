@@ -19,6 +19,7 @@ const traceBadgeEl = document.getElementById("trace-badge");
 let streaming = false;
 let abortController = null; // owned by the current turn: its chat stream and any recovery lookup
 let chatStreamOpen = false;  // the server-side turn may still be running
+let pendingInterrupt = null; // {id, settled}: a Stop's interrupt the server has not answered yet
 let toolCount = 0;
 
 // per-turn rendering state
@@ -485,6 +486,25 @@ function untilAborted(promise, signal) {
   });
 }
 
+// The next turn waits this long at most for the previous Stop's interrupt.
+const INTERRUPT_WAIT_MS = 5000;
+
+// An interrupt that reached the server after the next turn started would stop
+// that turn instead. So a send to the same conversation first waits, briefly and
+// cancellably, for the server to answer the previous Stop's interrupt.
+async function waitForPendingInterrupt(id, signal) {
+  const pending = pendingInterrupt;
+  if (!pending || pending.id !== id) return;
+  let timer;
+  const deadline = new Promise((resolve) => { timer = setTimeout(resolve, INTERRUPT_WAIT_MS); });
+  try {
+    await untilAborted(Promise.race([pending.settled, deadline]), signal);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (pendingInterrupt === pending) pendingInterrupt = null; // answered or given up on
+}
+
 // One lookup of the stored turn, bounded by RECOVERY_TIMEOUT_MS and cancelled by
 // Stop through the turn's controller. It never retries or polls.
 async function recoverIncompleteTurn(id, prompt, controller) {
@@ -548,6 +568,7 @@ async function send() {
   const controller = new AbortController();
   abortController = controller;
   try {
+    await waitForPendingInterrupt(sentConversationId, controller.signal);
     chatStreamOpen = true;
     let result;
     try {
@@ -587,9 +608,14 @@ async function stop() {
   // During recovery the server turn has already finished: an interrupt would
   // reach an idle agent, or the next turn if it arrived late.
   if (!serverTurnOpen) return;
-  try {
-    await fetch(`/api/session/${conversationId}/interrupt`, { method: "POST" });
-  } catch (_) { /* server may already be gone */ }
+  const id = conversationId;
+  const pending = {
+    id,
+    // Never rejects: the server may already be gone.
+    settled: fetch(`/api/session/${id}/interrupt`, { method: "POST" }).then(() => {}, () => {}),
+  };
+  pending.settled.then(() => { if (pendingInterrupt === pending) pendingInterrupt = null; });
+  pendingInterrupt = pending;
 }
 
 // ── backend picker ───────────────────────────────────────────────────
