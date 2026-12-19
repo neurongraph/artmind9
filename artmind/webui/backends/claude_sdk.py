@@ -130,6 +130,9 @@ class ClaudeSDKBackend:
         # the end of the turn: the agent will write a follow-up when they finish.
         pending: set[str] = set()
         background_agents: set[str] = set()
+        # Once all background work finishes, the SDK first emits a status
+        # ResultMessage, then the resumed answer. Keep the former so only the
+        # latter closes the browser turn.
         awaiting_background_followup = False
         held: list[UIEvent] = []  # the turn_done of a result that was not final
         messages = self._client.receive_messages().__aiter__()
@@ -137,8 +140,6 @@ class ClaudeSDKBackend:
         def observe(message: Any, events: list[UIEvent]) -> None:
             """Track Agent background work from both tool and task frames."""
             if isinstance(message, TaskStartedMessage):
-                if message.tool_use_id:
-                    background_agents.discard(message.tool_use_id)
                 pending.add(message.task_id)
             else:
                 ended = _task_ended(message)
@@ -157,7 +158,7 @@ class ClaudeSDKBackend:
                 timeout = None
                 if pending or background_agents:
                     timeout = TASK_IDLE_TIMEOUT_S
-                elif held:
+                elif held or awaiting_background_followup:
                     timeout = TASK_FOLLOWUP_GRACE_S
                 try:
                     async with asyncio.timeout(timeout):
@@ -174,11 +175,13 @@ class ClaudeSDKBackend:
                 if sid:
                     self._session_id = sid
                 events = mapper.map(message)
+                background_was_pending = bool(pending or background_agents)
                 observe(message, events)
+                if background_was_pending and not (pending or background_agents):
+                    awaiting_background_followup = True
                 if isinstance(message, ResultMessage):
                     if pending or background_agents:
                         held = events  # not final: the follow-up result replaces it
-                        awaiting_background_followup = True
                         continue
                     if awaiting_background_followup:
                         # Background Agent work can emit a status result (for

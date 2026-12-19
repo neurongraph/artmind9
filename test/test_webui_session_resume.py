@@ -321,11 +321,12 @@ def _result(**kw):
     return ResultMessage(**{**base, **kw})
 
 
-def _task_started(task_id):
+def _task_started(task_id, *, tool_id=None):
     from claude_agent_sdk import TaskStartedMessage
 
+    kwargs = {} if tool_id is None else {"tool_use_id": tool_id}
     return TaskStartedMessage(subtype="task_started", data={}, task_id=task_id,
-                              description="d", uuid="u", session_id="s")
+                              description="d", uuid="u", session_id="s", **kwargs)
 
 
 def _task_done(task_id):
@@ -361,13 +362,14 @@ async def test_result_without_tasks_ends_the_turn_at_once(fake_sdk):
     assert [e["turns"] for e in done] == [1]  # the second result belongs to a later turn
 
 
-async def test_agent_calls_hold_result_until_delayed_task_notifications_complete(fake_sdk):
-    """Real Agent tasks announce completion after their first ResultMessage."""
+async def test_agent_calls_hold_interim_and_status_results_until_resumed_answer(fake_sdk):
+    """Delayed task notifications follow an interim result from Agent calls."""
     backend = claude_sdk.ClaudeSDKBackend()
     backend._client.messages = [
         _agent_call("a"), _agent_call("b"), _result(num_turns=1),
-        _task_started("t-a"), _task_started("t-b"), _agent_done("a", "t-a"),
-        _agent_done("b", "t-b"), _result(num_turns=3),
+        _task_started("t-a", tool_id="a"), _task_started("t-b", tool_id="b"),
+        _agent_done("a", "t-a"), _agent_done("b", "t-b"),
+        _result(num_turns=2), _result(num_turns=3),
     ]
     done = [e for e in await _events(backend) if e["type"] == "turn_done"]
     assert [e["turns"] for e in done] == [3]
@@ -414,3 +416,22 @@ async def test_lost_task_completion_times_out_with_turn_done(fake_sdk, monkeypat
     backend._client.receive_messages = stalls
     done = [e for e in await _events(backend) if e["type"] == "turn_done"]
     assert [e["turns"] for e in done] == [1]
+
+
+async def test_lost_resumed_answer_times_out_with_held_status_result(fake_sdk, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(claude_sdk, "TASK_FOLLOWUP_GRACE_S", 0.05)
+
+    async def stalls_after_status():
+        yield _agent_call("a")
+        yield _result(num_turns=1)
+        yield _task_started("t-a", tool_id="a")
+        yield _agent_done("a", "t-a")
+        yield _result(num_turns=2)
+        await asyncio.sleep(30)  # the resumed final result never arrives
+
+    backend = claude_sdk.ClaudeSDKBackend()
+    backend._client.receive_messages = stalls_after_status
+    done = [e for e in await _events(backend) if e["type"] == "turn_done"]
+    assert [e["turns"] for e in done] == [2]
