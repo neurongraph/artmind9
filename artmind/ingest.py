@@ -3142,7 +3142,12 @@ def _read_summaries(doc_kg_dir: Path) -> dict | None:
 def _summarise_chunks(chunks: list[dict], *, schema: dict, title: str | None, model: str,
                       prior: dict | None, debug_dir: Path, max_workers: int | None,
                       location: str | None = None) -> tuple[dict, list[str]]:
-    """The summary tree for one document's staged chunks (`chunks.json` rows)."""
+    """The summary tree for one document's staged chunks (`chunks.json` rows). A
+    `summaries: false` schema makes no call (spec 2026-12-19 §3)."""
+    from artmind.schema_validate import summaries_enabled
+
+    if not summaries_enabled(schema):
+        return summary_build.disabled(), []
     return summary_build.build(
         [{"id": c["id"], "text": c.get("text") or "", "header_path": c.get("header_path")} for c in chunks],
         schema=schema, title=title, model=model, prior=prior,
@@ -3753,6 +3758,12 @@ def summarise_staged(domain: str | None = None, match: str | None = None, dry_ru
             continue
         schema = load_schema(name, schemas_dir=DOMAIN_SCHEMAS_DIR)
         per = {"documents": 0, "calls": 0}
+        from artmind.schema_validate import summaries_enabled
+
+        if not summaries_enabled(schema):
+            per["skipped"] = "summaries: false"
+            out["domains"][name] = per
+            continue
         for folder in sorted(p for p in root.iterdir() if p.is_dir()):
             if folder.name.startswith("table__") or (match and not fnmatch.fnmatch(folder.name, match)):
                 continue

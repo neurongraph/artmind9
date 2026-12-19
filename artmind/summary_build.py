@@ -53,6 +53,12 @@ def _reduce(summaries: list[str], *, ask: Ask, schema: dict, title: str | None,
                 st.DOC_SUMMARY_CHARS)
 
 
+def disabled() -> dict:
+    """The `summaries.json` of a `summaries: false` domain: no entries, so the commit retires
+    any summary the document had. Written, not omitted: staging carries old files over."""
+    return {"version": st.FILE_VERSION, "disabled": True, "document": None, "chunks": []}
+
+
 def build(chunks: list[dict], *, schema: dict, title: str | None, model: str, prior: dict | None,
           ask: Ask, workers: int = 1, location: str | None = None) -> tuple[dict, list[str]]:
     """`chunks`: [{"id", "text", "header_path"}] in document order. Returns the

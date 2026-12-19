@@ -178,14 +178,16 @@ def _warn_ibm_ica_shadow(env: dict, exc: Exception) -> None:
 def call_llm(
     model: str, prompt: str, call_type: str = "chat",
     timeout: int | None = None, max_retries: int | None = None,
-    max_tokens: int | None = None,
+    max_tokens: int | None = None, env: dict | None = None,
 ) -> str:
     """`timeout` (seconds) overrides ARTMIND_OLLAMA_TIMEOUT for this call;
     `max_retries` overrides the openrouter/ibm_ica SDK's own retry count;
     `max_tokens` caps the answer (None = `ARTMIND_KG_MAX_TOKENS`, see
     `output_token_budget`). An answer the provider cut off at its limit comes
-    back as a `TruncatedText`."""
-    env = load_env()
+    back as a `TruncatedText`. `env` replaces the loaded config for this call
+    (index-lite's own provider, `artmind.index_lite.models`)."""
+    if env is None:
+        env = load_env()
     if timeout is None:
         timeout = int(env.get("ARTMIND_OLLAMA_TIMEOUT", "120"))
     if max_tokens is None:

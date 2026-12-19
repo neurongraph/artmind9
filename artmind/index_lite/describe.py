@@ -1,8 +1,9 @@
 """One-line descriptions from a bounded sample (spec §5), cached by content sha, never pruned.
 
-The sample goes to the configured provider (`resolve_llm_model(load_env())`, the extraction
-model): **file content leaves the machine** unless the root says `llm: off`. Image content
-goes to `ARTMIND_IMAGE_MODEL` only with `images: on`.
+The sample goes to index-lite's own model (`artmind.index_lite.models`: `ARTMIND_INDEX_LLM_*`,
+else the vault's provider and extraction model): **file content leaves the machine** unless that
+model is local or the root says `llm: off`. Image content goes to `ARTMIND_INDEX_IMAGE_*` (else
+`ARTMIND_IMAGE_MODEL`) only with `images: on`. A failed call is never retried on another provider.
 """
 
 from __future__ import annotations
@@ -54,15 +55,15 @@ def cache_dir() -> Path:
 
 
 def text_model() -> str:
-    from utils.functions import load_env, resolve_llm_model
+    from artmind.index_lite import models
 
-    return resolve_llm_model(load_env())
+    return models.load().text.model
 
 
 def image_model() -> str:
-    from utils.functions import load_env
+    from artmind.index_lite import models
 
-    return load_env().get("ARTMIND_IMAGE_MODEL", "gemma4:e4b")
+    return models.load().require_image().model
 
 
 def prompt_for(name: str, folder: str, sample: str) -> str:
@@ -103,12 +104,14 @@ def clean(answer: str | None) -> str | None:
 def _describe_llm(model: str, prompt: str) -> str | None:
     """The single text-model seam (tests stub it). A failure is None, never an exception."""
     from artmind.extraction import call_llm
+    from artmind.index_lite import models
 
     try:
+        env = models.load().text.env
         # No answer cap: on some endpoints a capped call spends the cap and returns no text
         # (finish `length`, empty content) even at 400 tokens, while the uncapped answer is
         # one short line. The prompt asks for one line and `clean` cuts it to DESCRIPTION_CHARS.
-        return call_llm(model, prompt, call_type="index_lite")
+        return call_llm(model, prompt, call_type="index_lite", env=env)
     except Exception:
         return None
 
@@ -116,10 +119,10 @@ def _describe_llm(model: str, prompt: str) -> str | None:
 def _describe_image_llm(model: str, image: Path) -> str | None:
     """The single image-model seam (tests stub it). A failure is None."""
     from artmind.extraction import describe_image, image_timeout
-    from utils.functions import load_env
+    from artmind.index_lite import models
 
-    env = load_env()
     try:
+        env = models.load().require_image().env
         return describe_image(image, model, _IMAGE_PROMPT, image_timeout(env), env)
     except Exception:
         return None
