@@ -10,11 +10,13 @@ const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
 const APP = readFileSync("artmind/webui/static/app.js", "utf8");
+const CONVERSATIONS = readFileSync("artmind/webui/static/conversations.js", "utf8");
 
 class ClassList {
   add() {}
   remove() {}
   toggle() {}
+  contains() { return false; }
 }
 
 class Element {
@@ -26,10 +28,24 @@ class Element {
     this.value = "";
     this.textContent = "";
     this.scrollHeight = 0;
+    this.parentNode = null;
   }
 
   addEventListener() {}
-  appendChild(node) { this.children.push(node); return node; }
+  appendChild(node) {
+    node.parentNode = this;
+    this.children.push(node);
+    return node;
+  }
+  replaceChildren(...nodes) {
+    this.children = [];
+    for (const node of nodes) this.appendChild(node);
+  }
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((node) => node !== this);
+    this.parentNode = null;
+  }
   querySelector() { return new Element(); }
   querySelectorAll() { return []; }
   setAttribute() {}
@@ -59,7 +75,7 @@ function responseForReader(chunks, onRead) {
   };
 }
 
-async function transport({ chunks = [], conversation, onRead } = {}) {
+async function transport({ chunks = [], conversation, onRead, onConversationFetch, conversationJson } = {}) {
   const calls = [];
   const elements = new Map();
   const element = (id) => {
@@ -88,10 +104,12 @@ async function transport({ chunks = [], conversation, onRead } = {}) {
       scrollY: 0,
       scrollTo() {},
       location: {},
+      matchMedia() { return { matches: true }; },
     },
     document: {
       body: Object.assign(new Element(), { scrollHeight: 0 }),
       documentElement: { dataset: {} },
+      addEventListener() {},
       getElementById: element,
       querySelectorAll() { return []; },
       createElement() { return new Element(); },
@@ -103,30 +121,45 @@ async function transport({ chunks = [], conversation, onRead } = {}) {
     calls.push({ url, options });
     if (url === "/api/health") return { ok: true, json: async () => ({ vault: "/vault" }) };
     if (url === "/api/chat") return responseForReader(chunks, onRead?.bind(null, sandbox.__ARTMIND_APP_TEST__));
-    if (url === "/api/conversations/tab-1") return { ok: true, json: async () => conversation };
+    if (url === "/api/conversations?limit=30") {
+      return { ok: true, json: async () => ({ conversations: [], next_cursor: null }) };
+    }
+    if (url === "/api/conversations/tab-1") {
+      onConversationFetch?.();
+      return { ok: true, json: async () => conversationJson ? conversationJson() : conversation };
+    }
     throw new Error(`unexpected fetch: ${url}`);
   };
   vm.runInNewContext(APP, sandbox, { filename: "app.js" });
-  await Promise.resolve(); // settle the initial /api/health request
+  vm.runInNewContext(CONVERSATIONS, sandbox, { filename: "conversations.js" });
+  await Promise.resolve(); // settle initial health and conversation-list requests
+  await Promise.resolve();
   calls.length = 0;
-  const recovered = [];
-  sandbox.__ARTMIND_APP_TEST__.chatHooks.recoverIncompleteTurn = (...args) => recovered.push(args);
   sandbox.__ARTMIND_APP_TEST__.setConversationId("tab-1");
   sandbox.__ARTMIND_APP_TEST__.setPrompt("silver?");
-  return { api: sandbox.__ARTMIND_APP_TEST__, calls, recovered };
+  return { api: sandbox.__ARTMIND_APP_TEST__, calls, chat: element("chat") };
 }
 
-const done = (prompt = "silver?") => ({ turns: [{ status: "done", user_text: prompt, blocks: [] }] });
+const done = (prompt = "silver?") => ({
+  turns: [{ status: "done", user_text: prompt, blocks: [{ type: "text", md: "29 silver tokens" }] }],
+});
 const incomplete = (status = "running", prompt = "silver?") => ({ turns: [{ status, user_text: prompt, blocks: [] }] });
 const frame = (event) => `data: ${JSON.stringify(event)}\n\n`;
+
+function renderedText(node) {
+  return [node.textContent, node.innerHTML, ...node.children.map(renderedText)].filter(Boolean).join(" ");
+}
 
 test("a clean incomplete stream performs one matching persisted-turn recovery", async () => {
   const page = await transport({ conversation: done(), chunks: [frame({ type: "text_delta", text: "partial" })] });
   await page.api.send();
 
   assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat", "/api/conversations/tab-1"]);
-  assert.equal(page.recovered.length, 1);
-  assert.deepEqual(page.recovered[0].slice(0, 2), ["tab-1", "silver?"]);
+  assert.equal(page.chat.children.length, 2, "resetView removes the live user and assistant nodes before stored rendering");
+  assert.equal(page.chat.children[0].className, "msg-user");
+  assert.equal(page.chat.children[1].className, "turn");
+  assert.match(renderedText(page.chat), /29 silver tokens/);
+  assert.doesNotMatch(renderedText(page.chat), /partial/);
 });
 
 test("a delivered final event or stream error does not look up the conversation", async () => {
@@ -137,7 +170,6 @@ test("a delivered final event or stream error does not look up the conversation"
     const page = await transport({ conversation: done(), chunks: [frame(event)] });
     await page.api.send();
     assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat"]);
-    assert.equal(page.recovered.length, 0);
   }
 });
 
@@ -149,7 +181,6 @@ test("an aborted reader that ends cleanly does not look up the conversation", as
   await page.api.send();
 
   assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat"]);
-  assert.equal(page.recovered.length, 0);
 });
 
 test("a changed conversation skips recovery before issuing its GET", async () => {
@@ -160,7 +191,6 @@ test("a changed conversation skips recovery before issuing its GET", async () =>
   await page.api.send();
 
   assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat"]);
-  assert.equal(page.recovered.length, 0);
 });
 
 test("non-done and mismatched stored turns do not invoke rendering", async () => {
@@ -168,6 +198,28 @@ test("non-done and mismatched stored turns do not invoke rendering", async () =>
     const page = await transport({ conversation, chunks: [] });
     await page.api.send();
     assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat", "/api/conversations/tab-1"]);
-    assert.equal(page.recovered.length, 0);
+    assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
   }
+});
+
+test("a conversation change while the recovery JSON is in flight does not render stored turns", async () => {
+  let releaseJson;
+  let signalJson;
+  const jsonStarted = new Promise((resolve) => { signalJson = resolve; });
+  const page = await transport({
+    conversation: done(),
+    chunks: [],
+    conversationJson: () => {
+      signalJson();
+      return new Promise((resolve) => { releaseJson = resolve; });
+    },
+  });
+  const sending = page.api.send();
+  await jsonStarted;
+  page.api.setConversationId("tab-2");
+  releaseJson(done());
+  await sending;
+
+  assert.deepEqual(page.calls.map((call) => call.url), ["/api/chat", "/api/conversations/tab-1"]);
+  assert.doesNotMatch(renderedText(page.chat), /29 silver tokens/);
 });
